@@ -1,0 +1,672 @@
+                box.Adornee = p
+                box.Color3 = Color3.fromRGB(80, 255, 190)
+                box.SurfaceColor3 = Color3.fromRGB(80, 255, 190)
+                box.SurfaceTransparency = 0.85
+                box.LineThickness = 0.06
+                box.Parent = folder
+                Mark.Boxes[p] = box
+            end
+        end
+        for part, box in pairs(Mark.Boxes) do
+            if not keep[part] or not part.Parent then
+                pcall(function() box:Destroy() end)
+                Mark.Boxes[part] = nil
+            end
+        end
+    end
+    TabMove:CreateToggle(
+        "Marcar cactus y rejas",
+        "Mark cactus and fences",
+        false,
+        function(enabled)
+            Mark.On = enabled == true
+            if Mark.On and not Mark.Thread then
+                Mark.Thread = task.spawn(function()
+                    while Mark.On do
+                        local ok, err = pcall(markScan)
+                        if not ok then warn("[Marcar cactus] " .. tostring(err)) end
+                        task.wait(1)
+                    end
+                    Mark.Thread = nil
+                end)
+            elseif not Mark.On then
+                markClear()
+                Mark.LastPos = nil
+            end
+        end
+    )
+    TabMove:CreateSlider(
+        "Distancia de marcas",
+        40, 200, Mark.Range,
+        function(value)
+            local n = tonumber(value)
+            if n then Mark.Range = math.clamp(n, 40, 200) end
+        end
+    )
+    TabMove:CreateDivider()
+
+    -- dara: seccion "Auto Acceleration"
+    YYPlace(TabMove, 2.35)
+    TabMove:CreateToggle(
+        "Auto acelerar",
+        "Auto Accel",
+        false,
+        function(enabled)
+            autoAccelerationEnabled = enabled
+        end
+    )
+
+    TabMove:CreateSlider(
+        "Max Accel",
+        -3, 10, maxAcceleration,
+        function(value)
+            local n = tonumber(value)
+            if n then
+                maxAcceleration = n
+            end
+        end
+    )
+
+    TabMove:CreateSlider(
+        "Min Accel",
+        -3, 10, minAcceleration,
+        function(value)
+            local n = tonumber(value)
+            if n then
+                minAcceleration = n
+            end
+        end
+    )
+
+    TabMove:CreateSlider(
+        "Max Speed",
+        1, 300, maxAutoAccelSpeed,
+        function(value)
+            local n = tonumber(value)
+            if n and n > 0 then
+                maxAutoAccelSpeed = n
+            end
+        end
+    )
+    TabMove:CreateDivider()
+end
+
+-- Aceleración progresiva al correr hacia delante.
+do
+    local G = (type(getgenv) == "function" and getgenv()) or _G
+    if G.YYProgressiveRun and G.YYProgressiveRun.Stop then
+        pcall(G.YYProgressiveRun.Stop)
+    end
+    local S = { Enabled = false, Acceleration = 3, Extra = 0, Base = nil, Stalled = 0, Connection = nil, Service = nil, Character = nil }
+    G.YYProgressiveRun = S
+
+    local function reset()
+        S.Extra, S.Base, S.Stalled, S.Character = 0, nil, 0, nil
+    end
+    function S.Stop()
+        S.Enabled = false
+        if S.Connection then S.Connection:Disconnect(); S.Connection = nil end
+        reset()
+    end
+    local function step(dt)
+        if not S.Enabled then return end
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (char and root and hum and hum.Health > 0) then reset(); return end
+        if S.Character and S.Character ~= char then reset() end
+        S.Character = char
+        if not S.Service then
+            local services = ReplicatedStorage:FindFirstChild("Services")
+            local asset = services and services:FindFirstChild("Asset")
+            local module = asset and asset:FindFirstChild("CharacterService")
+            if module then S.Service = require(module) end
+        end
+        local data = S.Service and S.Service:GetLocalCharacter()
+        local reg = data and data.DataRegistry
+        local movement = data and data.Movement
+        if not (reg and movement and movement.Character == char) then reset(); return end
+        local input = reg:Get("MoveDirection")
+        local world = reg:Get("GlobalMoveDirection")
+        local velocity = reg:Get("Velocity")
+        if typeof(input) ~= "Vector3" or typeof(world) ~= "Vector3" or typeof(velocity) ~= "Vector3"
+            or input.Z >= -0.1 or reg:Get("Crouching") == true or reg:Get("Downed") == true then
+            reset(); return
+        end
+        local direction = Vector3.new(world.X, 0, world.Z)
+        if direction.Magnitude < 0.1 then reset(); return end
+        direction = direction.Unit
+        local flat = Vector3.new(velocity.X, 0, velocity.Z)
+        local speed = flat.Magnitude / 90
+        local ground = reg:Get("Grounded") == true
+        local physical = root.AssemblyLinearVelocity
+        local physicalSpeed = Vector3.new(physical.X, 0, physical.Z).Magnitude
+        if ground and (speed < 1 or physicalSpeed < 1) then
+            S.Stalled = S.Stalled + dt
+            if S.Stalled >= 0.35 then reset() end
+            return
+        end
+        S.Stalled = 0
+        if not ground then return end
+        if not S.Base then S.Base = speed end
+        S.Extra = S.Extra + S.Acceleration * math.min(dt, 0.1)
+        local desired = math.max(speed, S.Base + S.Extra)
+        local boosted = direction * (desired * 90)
+        reg:Set("Velocity", Vector3.new(boosted.X, velocity.Y, boosted.Z))
+        local manager = movement.Constraints
+        local mover = manager and manager.Constraints and manager.Constraints.BaseMover
+        if mover and mover:IsA("LinearVelocity") and mover.Enabled then
+            mover.PlaneVelocity = Vector2.new(boosted.X / 90, boosted.Z / 90)
+        end
+    end
+    YYPlace(TabMove, 1.70)
+    TabMove:CreateFloatingToggle(
+        "Aceleración continua", "Continuous acceleration", false,
+        function(enabled)
+            S.Stop()
+            S.Enabled = enabled == true
+            if S.Enabled then
+                S.Connection = RunService.Heartbeat:Connect(function(dt)
+                    local ok, err = pcall(step, dt)
+                    if not ok then S.Stop(); warn("[Yin Yang] Aceleración continua: " .. tostring(err)) end
+                end)
+            end
+        end
+    )
+    TabMove:CreateSlider(
+        "Aceleración continua", 1, 20, S.Acceleration,
+        function(value) local n = tonumber(value); if n then S.Acceleration = math.clamp(n, 1, 20) end end
+    )
+end
+
+-- ===== Super Bounce (Dara Hub: "Supper Bounce") =====
+do
+    local BounceHeight = 190             -- dara: BounceHeight
+    local DaraSuperBounceToggle = nil
+
+    -- dara: triggerSuperBounce (identica)
+    local function triggerSuperBounce()
+        if not LocalPlayer.Character then return end
+        local humanoid = LocalPlayer.Character:FindFirstChild("Humanoid")
+        local rootPart = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+
+        if humanoid and rootPart then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            rootPart.Velocity = Vector3.new(rootPart.Velocity.X, BounceHeight, rootPart.Velocity.Z)
+        end
+    end
+
+    -- En dara el toggle muestra un boton en pantalla que dispara el rebote; aqui el propio toggle flotante es ese boton:
+    -- al encenderlo hace un rebote y vuelve a apagarse solo.
+    YYPlace(TabMove, 4.10)
+    DaraSuperBounceToggle = TabMove:CreateFloatingToggle(
+        "Súper rebote",
+        "Super Bounce",
+        false,
+        function(enabled)
+            if not enabled then return end
+            triggerSuperBounce()
+            task.defer(function()
+                if DaraSuperBounceToggle then DaraSuperBounceToggle.SetValue(false) end
+            end)
+        end
+    )
+
+    TabMove:CreateSlider(
+        "Bounce",
+        10, 500, BounceHeight,
+        function(value)
+            BounceHeight = tonumber(value) or 50
+        end
+    )
+    TabMove:CreateDivider()
+end
+
+-- ===== Modify Edge Trimp (Dara Hub: "Modify Edge Trimp") =====
+do
+    local BounceMultiplier = 5          -- dara: BounceMultiplier
+    local FallSpeedThreshold = 69       -- dara: FallSpeedThreshold
+    local EdgeTrimpEnabled = false
+    local LastFloorMaterial = Enum.Material.Air
+    local LastPosition = Vector3.new()
+    local WasFalling = false
+    local EdgeDetected = false
+    local EdgeCharacter = nil
+    local EdgeHumanoid = nil
+    local EdgeRootPart = nil
+    local edgeTrimpConnection = nil
+    local charAddedConnection = nil
+
+    -- dara: handleCharacterAdded
+    local function handleCharacterAdded(NewCharacter)
+        EdgeCharacter = NewCharacter
+        EdgeHumanoid = EdgeCharacter:WaitForChild("Humanoid")
+        EdgeRootPart = EdgeCharacter:WaitForChild("HumanoidRootPart")
+        LastPosition = EdgeRootPart.Position
+        WasFalling = false
+        EdgeDetected = false
+    end
+
+    -- dara: toggle "Modify Edge Trimp" (misma logica del Heartbeat)
+    YYPlace(TabMove, 3.40)
+    TabMove:CreateFloatingToggle(
+        "Edge Trimp",
+        "Edge Trimp",
+        false,
+        function(State)
+            EdgeTrimpEnabled = State
+            if State then
+                if LocalPlayer.Character then
+                    handleCharacterAdded(LocalPlayer.Character)
+                end
+                charAddedConnection = LocalPlayer.CharacterAdded:Connect(handleCharacterAdded)
+
+                edgeTrimpConnection = RunService.Heartbeat:Connect(function()
+                    if not (EdgeCharacter and EdgeHumanoid and EdgeRootPart) then return end
+
+                    local CurrentPosition = EdgeRootPart.Position
+                    local Velocity = (CurrentPosition - LastPosition) / RunService.Heartbeat:Wait()
+                    LastPosition = CurrentPosition
+                    local CurrentFloorMaterial = EdgeHumanoid.FloorMaterial
+                    local IsFalling = EdgeHumanoid:GetState() == Enum.HumanoidStateType.Freefall or EdgeHumanoid:GetState() == Enum.HumanoidStateType.Jumping
+
+                    if CurrentFloorMaterial ~= LastFloorMaterial and CurrentFloorMaterial == Enum.Material.Air and not IsFalling then
+                        EdgeDetected = true
+                    else
+                        EdgeDetected = false
+                    end
+
+                    if EdgeDetected and EdgeHumanoid:GetState() ~= Enum.HumanoidStateType.Freefall then
+                        local FallVelocity = Velocity.Y
+                        if FallVelocity < -FallSpeedThreshold then
+                            local BounceVelocity = math.abs(FallVelocity) * BounceMultiplier
+                            EdgeRootPart.Velocity = Vector3.new(EdgeRootPart.Velocity.X, BounceVelocity, EdgeRootPart.Velocity.Z)
+                        end
+                    end
+
+                    LastFloorMaterial = CurrentFloorMaterial
+                    WasFalling = IsFalling
+                end)
+            else
+                if edgeTrimpConnection then
+                    edgeTrimpConnection:Disconnect()
+                    edgeTrimpConnection = nil
+                end
+                if charAddedConnection then
+                    charAddedConnection:Disconnect()
+                    charAddedConnection = nil
+                end
+            end
+        end
+    )
+
+    -- dara: input "Bounce Height Multiplier" (aqui slider)
+    TabMove:CreateSlider(
+        "Edge Power",
+        1, 20, BounceMultiplier,
+        function(value)
+            local Num = tonumber(value)
+            if Num and Num > 0 then
+                BounceMultiplier = Num
+            end
+        end
+    )
+
+    -- dara: input "Falling Threshold" (aqui slider)
+    TabMove:CreateSlider(
+        "Fall Limit",
+        10, 200, FallSpeedThreshold,
+        function(value)
+            local Num = tonumber(value)
+            if Num and Num > 0 then
+                FallSpeedThreshold = Num
+            end
+        end
+    )
+    TabMove:CreateDivider()
+end
+
+-- ===== Yin Yang Goat v4 (v48) =====
+-- v4: predice el aterrizaje siguiendo la parábola real (choca con paredes/techos), si ya vas a caer sobre algo chico no
+-- corrige nada, elige el punto de la cara de arriba más cercano (no el centro), descarta objetos que necesitarían un
+-- tirón imposible o que tienen una pared en el medio, y el desplazamiento acelera y frena suave (no empuje constante).
+-- (Debajo queda la descripción original de v3.)
+-- ===== Yin Yang Goat v3 (aterrizaje asistido, planeo temprano) =====
+-- Apenas empiezas a caer predice DONDE vas a aterrizar (posicion + velocidad horizontal x tiempo de caida)
+-- y busca el objeto PEQUENO mas cercano a ese punto (cactus, etc.; ignora pisos y casas grandes).
+-- Te acerca de a poco por frame, repartido en el tiempo que falta para el impacto, con limite de velocidad lateral.
+-- Solo toca la POSICION (CFrame): nunca escribe la velocidad, asi que Dara Trimp y Goat no se pisan.
+-- Toggle "Goat: apuntar con camara": en vez del mas cercano, elige el objeto que esta mas alineado con donde apunta la camara.
+do
+    local GoatRange = 6                 -- studs (slider): radio horizontal de busqueda alrededor del punto de aterrizaje previsto
+    local GoatConnection = nil
+    local GoatCameraMode = false        -- toggle: elegir objetivo segun la camara
+    local GoatJump = false              -- toggle "Jump": al tocar el objeto al que Goat te mando, saltas
+    local GoatJumpHeight = 15           -- studs (slider): altura del salto al tocar ese objeto
+
+    local MIN_FALL_SPEED = 3            -- studs/s hacia abajo para considerar que estas cayendo
+    local EARLY_FINISH = 0.05           -- s antes del impacto en que la correccion ya termino
+    local RESEARCH_INTERVAL = 0.15      -- s entre busquedas de objetivo
+    local MAX_CANDIDATES = 25           -- partes que se revisan por busqueda
+    local SWITCH_MARGIN = 2             -- studs de mejora necesarios para cambiar de objetivo (evita saltos)
+    local SMALL_MAX = 12                -- studs: lado horizontal maximo para considerar un objeto "pequeno"
+    local MAX_LATERAL_SPEED = 40        -- studs/s: maximo que Goat te mueve de lado (evita tirones)
+    local MAX_PREDICT_TIME = 2          -- s: tope del tiempo de caida usado para predecir el aterrizaje
+    local JUMP_REAPPLY_TIME = 0.06      -- s (~3-4 frames): tiempo en que se re-aplica la velocidad del salto de Goat (para que un auto-salto no la pise)
+
+    local overlapParams = OverlapParams.new()
+    overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() overlapParams.RespectCanCollide = true end)
+    pcall(function() rayParams.RespectCanCollide = true end)
+
+    local lockedPart = nil              -- parte objetivo
+    local lockedLocal = nil             -- punto de aterrizaje en espacio local de esa parte
+    local lastSearch = 0
+    local feetOffset = nil              -- distancia root -> planta de los pies
+    local wasFalling = false
+    local lastErr = nil
+    local jumpPart = nil                -- ultimo objeto al que Goat te mando (para el salto del toggle Jump)
+    local justJumped = false            -- true si el ultimo aterrizaje fue seguido de un salto de Goat (evita rebote infinito)
+    local jumpBoostVy = 0               -- velocidad vertical inicial del ultimo salto de Goat
+    local jumpBoostStart = 0            -- os.clock() del ultimo salto de Goat
+    local jumpBoostUntil = 0            -- os.clock() hasta el que se re-aplica (0 = inactivo)
+
+    local function partTopY(part)
+        local cf, s = part.CFrame, part.Size
+        local ext = 0.5 * (math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z)
+        return cf.Position.Y + ext
+    end
+
+    local function computeFeetOffset(character, root)
+        local lowest = math.huge
+        for _, child in ipairs(character:GetChildren()) do
+            if child:IsA("BasePart") then
+                local bottom = 2 * child.Position.Y - partTopY(child)
+                if bottom < lowest then lowest = bottom end
+            end
+        end
+        if lowest == math.huge then return nil end
+        return root.Position.Y - lowest
+    end
+
+    -- lado horizontal (X, Z del mundo) de la caja que envuelve la parte
+    local function partHorizontalSize(part)
+        local cf, s = part.CFrame, part.Size
+        local ex = math.abs(cf.RightVector.X) * s.X + math.abs(cf.UpVector.X) * s.Y + math.abs(cf.LookVector.X) * s.Z
+        local ez = math.abs(cf.RightVector.Z) * s.X + math.abs(cf.UpVector.Z) * s.Y + math.abs(cf.LookVector.Z) * s.Z
+        return ex, ez
+    end
+
+    -- tiempo (s) para caer una distancia d con velocidad de caida speed (studs/s, positiva)
+    local function fallTime(speed, d)
+        local g = Workspace.Gravity
+        if g > 0 then
+            return (-speed + math.sqrt(speed * speed + 2 * g * d)) / g
+        end
+        return d / math.max(speed, 0.001)
+    end
+
+    -- direccion horizontal de la camara (nil si miras casi recto arriba/abajo)
+    local function cameraFlatLook()
+        local cam = Workspace.CurrentCamera
+        if not cam then return nil end
+        local look = cam.CFrame.LookVector
+        local flat = Vector3.new(look.X, 0, look.Z)
+        if flat.Magnitude < 0.05 then return nil end
+        return flat.Unit
+    end
+
+    -- puntaje de un punto (menor = mejor): distancia al punto de aterrizaje previsto,
+    -- o en modo camara, distancia perpendicular al rayo de la camara (solo hacia adelante)
+    local function scorePoint(p, landing, pos, camLook)
+        if GoatCameraMode and camLook then
+            local rel = Vector3.new(p.X - pos.X, 0, p.Z - pos.Z)
+            local along = rel:Dot(camLook)
+            if along < 0 then return nil end
+            return (rel - camLook * along).Magnitude
+        end
+        return Vector3.new(p.X - landing.X, 0, p.Z - landing.Z).Magnitude
+    end
+
+    -- v4: estado del deslizamiento suave (velocidad lateral aplicada, con aceleración limitada)
+    local G4 = { vel = Vector3.zero, maxSpeed = MAX_LATERAL_SPEED }
+
+    -- v4: ¿dónde caería sin ayuda? Se sigue la parábola real (velocidad + gravedad) en pasos de 0.05 s y se tira un
+    -- rayo entre cada par de puntos, así se tienen en cuenta paredes, techos y bordes (antes se miraba solo para abajo).
+    local function traceLanding(character, root, vel)
+        local g = Workspace.Gravity
+        local pos = root.Position - Vector3.new(0, feetOffset or 3, 0)
+        local prev = pos
+        rayParams.FilterDescendantsInstances = { character }
+        for i = 1, 80 do
+            local t = i * 0.05
+            local p = pos + Vector3.new(vel.X * t, vel.Y * t - 0.5 * g * t * t, vel.Z * t)
+            local hit = Workspace:Raycast(prev, p - prev, rayParams)
+            if hit then return hit, t end
+            if p.Y < Workspace.FallenPartsDestroyHeight then return nil, t end
+            prev = p
+        end
+        return nil, 4
+    end
+
+    -- v4: punto de la cara de arriba de la parte más cercano a 'near' (con margen para no quedar en el borde)
+    local function topPointNear(part, near)
+        local cf, s = part.CFrame, part.Size
+        local lp = cf:PointToObjectSpace(near)
+        local mx, mz = math.max(s.X / 2 - 0.45, 0), math.max(s.Z / 2 - 0.45, 0)
+        return cf:PointToWorldSpace(Vector3.new(math.clamp(lp.X, -mx, mx), s.Y / 2, math.clamp(lp.Z, -mz, mz)))
+    end
+
+    local function findTarget(character, root, feetY, vel, camLook)
+        local pos = root.Position
+        local natural, tLand = traceLanding(character, root, vel)
+        local landing = natural and natural.Position or Vector3.new(pos.X + vel.X * tLand, feetY - 50, pos.Z + vel.Z * tLand)
+        -- si ya vas a caer sobre algo pequeño, ese es el objetivo (corrección cero: lo más natural)
+        if natural and natural.Instance and natural.Instance:IsA("BasePart") and not natural.Instance:IsA("Terrain") and natural.Normal.Y > 0.6 and not GoatCameraMode then
+            local ex, ez = partHorizontalSize(natural.Instance)
+            if math.max(ex, ez) <= SMALL_MAX and natural.Instance.CanCollide then
+                return { part = natural.Instance, localPoint = natural.Instance.CFrame:PointToObjectSpace(natural.Position), score = 0 }
+            end
+        end
+        local bottomY = math.max(Workspace.FallenPartsDestroyHeight, landing.Y - 8)
+        local height = (feetY - 0.25) - bottomY
+        if height <= 1 then return nil end
+        overlapParams.FilterDescendantsInstances = { character }
+        local parts = Workspace:GetPartBoundsInBox(
+            CFrame.new(landing.X, bottomY + height * 0.5, landing.Z),
+            Vector3.new(GoatRange * 2, height, GoatRange * 2),
+            overlapParams
+        )
+        local g = Workspace.Gravity
+        local list = {}
+        for _, part in ipairs(parts) do
+            if part.CanCollide and part.Transparency < 1 then
+                local ex, ez = partHorizontalSize(part)
+                if math.max(ex, ez) <= SMALL_MAX and partTopY(part) < feetY - 0.25 then
+                    local model = part:FindFirstAncestorOfClass("Model")
+                    if not (model and model:FindFirstChildOfClass("Humanoid")) then
+                        local top = topPointNear(part, Vector3.new(landing.X, partTopY(part), landing.Z))
+                        -- corrección que hace falta: dónde caerías a esa altura vs. el punto del objeto
+                        local tI = fallTime(math.max(-vel.Y, 0), math.max(feetY - top.Y, 0))
+                        local nat = Vector3.new(pos.X + vel.X * tI, 0, pos.Z + vel.Z * tI)
+                        local corr = Vector3.new(top.X - nat.X, 0, top.Z - nat.Z).Magnitude
+                        local need = corr / math.max(tI - EARLY_FINISH, 0.05)
+                        if g > 0 and need <= G4.maxSpeed and corr <= GoatRange * 1.5 then
+                            local score = scorePoint(top, Vector3.new(nat.X, 0, nat.Z), pos, camLook)
+                            if score then
+                                -- leve preferencia por objetos más chicos y por menos corrección
+                                list[#list + 1] = { part = part, top = top, score = score + math.max(ex, ez) * 0.08 + need * 0.02 }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(list, function(a, b) return a.score < b.score end)
+        local checked = 0
+        for _, c in ipairs(list) do
+            if checked >= MAX_CANDIDATES then break end
+            checked = checked + 1
+            -- desde arriba se tiene que tocar ESTE objeto (no un techo o piso que lo tape)
+            local hit = Workspace:Raycast(Vector3.new(c.top.X, pos.Y, c.top.Z), Vector3.new(0, -(pos.Y - c.top.Y) - 1, 0), rayParams)
+            if hit and hit.Instance == c.part and hit.Normal.Y > 0.3 then
+                -- camino libre: entre tus pies y el objeto no puede haber una pared
+                local from = pos - Vector3.new(0, feetOffset or 3, 0)
+                local block = Workspace:Raycast(from, (hit.Position + Vector3.new(0, 0.3, 0)) - from, rayParams)
+                if not block or block.Instance == c.part then
+                    return { part = c.part, localPoint = c.part.CFrame:PointToObjectSpace(hit.Position), score = c.score }
+                end
+            end
+        end
+        return nil
+    end
+
+    local function goatStep(dt)
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not (humanoid and root) or humanoid.Health <= 0 or humanoid.SeatPart then
+            lockedPart = nil
+            wasFalling = false
+            G4.vel = Vector3.zero
+            return
+        end
+
+        -- salto de Goat: durante unos frames se mantiene la velocidad vertical que corresponde a la altura elegida
+        -- (siguiendo la gravedad), para que otro salto automatico (ej. Jump Aceleracion) no la pise
+        if jumpBoostUntil > 0 then
+            local jnow = os.clock()
+            if jnow >= jumpBoostUntil then
+                jumpBoostUntil = 0
+            else
+                local jv = root.AssemblyLinearVelocity
+                root.AssemblyLinearVelocity = Vector3.new(jv.X, jumpBoostVy - Workspace.Gravity * (jnow - jumpBoostStart), jv.Z)
+            end
+        end
+
+        local vel = root.AssemblyLinearVelocity
+        local falling = vel.Y <= -MIN_FALL_SPEED and humanoid.FloorMaterial == Enum.Material.Air
+        if not falling then
+            -- aterrizaje: si toco el objeto al que Goat me mando y el toggle Jump esta activo, salta
+            if wasFalling and humanoid.FloorMaterial ~= Enum.Material.Air then
+                local part = jumpPart
+                local allow = not justJumped
+                justJumped = false
+                jumpPart = nil
+                local g = Workspace.Gravity
+                if GoatJump and allow and part and feetOffset and g > 0 then
+                    rayParams.FilterDescendantsInstances = { character }
+                    local touching = false
+                    local hit = Workspace:Raycast(root.Position, Vector3.new(0, -(feetOffset + 2), 0), rayParams)
+                    if hit and hit.Instance == part then
+                        touching = true
+                    end
+                    if not touching then
+                        overlapParams.FilterDescendantsInstances = { character }
+                        local rp = root.Position
+                        local near = Workspace:GetPartBoundsInBox(
+                            CFrame.new(rp.X, rp.Y - feetOffset - 0.25, rp.Z),
+                            Vector3.new(5, 3.5, 5),
+                            overlapParams
+                        )
+                        for _, p in ipairs(near) do
+                            if p == part then
+                                touching = true
+                                break
+                            end
+                        end
+                    end
+                    if touching then
+                        local jumpVy = math.sqrt(2 * g * GoatJumpHeight)
+                        humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                        root.AssemblyLinearVelocity = Vector3.new(vel.X, jumpVy, vel.Z)
+                        justJumped = true
+                        jumpBoostVy = jumpVy
+                        jumpBoostStart = os.clock()
+                        jumpBoostUntil = jumpBoostStart + JUMP_REAPPLY_TIME
+                    end
+                end
+            end
+            lockedPart = nil
+            wasFalling = false
+            G4.vel = Vector3.zero
+            return
+        end
+
+        if not wasFalling then
+            wasFalling = true
+            feetOffset = computeFeetOffset(character, root)
+            lastSearch = 0
+            lockedPart = nil
+            jumpPart = nil
+            G4.vel = Vector3.zero
+            -- con más alcance se permite más corrección lateral (sigue con aceleración suave)
+            G4.maxSpeed = math.clamp(MAX_LATERAL_SPEED * (0.75 + GoatRange / 24), MAX_LATERAL_SPEED * 0.75, MAX_LATERAL_SPEED * 2)
+        end
+        if not feetOffset then return end
+
+        local pos = root.Position
+        local feetY = pos.Y - feetOffset
+        local camLook = cameraFlatLook()
+
+        local now = os.clock()
+        if now - lastSearch >= RESEARCH_INTERVAL then
+            lastSearch = now
+            local found = findTarget(character, root, feetY, vel, camLook)
+            if found then
+                if lockedPart and lockedPart.Parent and found.part ~= lockedPart then
+                    local lockedWorld = lockedPart.CFrame:PointToWorldSpace(lockedLocal)
+                    local tEst = math.min(fallTime(-vel.Y, math.max(feetY - lockedWorld.Y, 0)), MAX_PREDICT_TIME)
+                    local landing = Vector3.new(pos.X + vel.X * tEst, 0, pos.Z + vel.Z * tEst)
+                    local lockedScore = scorePoint(lockedWorld, landing, pos, camLook)
+                    if (not lockedScore) or found.score < lockedScore - SWITCH_MARGIN then
+                        lockedPart, lockedLocal = found.part, found.localPoint
+                    end
+                else
+                    lockedPart, lockedLocal = found.part, found.localPoint
+                end
+            elseif not (lockedPart and lockedPart.Parent) then
+                lockedPart = nil
+            end
+        end
+
+        if not (lockedPart and lockedPart.Parent) then
+            lockedPart = nil
+            G4.vel = G4.vel:Lerp(Vector3.zero, math.min(1, dt * 8))
+            return
+        end
+        jumpPart = lockedPart
+
+        local target = lockedPart.CFrame:PointToWorldSpace(lockedLocal)
+        local d = feetY - target.Y
+        if d <= 0.1 then
+            lockedPart = nil
+            return
+        end
+
+        local t = fallTime(-vel.Y, d)
+        local landingX = pos.X + vel.X * t
+        local landingZ = pos.Z + vel.Z * t
+        local offset = Vector3.new(target.X - landingX, 0, target.Z - landingZ)
+        local mag = offset.Magnitude
+        if mag > GoatRange * 1.5 then
+            lockedPart = nil
+            return
+        end
+
+        -- v4: deslizamiento natural. En vez de un empujón constante, la velocidad lateral sube y baja suave
+        -- (aceleración limitada) hasta cubrir la corrección justo antes de tocar el objeto. En los últimos
+        -- instantes se completa lo que falte para no errar.
+        local remaining = math.max(t - EARLY_FINISH, dt)
+        local step
+        if remaining <= 0.12 then
+            step = offset * math.clamp(dt / remaining, 0, 1)
+        else
+            local desired = offset / remaining
+            if desired.Magnitude > G4.maxSpeed then desired = desired.Unit * G4.maxSpeed end
+            local accel = G4.maxSpeed * 6 * dt
+            local diff = desired - G4.vel
+            if diff.Magnitude > accel then diff = diff.Unit * accel end
+            G4.vel = G4.vel + diff
