@@ -70,6 +70,54 @@ local function checksum(s)
     end
     return b * 65536 + a
 end
+local function yyXor(s)
+    local key = {121, 55, 81, 33, 107, 90, 50, 35, 112, 76, 57, 118, 72, 52}
+    local bxor = bit32 and bit32.bxor
+    if not bxor then return nil end
+    if type(buffer) == "table" and buffer.fromstring and buffer.readu8 and buffer.writeu8 and buffer.tostring then
+        local b = buffer.fromstring(s)
+        for i = 0, #s - 1 do
+            buffer.writeu8(b, i, bxor(buffer.readu8(b, i), key[i % #key + 1]))
+        end
+        return buffer.tostring(b)
+    end
+    local out = {}
+    for i = 1, #s do
+        out[i] = string.char(bxor(string.byte(s, i), key[(i - 1) % #key + 1]))
+    end
+    return table.concat(out)
+end
+local fs = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+local dirOk = fs and type(makefolder) == "function" and type(isfolder) == "function"
+local manifest = {}
+for i, item in ipairs(files) do
+    manifest[i] = item[1] .. ":" .. tostring(item[2]) .. ":" .. tostring(item[3])
+end
+local cacheTag = string.format("%08x", checksum(table.concat(manifest, "|")))
+local cachePath = (dirOk and "yyc/g_" or "yyc_g_") .. cacheTag .. ".bin"
+local function validCache(source)
+    if type(source) ~= "string" then return false end
+    local pos = 1
+    for _, item in ipairs(files) do
+        local part = source:sub(pos, pos + item[2] - 1)
+        if #part ~= item[2] or checksum(part) ~= item[3] then return false end
+        pos = pos + item[2]
+    end
+    return pos - 1 == #source
+end
+if fs and bit32 and bit32.bxor then
+    local ok, cached = pcall(function()
+        if isfile(cachePath) then return yyXor(readfile(cachePath)) end
+    end)
+    if ok and validCache(cached) then
+        local fn = loadstring(cached, "Yin Yang")
+        if fn then
+            print("[Yin Yang] cargado desde caché local")
+            return fn()
+        end
+    end
+    if type(delfile) == "function" then pcall(delfile, cachePath) end
+end
 for _ = 1, 6 do
     task.spawn(function()
         while true do
@@ -93,6 +141,16 @@ for _ = 1, 6 do
 end
 while completed < #files do task.wait() end
 if failure then error("Yin Yang: " .. failure) end
-local fn, err = loadstring(table.concat(result), "Yin Yang")
+local source = table.concat(result)
+local fn, err = loadstring(source, "Yin Yang")
 if not fn then error("Yin Yang: " .. tostring(err)) end
+if fs and bit32 and bit32.bxor then
+    task.spawn(function()
+        pcall(function()
+            if dirOk and not isfolder("yyc") then makefolder("yyc") end
+            local encoded = yyXor(source)
+            if encoded then writefile(cachePath, encoded) end
+        end)
+    end)
+end
 return fn()
