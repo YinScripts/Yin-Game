@@ -1,0 +1,670 @@
+                joint.Part0 = findGhoulishJointPart(joint.Part0, emoteModel, clonedEM, rig)
+                joint.Part1 = findGhoulishJointPart(joint.Part1, emoteModel, clonedEM, rig)
+            end
+        end
+
+        if rootMotor then
+            rootMotor:Destroy()
+        end
+
+        if rigRoot and hull then
+            local follow = Instance.new("WeldConstraint")
+            follow.Name = "__YY_GhoulishFollow"
+            follow.Part0 = rigRoot
+            follow.Part1 = hull
+            follow.Parent = rigRoot
+            table.insert(activeProps, follow)
+        end
+        return
+    end
+
+    for _, motor in ipairs(clonedEM:GetDescendants()) do
+        if motor:IsA("Motor6D")
+        or ((emote.emoteName == "SolarSlayer" or emote.emoteName == "Broom")
+        and (motor:IsA("Weld") or motor:IsA("WeldConstraint"))) then
+            local sourcePart0 = motor.Part0
+            if sourcePart0 and not clonedEM:IsAncestorOf(sourcePart0) then
+                local rigPart = rig:FindFirstChild(sourcePart0.Name)
+                if rigPart and rigPart:IsA("BasePart") then
+                    motor.Part0 = rigPart
+                end
+            end
+
+            local sourcePart1 = motor.Part1
+            if sourcePart1 and not clonedEM:IsAncestorOf(sourcePart1) then
+                local rigPart = rig:FindFirstChild(sourcePart1.Name)
+                if rigPart and rigPart:IsA("BasePart") then
+                    motor.Part1 = rigPart
+                end
+            end
+        end
+    end
+end
+
+-- Sonidos de emotes (fuente: EmoteInfo.Sound de cada ModuleScript de emote, extraccion EVADE EXTRACTOR v3.0 2026-07-29).
+-- Se usa como respaldo si no se puede leer el modulo en vivo. Lista = el juego elige uno al azar.
+do
+    local SOUNDS = {
+        ["Addendum"] = 1837749140,
+        ["Aerobics"] = 1837749805,
+        ["AngelicWings"] = 1844513698,
+        ["AprilShower"] = 105686006501847,
+        ["AquaticDaydreamer"] = 138099443718294,
+        ["AstralMantaRay"] = 1839261895,
+        ["AstroSlide"] = 115993151545357,
+        ["AuspiciousWell"] = 1840385645,
+        ["AvariceLounge"] = 1838878344,
+        ["BananaDance"] = 112635285085297,
+        ["Banger"] = 98514814631830,
+        ["BeachChairLounge"] = 1837052418,
+        ["Beg"] = 14364312565,
+        ["Bhop"] = 126206938379415,
+        ["BobointheBox"] = 1836575943,
+        ["BoldMarch"] = 11010019801,
+        ["Boneless"] = 1836756328,
+        ["BoogieDown"] = 7023785633,
+        ["Breakdown"] = 1836128152,
+        ["BringItAround"] = 1839850337,
+        ["Broom"] = 9042323118,
+        ["BumperKart"] = 532147820,
+        ["Caffeinated"] = 127278096000378,
+        ["California"] = 10810371773,
+        ["CampfireDoze"] = 987328482,
+        ["Caramelldansen"] = 1837749140,
+        ["Carlton"] = 7214835508,
+        ["CasualSurfing"] = { 134467231588252, 103716933516581, 1837299834, 1837299907, 1839966537 },
+        ["CatDance"] = 73110745626575,
+        ["Catdown"] = 1835543937,
+        ["Catjam"] = 9048056790,
+        ["CatParty"] = 131781481996626,
+        ["ChristmasBoogie"] = 1841446876,
+        ["ClamClamor"] = 123516194124949,
+        ["Clap"] = 9114762437,
+        ["ClassicDance"] = 1847444965,
+        ["ClassicJeep"] = 4690541424,
+        ["ClassicStride"] = 174960816,
+        ["ClubDance"] = 9043520892,
+        ["CoccoonRebirth"] = 1846899100,
+        ["CompanyMan"] = 1843460188,
+        ["Conga"] = 1840682740,
+        ["CozyChair"] = 1847194445,
+        ["Crabby"] = 1835885741,
+        ["CrabRave"] = 107342460864353,
+        ["CuddleBearSit"] = 103795552668647,
+        ["CuerdasDelAlma"] = 1838904664,
+        ["CyberBroom"] = 1837252757,
+        ["DeadBoneStride"] = 1841036900,
+        ["Distraction"] = 5589805449,
+        ["DogParty"] = 1843403987,
+        ["DreamyCloud"] = 136646292451106,
+        ["DuckyMarch"] = 1836660569,
+        ["DynastyDrumming"] = { 9040111018, 1845963328, 9046676631, 1839459618 },
+        ["EncapsulatedBubble"] = 123150573629544,
+        ["Epicaricacy"] = { 9094536756, 3604152746, 2859239852, 6357412245, 3604140002, 9094387306, 9094389373, 6083193447 },
+        ["Facepalm"] = 173818824,
+        ["FastFoodDelight"] = 96073718689833,
+        ["Fazbore"] = 9072301639,
+        ["FlashingLights"] = 9043228726,
+        ["Flexing"] = 9040328140,
+        ["FlyingFish"] = 129978379605810,
+        ["FlyingSleigh"] = 9038471642,
+        ["Freestyle"] = 1847582197,
+        ["FreshFlop"] = 129995441623039,
+        ["FrightFunk"] = 1836786439,
+        ["Frolic"] = 99291075044992,
+        ["FrostDrake"] = { 1847755467, 1847755266 },
+        ["FrutigerFloatie"] = 135283078333452,
+        ["GalacticBound"] = 120306291221994,
+        ["GamingTime"] = 1842892836,
+        ["Gangnam"] = 1840043516,
+        ["GhastlyGrimoire"] = 1843397281,
+        ["GhoulishGalleon"] = 9114228918,
+        ["Gmod"] = 1847228473,
+        ["GoldRitual"] = 1836476042,
+        ["GoofyStride"] = 1839311958,
+        ["GraveRider"] = 1846558629,
+        ["Griddy"] = 1841590283,
+        ["Gyrating"] = 9042930938,
+        ["HarpRecital"] = 1836393811,
+        ["HeadlessBaller"] = 9042109851,
+        ["HeadlessHorseman"] = 132143414909199,
+        ["Heaventaker"] = 1839075218,
+        ["HeliosChariot"] = 1842437907,
+        ["Hired"] = 1837851744,
+        ["HitTheJackpot"] = 115869696246143,
+        ["HoneyPool"] = 112707360250366,
+        ["HoveringCrystal"] = 1837486779,
+        ["IceFishing"] = 1847389463,
+        ["Infectious"] = 9040145864,
+        ["IrishJig"] = 9039477709,
+        ["Kickback"] = { 1844694201, 1843272362, 1845741464 },
+        ["LadybugFlight"] = 9045962979,
+        ["LDance"] = 1846469019,
+        ["LeapingDolphin"] = 119628288257106,
+        ["LemonadeStand"] = 96055841088274,
+        ["LineDance"] = 1848212835,
+        ["LittleJiggy"] = 9044433139,
+        ["LotusSwing"] = 104525574451549,
+        ["LunarParty"] = 1836048649,
+        ["M3GANDance"] = 80330439169850,
+        ["Macarena"] = 17181642702,
+        ["ManyFans"] = 1838890637,
+        ["MaracaTime"] = 1840435892,
+        ["Marching"] = 1846746381,
+        ["MarchShowcase"] = 1846160143,
+        ["MariachiBand"] = 134959415719456,
+        ["Mashle"] = 1847180351,
+        ["MegaflyJet"] = 72710061789341,
+        ["Moonwalk"] = 1840177685,
+        ["MountedSeahorse"] = 114609192456425,
+        ["NeptunesThrone"] = 1848195207,
+        ["Nizmoo"] = 15089778847,
+        ["Nostalgia"] = 10641626669,
+        ["Nutcracker"] = 1846627694,
+        ["OiiaOiia"] = 77446822492985,
+        ["Outlaw"] = 137299960951971,
+        ["ParkerPride"] = 1837664271,
+        ["PawsClaws"] = 1842288556,
+        ["PBJT"] = 1839118973,
+        ["PonPon"] = 1835761714,
+        ["PoolTime"] = 1839198233,
+        ["Popipopi"] = 9039445224,
+        ["Popular"] = 138219559979274,
+        ["PotionMash"] = 35930009,
+        ["PumpItUp"] = 1839926069,
+        ["QueensAppearance"] = 120762187006495,
+        ["RainingTacos"] = 142376088,
+        ["Rambunctious"] = 1847853099,
+        ["Reanimated"] = 1847068926,
+        ["RegalWalk"] = 140255571286893,
+        ["Robot"] = 1839529551,
+        ["RobotM3GAN"] = 1847853099,
+        ["Rocket"] = 4454997815,
+        ["RockingHorse"] = 1847193822,
+        ["RockinStride"] = { 1837843587, 75005539309691, 1846890705, 9045500818, 118793808010485 },
+        ["RowBoat"] = 1844645532,
+        ["RudolphMount"] = 9046751883,
+        ["RushinAround"] = 1845031840,
+        ["RussianDance"] = 1840183276,
+        ["SantaMech"] = 1837321766,
+        ["ScorchedEarth"] = 9048229950,
+        ["SeeTinh"] = 115566443106041,
+        ["SerenePerch"] = 1839805968,
+        ["SeriousMarch"] = 1842186884,
+        ["ShellHermit"] = 1839267262,
+        ["ShubaDance"] = 77446822492985,
+        ["SightlessDance"] = 134374904055454,
+        ["Sit"] = 360202811,
+        ["SkateboardStroll"] = 22917014,
+        ["SkiSpree"] = 1837344499,
+        ["SledDrifting"] = 1842713774,
+        ["Sleep"] = 8227660256,
+        ["Sleepybara"] = 70552340832713,
+        ["Smile"] = 79974903670937,
+        ["Smug"] = 1835704870,
+        ["SnailMail"] = 9045713778,
+        ["SnowAngel"] = 88335403434652,
+        ["SnowmanConstruction"] = 1845170721,
+        ["SnowmobileCruise"] = 2154685557,
+        ["SolarBike"] = 97100369595333,
+        ["SolarConqueror"] = 1840488369,
+        ["SolarSlayer"] = 1839849378,
+        ["SpiritedAway"] = 1836918703,
+        ["SpookyTime"] = 1841601203,
+        ["StarPower"] = 1837696629,
+        ["StealthyBox"] = 113603259167759,
+        ["Stride"] = 1844684317,
+        ["SubmarineRide"] = 136827064604146,
+        ["SummerDays"] = 9047869288,
+        ["SummerLowrider"] = 125631342429119,
+        ["SwagWalk"] = 9042679995,
+        ["Tank"] = 4976628801,
+        ["TexasStyle"] = 5054944078,
+        ["Thriller"] = 11300625654,
+        ["TouchGrass"] = 140533669480753,
+        ["ToyTrainRide"] = 74121765957356,
+        ["TurkeyJockey"] = 1839413554,
+        ["TurtleHobble"] = 1844782107,
+        ["ValentineComputer"] = 132469746985185,
+        ["WerewolfHowl"] = 357647862,
+        ["Wess"] = 88655232862426,
+        ["WindupDance"] = 1838103156,
+        ["WindUpPose"] = 1838103193,
+        ["WingedRoyalSit"] = 115975784564662,
+        ["WinterMelody"] = { 9044918945, 81307576830692, 9045083983, 88718172625349 },
+        ["WinterOf85"] = 120984254901586,
+        ["WinterRide"] = 1837309597,
+        ["Writhing"] = 1840686367,
+        ["Xylobone"] = 1843700415,
+        ["ZenSerenity"] = 1847476575,
+        ["ZombieStride"] = 1131937949,
+    }
+
+    -- Sonido original de cada modulo antes de que el cambiador de PC lo reemplace (para poder encadenar cambios)
+    local ORIGINAL = {}
+
+    -- Reemplaza EmoteInfo.Sound del modulo (solo en tu cliente); guarda el original la primera vez
+    function setEmoteSoundRaw(moduleInst, raw)
+        local ok, data = pcall(require, moduleInst)
+        if ok and type(data) == "table" and type(data.EmoteInfo) == "table" then
+            if ORIGINAL[moduleInst] == nil then
+                ORIGINAL[moduleInst] = data.EmoteInfo.Sound
+            end
+            data.EmoteInfo.Sound = raw
+            return true
+        end
+        return false
+    end
+
+    -- Devuelve el valor crudo de Sound (numero o lista) y de donde salio ("modulo" / "tabla")
+    function getEmoteSoundRaw(emoteName, moduleInst)
+        if typeof(moduleInst) == "Instance" and moduleInst:IsA("ModuleScript") then
+            if ORIGINAL[moduleInst] ~= nil then
+                return ORIGINAL[moduleInst], "modulo"
+            end
+            local ok, data = pcall(require, moduleInst)
+            if ok and type(data) == "table" and type(data.EmoteInfo) == "table" and data.EmoteInfo.Sound ~= nil then
+                return data.EmoteInfo.Sound, "modulo"
+            end
+        end
+        if SOUNDS[emoteName] ~= nil then
+            return SOUNDS[emoteName], "tabla"
+        end
+        return nil, nil
+    end
+
+    -- Devuelve "rbxassetid://..." listo para Sound.SoundId, o "" si el emote no tiene sonido
+    function resolveEmoteSoundId(emoteName, moduleInst)
+        local raw = getEmoteSoundRaw(emoteName, moduleInst)
+        if type(raw) == "table" then
+            if #raw == 0 then return "" end
+            raw = raw[math.random(1, #raw)]
+        end
+        raw = tonumber(raw)
+        if not raw or raw == 0 then return "" end
+        return "rbxassetid://" .. tostring(raw)
+    end
+end
+
+function playEmoteSound(emote, rig)
+    local soundId = emote.soundId
+    if soundId == "" then
+        soundId = resolveEmoteSoundId(emote.emoteName, emoteModuleCache[emote.emoteKey or emote.emoteName])
+    end
+    if soundId == "" then return end
+    local snd = Instance.new("Sound")
+    snd.SoundId = soundId
+    snd.Volume  = 0.5
+    snd.Looped  = false
+    snd.Parent  = rig
+    snd:Play()
+    activeSound = snd
+end
+
+function onEmoteAnimPlayed(anim, track)
+    if not EmoteState.enabled or not EmoteState.emoteIdx then return end
+    if substituting then return end
+
+    local id = track.Animation and track.Animation.AnimationId
+    if not id then return end
+
+    if IDLE_IDS[id] then
+        local selectedEmote = EmoteState.emoteIdx and EMOTES[EmoteState.emoteIdx]
+        if selectedEmote
+        and selectedEmote.emoteName == "GhoulishGalleon"
+        and inEvadeEmote then
+            return
+        end
+        if activeVisualTrack then task.spawn(cleanupActiveEmote) end
+        return
+    end
+
+    if not inEvadeEmote then return end
+
+    local emote = EMOTES[EmoteState.emoteIdx]
+    if not emote or emote.animId == "" then return end
+    if emote.animId == id then return end
+
+    substituting = true
+    cleanupActiveEmote()
+    local visualEpoch = emoteGeneration
+
+    pcall(function()
+        local rig = anim.Parent.Parent
+        for _, snd in ipairs(rig:GetDescendants()) do
+            if snd:IsA("Sound") and snd.IsPlaying then snd:Stop() end
+        end
+    end)
+
+    pcall(function()
+        if activeSoundKillerConn then
+            activeSoundKillerConn:Disconnect()
+            activeSoundKillerConn = nil
+        end
+        local playersFolder = workspace:FindFirstChild("Players")
+        local charModel = playersFolder and playersFolder:FindFirstChild(LocalPlayer.Name)
+        if charModel then
+            local hrp = charModel:FindFirstChild("HumanoidRootPart")
+            local soundPos = hrp and hrp:FindFirstChild("SoundPos")
+            if soundPos then
+                for _, snd in ipairs(soundPos:GetChildren()) do
+                    if snd:IsA("Sound") and snd.Name == "EmoteSound" then
+                        pcall(function() snd:Stop() end)
+                    end
+                end
+            end
+            activeSoundKillerConn = charModel.DescendantAdded:Connect(function(inst)
+                if inst:IsA("Sound") and inst.Name == "EmoteSound" then
+                    task.defer(function()
+                        pcall(function() inst:Stop() end)
+                    end)
+                end
+            end)
+        end
+    end)
+
+    pcall(function()
+        local rig = anim.Parent.Parent
+        for _, obj in ipairs(rig:GetChildren()) do
+            if obj:IsA("Model") and obj ~= rig:FindFirstChildOfClass("Humanoid") then
+                obj:Destroy()
+            end
+        end
+    end)
+
+    pcall(function() track:Stop(0) end)
+
+    local fake = Instance.new("Animation")
+    fake.AnimationId = emote.animId
+    local ok, visualTrack = pcall(function()
+        return anim:LoadAnimation(fake)
+    end)
+
+    if ok and visualTrack then
+        if visualEpoch ~= emoteGeneration or not inEvadeEmote then
+            pcall(function() visualTrack:Stop(0); fake:Destroy() end)
+            task.defer(function() substituting = false end)
+            return
+        end
+        activeVisualTrack = visualTrack
+        visualTrack.Priority = Enum.AnimationPriority.Action4
+        visualTrack.Looped = true
+        visualTrack:Play()
+        if visualEpoch ~= emoteGeneration or not inEvadeEmote then
+            if activeVisualTrack == visualTrack then activeVisualTrack = nil end
+            pcall(function() visualTrack:Stop(0); fake:Destroy() end)
+            task.defer(function() substituting = false end)
+            return
+        end
+
+        task.spawn(function()
+            local rig = anim.Parent and anim.Parent.Parent
+            if rig then
+                local okProps, errProps = pcall(spawnEmoteProps, emote, rig, visualEpoch)
+                if not okProps then warn("[Yin Yang] No se pudieron cargar objetos del emote: " .. tostring(errProps)) end
+            end
+        end)
+
+        pcall(function()
+            local rig = anim.Parent.Parent
+            playEmoteSound(emote, rig)
+        end)
+
+        visualTrack.Stopped:Connect(function()
+            if activeVisualTrack ~= visualTrack then
+                pcall(function() fake:Destroy() end)
+                return
+            end
+
+            if not inEvadeEmote or visualEpoch ~= emoteGeneration then
+                activeVisualTrack = nil
+                pcall(function() fake:Destroy() end)
+                return
+            end
+
+            if activeVisualTrackRestarting then return end
+            activeVisualTrackRestarting = true
+            task.defer(function()
+                activeVisualTrackRestarting = false
+                if activeVisualTrack ~= visualTrack
+                    or not inEvadeEmote
+                    or visualEpoch ~= emoteGeneration then
+                    return
+                end
+
+                pcall(function()
+                    visualTrack.Looped = true
+                    visualTrack.TimePosition = 0
+                    visualTrack:Play(0)
+                end)
+            end)
+        end)
+    end
+
+    task.defer(function() substituting = false end)
+end
+
+-- Detecta tanto el rig de Evade como los visuales y animadores creados después.
+-- Un monitor por ejecución: si se ejecuta nuevamente, el anterior se detiene.
+function connectEmoteRig(animators)
+    disconnectEmoteConnections(emoteConnections)
+    for _, animator in ipairs(animators) do
+        local target = animator
+        emoteConnections[#emoteConnections + 1] = target.AnimationPlayed:Connect(function(track)
+            onEmoteAnimPlayed(target, track)
+        end)
+    end
+end
+
+function getEmoteRigAnimators()
+    local result, seen = {}, {}
+    local rigs = workspace:FindFirstChild("Rigs")
+    local rig = rigs and rigs:FindFirstChild(LocalPlayer.Name)
+    local char = LocalPlayer.Character
+    local function collect(model)
+        if not model then return end
+        for _, controller in ipairs(model:GetChildren()) do
+            if controller:IsA("Humanoid") or controller:IsA("AnimationController") then
+                local animator = controller:FindFirstChildOfClass("Animator")
+                if animator and not seen[animator] then
+                    seen[animator] = true
+                    result[#result + 1] = animator
+                end
+            end
+        end
+    end
+    collect(rig)
+    collect(char and char:FindFirstChild("R15Visual"))
+    collect(char)
+    return result
+end
+
+buildEmoteCache()
+
+do
+local YYEmoteMonitor = (type(getgenv) == "function" and getgenv()) or _G
+if YYEmoteMonitor.YYVisualAnimatorMonitor then
+    YYEmoteMonitor.YYVisualAnimatorMonitor.active = false
+end
+local monitor = { active = true }
+YYEmoteMonitor.YYVisualAnimatorMonitor = monitor
+task.spawn(function()
+    local last = {}
+    while monitor.active do
+        local current = getEmoteRigAnimators()
+        local changed = #current ~= #last
+        if not changed then
+            for i, animator in ipairs(current) do
+                if last[i] ~= animator then changed = true break end
+            end
+        end
+        if changed then
+            connectEmoteRig(current)
+            last = current
+        end
+        task.wait(0.5)
+    end
+    disconnectEmoteConnections(emoteConnections)
+end)
+end
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    bindEmoteCharacterLifecycle(char)
+end)
+
+LocalPlayer.CharacterRemoving:Connect(function()
+    resetEmoteRuntime()
+    disconnectEmoteConnections(emoteLifecycleConnections)
+end)
+
+bindEmoteCharacterLifecycle(LocalPlayer.Character)
+setupRoundCleanupWatchers()
+
+local EmoteGridItems = {
+    { Image = "rbxassetid://74660035371902",  LabelES = "Broom of Doom",   LabelEN = "Broom of Doom",   emoteKey = "Broom"          },
+    { Image = "rbxassetid://73174831119162",  LabelES = "Griddy",         LabelEN = "Griddy",         emoteKey = "Griddy" },
+    { Image = "rbxassetid://98064200423688",  LabelES = "Popular",        LabelEN = "Popular",        emoteKey = "Popular" },
+    { Image = "rbxassetid://127215087541402", LabelES = "Writhing",       LabelEN = "Writhing",       emoteKey = "Writhing" },
+    { Image = "rbxassetid://84918625639293",  LabelES = "Astro Slide",    LabelEN = "Astro Slide",    emoteKey = "AstroSlide" },
+    { Image = "rbxassetid://84060840420307",  LabelES = "Moonwalk",       LabelEN = "Moonwalk",       emoteKey = "Moonwalk" },
+    { Image = "rbxassetid://71947616607317",  LabelES = "Banana Dance",   LabelEN = "Banana Dance",   emoteKey = "BananaDance" },
+    { Image = "rbxassetid://110443286307594", LabelES = "OiiaOiia",       LabelEN = "OiiaOiia",       emoteKey = "OiiaOiia" },
+    { Image = "rbxassetid://86302242319867",  LabelES = "Zombie Stride 1", LabelEN = "Zombie Stride 1", emoteKey = "ZombieStride1" },
+    { Image = "rbxassetid://86302242319867",  LabelES = "Zombie Stride 2", LabelEN = "Zombie Stride 2", emoteKey = "ZombieStride2" },
+    { Image = "rbxassetid://86302242319867",  LabelES = "Zombie Stride 3", LabelEN = "Zombie Stride 3", emoteKey = "ZombieStride3" },
+    { Image = "rbxassetid://136281024873093", LabelES = "Ghoulish Galleon", LabelEN = "Ghoulish Galleon", emoteKey = "GhoulishGalleon" },
+    { Image = "rbxassetid://124775667511401", LabelES = "Solar Slayer 1",  LabelEN = "Solar Slayer 1",  emoteKey = "SolarSlayer1" },
+    { Image = "rbxassetid://119932397286210", LabelES = "Solar Slayer 2",  LabelEN = "Solar Slayer 2",  emoteKey = "SolarSlayer2" },
+    { Image = "rbxassetid://124775667511401", LabelES = "Solar Combine",   LabelEN = "Solar Combine",   emoteKey = "SolarCombine" },
+    { Image = "rbxassetid://88980462354208",  LabelES = "Rockin' Stride",  LabelEN = "Rockin' Stride",  emoteKey = "RockinStride"   },
+    { Image = "rbxassetid://120404811560579", LabelES = "Headless Baller", LabelEN = "Headless Baller", emoteKey = "HeadlessBaller" },
+    { Image = "rbxassetid://88586004283343",  LabelES = "Banger",          LabelEN = "Banger",          emoteKey = "Banger"         },
+    { Image = "rbxassetid://88448996681393",  LabelES = "Bold March",      LabelEN = "Bold March",      emoteKey = "BoldMarch"      },
+}
+
+local emoteIndexByKey = {}
+for i, e in ipairs(EMOTES) do
+    emoteIndexByKey[e.emoteKey or e.emoteName] = i
+end
+
+-- ===== Diseño compartido de las pestañas Emote (PC), Cosmetics y Skins =====
+-- Todos los colores salen de la paleta del tema activo (mismos helpers que la pestaña Avatar) y se repintan al cambiar de tema.
+-- Es global (sin "local") porque el script principal ya tiene 195 de 200 variables locales.
+AllDesign = {}
+
+-- Íconos de pestaña por tema, copiados de TabIcons en themes_v16 (solo Senju define TabIcons).
+-- Los demás temas usan el ícono original de la pestaña (los mismos ids con que se crean las pestañas).
+AllDesign.TabIcons = {
+    Senju = {
+        All = "rbxassetid://139112968149605",
+        Emote = "rbxassetid://101452871224485",
+    },
+}
+AllDesign.DefaultTabIcons = {
+    All = "rbxassetid://125111822154519",
+    Emote = "rbxassetid://97339999657987",
+}
+
+function AllDesign.CurrentIcon(key)
+    local themeName = nil
+    pcall(function()
+        themeName = UI.CurrentTheme
+    end)
+    local themed = AllDesign.TabIcons[themeName]
+    if type(themed) == "table" and themed[key] then
+        return themed[key]
+    end
+    return AllDesign.DefaultTabIcons[key]
+end
+
+-- Las piezas las arma la librería (YinYang.Kit.Page) con el tema activo; acá solo se pasan nombres y textos.
+-- Mismas firmas que antes: las pestañas que las usan no cambian.
+function AllDesign.Page()
+    local K = YYKit()
+    if not (K and K.Page) then error("la librería UI no tiene las piezas de página (actualizala)") end
+    return K.Page
+end
+
+function AllDesign.Card(page, name, height, transparency)
+    return AllDesign.Page().Card(page, {Name = name, Height = height, Transparency = transparency})
+end
+
+function AllDesign.Label(parent, spanish, english, textSize, font, role, position, size)
+    return AllDesign.Page().Label(parent, {Text = scriptText(spanish, english), Es = spanish, En = english, TextSize = textSize, Font = font,
+        Role = role, Position = position, Size = size})
+end
+
+function AllDesign.Header(page, titleSpanish, titleEnglish, descSpanish, descEnglish, iconKey)
+    iconKey = iconKey or "All"
+    local header = AllDesign.Page().Header(page, {Name = "AllDesignHeader", BarName = "AllDesignAccentBar",
+        IconFn = function() return AllDesign.CurrentIcon(iconKey) end,
+        Title = scriptText(titleSpanish, titleEnglish), TitleEs = titleSpanish, TitleEn = titleEnglish,
+        Desc = scriptText(descSpanish, descEnglish), DescEs = descSpanish, DescEn = descEnglish})
+    return header
+end
+
+function AllDesign.Field(page, titleSpanish, titleEnglish, placeholderSpanish, placeholderEnglish)
+    return AllDesign.Page().Field(page, {Name = "AllDesignField",
+        Caption = scriptText(titleSpanish, titleEnglish), CaptionEs = titleSpanish, CaptionEn = titleEnglish,
+        Placeholder = scriptText(placeholderSpanish, placeholderEnglish), PlaceholderEs = placeholderSpanish, PlaceholderEn = placeholderEnglish})
+end
+
+function AllDesign.Button(page, spanish, english, callback, primary)
+    local holder = AllDesign.Page().Button(page, {Name = primary and "AllDesignPrimaryButton" or "AllDesignSecondaryButton",
+        Primary = primary and true or false, Text = scriptText(spanish, english), Es = spanish, En = english,
+        OnClick = function() callback() end})
+    return holder
+end
+
+function AllDesign.Status(page, spanish, english)
+    local label = AllDesign.Page().Status(page, {Name = "AllDesignStatus", TextName = "AllDesignStatusText",
+        Text = scriptText(spanish, english), Es = spanish, En = english})
+    return label
+end
+
+function AllDesign.SetStatus(label, text, color)
+    AllDesign.Page().SetStatus(label, text, color)
+end
+
+function setupEmoteCarousel()
+local EmoteCarousel = nil
+local EmotePages = {
+    PC = nil,
+    Mobile = nil,
+}
+local EmoteMobileGridController = nil
+local EmoteActivePage = nil
+local EmoteCarouselAnimating = false
+local EmoteCarouselHeightUpdating = false
+local EmoteCarouselSwipe = {
+    input = nil,
+    start = nil,
+    threshold = 36,
+}
+
+local function trackEmoteInstance(inst)
+    if type(inst) == "table" then
+        inst = inst.Holder
+    end
+    return inst
+end
+
+local function ensureEmoteCarousel()
+    if EmoteCarousel and EmoteCarousel.Parent then
+        return EmoteCarousel
+    end
+
+    EmoteCarousel = YYKitMake("Frame")
+    EmoteCarousel.Name = "EmoteCarousel"
+    EmoteCarousel.Parent = TabEmote.Page
+    EmoteCarousel.Size = UDim2.new(1, 0, 0, 430)
+    EmoteCarousel.BackgroundTransparency = 1
+    EmoteCarousel.BorderSizePixel = 0
+    EmoteCarousel.ClipsDescendants = true
+    EmoteCarousel.LayoutOrder = -900
+    EmoteCarousel.ZIndex = 8
+
+    return EmoteCarousel
+end
+
+local function updateEmoteCarouselHeight(page)
