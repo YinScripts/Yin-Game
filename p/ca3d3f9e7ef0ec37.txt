@@ -1,0 +1,567 @@
+                math.floor(e.Color.G * 255 + 0.5),
+                math.floor(e.Color.B * 255 + 0.5),
+            },
+            transp = e.Transp,
+            collide = e.Collide,
+        }
+    end
+
+    local function selectEntry(e)
+        State.Selected = e
+        if Hooks.onSelect then Hooks.onSelect(e) end
+    end
+
+    local function removeEntry(e, toPending)
+        local idx = table.find(State.Entries, e)
+        if idx then table.remove(State.Entries, idx) end
+        if e.Part then
+            State.PartToEntry[e.Part] = nil
+            pcall(function() e.Part:Destroy() end)
+            e.Part = nil
+        end
+        if toPending and e.Path and e.Map then
+            table.insert(State.Pending, entryToRecord(e))
+        end
+        if State.Selected == e then selectEntry(nil) end
+        if Hooks.onListChanged then Hooks.onListChanged() end
+    end
+
+    local function addFromRecord(target, rec)
+        local e = entryOf(target)
+        if not e then e = newEntry(target) end
+        e.Mult = Vector3.new(rec.mult[1], rec.mult[2], rec.mult[3])
+        e.Color = Color3.fromRGB(rec.color[1], rec.color[2], rec.color[3])
+        e.Transp = rec.transp
+        e.Collide = rec.collide
+        applyEntry(e)
+        if Hooks.onListChanged then Hooks.onListChanged() end
+    end
+
+    -- ==================== GUARDAR / CARGAR ====================
+    local function cleanRecord(raw, map)
+        if type(raw) ~= "table" or type(raw.path) ~= "table" or #raw.path == 0 then return nil end
+        local path = {}
+        for _, seg in ipairs(raw.path) do
+            if type(seg) ~= "table" or type(seg.n) ~= "string" then return nil end
+            path[#path + 1] = { n = seg.n, i = math.max(1, math.floor(num(seg.i, 1))) }
+        end
+        local fp = nil
+        if type(raw.fp) == "table" and type(raw.fp.size) == "table" and type(raw.fp.pos) == "table" then
+            fp = {
+                size = { num(raw.fp.size[1], 0), num(raw.fp.size[2], 0), num(raw.fp.size[3], 0) },
+                pos = { num(raw.fp.pos[1], 0), num(raw.fp.pos[2], 0), num(raw.fp.pos[3], 0) },
+            }
+        end
+        local m = type(raw.mult) == "table" and raw.mult or {}
+        local c = type(raw.color) == "table" and raw.color or {}
+        return {
+            map = map,
+            path = path,
+            root = raw.root == "W" and "W" or nil,
+            fp = fp,
+            class = type(raw.class) == "string" and raw.class or nil,
+            name = type(raw.name) == "string" and raw.name or path[#path].n,
+            mult = {
+                math.clamp(num(m[1], 1), MULT_MIN, MULT_MAX),
+                math.clamp(num(m[2], 1), MULT_MIN, MULT_MAX),
+                math.clamp(num(m[3], 1), MULT_MIN, MULT_MAX),
+            },
+            color = {
+                math.clamp(math.floor(num(c[1], 0)), 0, 255),
+                math.clamp(math.floor(num(c[2], 170)), 0, 255),
+                math.clamp(math.floor(num(c[3], 255)), 0, 255),
+            },
+            transp = math.clamp(num(raw.transp, DEFAULT_TRANSPARENCY), 0, 1),
+            collide = raw.collide ~= false,
+        }
+    end
+
+    local function doSave()
+        local name = mapName()
+        if not name then say("No encuentro el mapa (Workspace.Map), no se guardo nada", "Can't find the map (Workspace.Map), nothing was saved") return end
+        if not canFiles() then say("Tu executor no tiene writefile/readfile/isfile", "Your executor has no writefile/readfile/isfile") return end
+        local items, skipped = {}, 0
+        for _, e in ipairs(State.Entries) do
+            if e.Path and (e.Map == name or e.Map == nil) then
+                items[#items + 1] = entryToRecord(e)
+            elseif not e.Path then
+                skipped = skipped + 1
+            end
+        end
+        -- v69: solo lo pendiente de este mapa (antes se mezclaban mapas si guardabas justo al cambiar)
+        for _, rec in ipairs(State.Pending) do
+            if rec.map == name then items[#items + 1] = rec end
+        end
+        if #items == 0 then say("No hay hitbox del mapa para guardar (no se toco el archivo)", "No map hitboxes to save (file untouched)") return end
+        local ok, err = pcall(function()
+            writefile(filePath(name), HttpService:JSONEncode({ version = 1, map = name, items = items }))
+        end)
+        if ok then
+            local msg = "Guardadas " .. #items .. " hitbox de " .. name
+            local msgEn = "Saved " .. #items .. " hitboxes of " .. name
+            if skipped > 0 then
+                msg = msg .. " (" .. skipped .. " fuera del mapa no se guardan)"
+                msgEn = msgEn .. " (" .. skipped .. " outside the map are not saved)"
+            end
+            say(msg, msgEn)
+        else
+            say("Error al guardar: " .. tostring(err), "Save error: " .. tostring(err))
+        end
+    end
+
+    local function doLoad()
+        local name = mapName()
+        if not name then say("No encuentro el mapa (Workspace.Map)", "Can't find the map (Workspace.Map)") return end
+        if not canFiles() then say("Tu executor no tiene writefile/readfile/isfile", "Your executor has no writefile/readfile/isfile") return end
+        local path = filePath(name)
+        if not isfile(path) then say("No hay hitbox guardadas para " .. name, "No saved hitboxes for " .. name) return end
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+        if not ok or type(data) ~= "table" or type(data.items) ~= "table" then
+            say("El archivo de " .. name .. " no se pudo leer", "The file of " .. name .. " could not be read")
+            return
+        end
+        local added = 0
+        for _, raw in ipairs(data.items) do
+            local rec = cleanRecord(raw, name)
+            if rec then
+                State.Pending[#State.Pending + 1] = rec
+                added = added + 1
+            end
+        end
+        say("Cargando " .. added .. " hitbox de " .. name .. " (se colocan de a poco)...",
+            "Loading " .. added .. " hitboxes of " .. name .. " (placed gradually)...")
+    end
+
+    -- Autoguardado del mapa que se edito (escribe aunque quede vacio: asi "quitar" tambien se guarda)
+    local function autoSave()
+        if not State.Dirty then return end
+        local name = State.DirtyMap or mapName()
+        if not name then return end
+        if not canFiles() then State.Dirty = false return end
+        State.Dirty = false
+        local items = {}
+        for _, e in ipairs(State.Entries) do
+            if e.Path and e.Map == name then items[#items + 1] = entryToRecord(e) end
+        end
+        for _, rec in ipairs(State.Pending) do
+            if rec.map == name then items[#items + 1] = rec end
+        end
+        local ok, err = pcall(function()
+            writefile(filePath(name), HttpService:JSONEncode({ version = 1, map = name, items = items }))
+        end)
+        if not ok then
+            State.Dirty = true
+            say("Error al autoguardar: " .. tostring(err), "Autosave error: " .. tostring(err))
+        end
+    end
+
+    -- Bucle: guarda como maximo 1 vez por segundo y carga solo al entrar a un mapa nuevo
+    task.spawn(function()
+        while State.Alive do
+            task.wait(1)
+            if not State.Alive then break end
+            local cur = mapName()
+            if cur and cur ~= State.LoadedMap then
+                State.LoadedMap = cur
+                pcall(doLoad)
+            end
+            if State.Dirty then pcall(autoSave) end
+        end
+    end)
+
+    -- Cola de pendientes: se resuelven de a una por frame para no trabar el juego
+    task.spawn(function()
+        while State.Alive do
+            if #State.Pending > 0 then
+                local snapshot = {}
+                for i, rec in ipairs(State.Pending) do snapshot[i] = rec end
+                local current = mapName()
+                for _, rec in ipairs(snapshot) do
+                    if not State.Alive then break end
+                    local idx = table.find(State.Pending, rec)
+                    if idx then
+                        if current and rec.map ~= current then
+                            if not (State.Dirty and State.DirtyMap == rec.map) then
+                                table.remove(State.Pending, idx)
+                            end
+                        else
+                            local target = resolvePath(rec.path, rec.fp, rec.class, rec.root)
+                            if target then
+                                table.remove(State.Pending, idx)
+                                addFromRecord(target, rec)
+                            end
+                        end
+                    end
+                    task.wait()
+                end
+            end
+            task.wait(2)
+        end
+    end)
+
+    -- Mantenimiento: seguir al objeto, reconstruir la parte si el juego la borra, limpiar los que desaparecen
+    table.insert(State.Conns, RunService.Heartbeat:Connect(function()
+        for i = #State.Entries, 1, -1 do
+            local e = State.Entries[i]
+            local t = e.Target
+            if (not t) or (not t:IsDescendantOf(Workspace)) then
+                removeEntry(e, true)
+            else
+                if (not e.Part) or (not e.Part:IsDescendantOf(Workspace)) or t.Size ~= e.LastSize then
+                    applyEntry(e)
+                elseif t.CFrame ~= e.LastCF then
+                    e.Part.CFrame = t.CFrame
+                    e.LastCF = t.CFrame
+                end
+            end
+        end
+    end))
+
+    -- ==================== SELECCION TOCANDO LA PANTALLA ====================
+    local function pickPart(screenPos)
+        local cam = Workspace.CurrentCamera
+        if not cam then return nil end
+        local ray = cam:ScreenPointToRay(screenPos.X, screenPos.Y)
+        local ignore = { cam }
+        for _, name in ipairs({ "Players", "PlayerCache", "Rigs" }) do
+            local f = Workspace:FindFirstChild(name)
+            if f then ignore[#ignore + 1] = f end
+        end
+        -- v69: de Effects se pueden elegir puertas, pads, etc.; se ignoran ragdolls, herramientas tiradas y "Ignore"
+        local fx = Workspace:FindFirstChild("Effects")
+        if fx then
+            for _, name in ipairs({ "Ragdolls", "Tools", "Ignore" }) do
+                local f = fx:FindFirstChild(name)
+                if f then ignore[#ignore + 1] = f end
+            end
+        end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = ignore
+        for _ = 1, 6 do
+            local res = Workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+            if not res then return nil end
+            local part = res.Instance
+            if State.PartToEntry[part] then return part end
+            if part:IsA("Terrain") then return nil end
+            if part.Transparency >= 0.99 then
+                ignore[#ignore + 1] = part
+                params.FilterDescendantsInstances = ignore
+            else
+                return part
+            end
+        end
+        return nil
+    end
+
+    local function onPick(screenPos)
+        local part = pickPart(screenPos)
+        if not part then
+            say("No toque ningun objeto, proba de nuevo", "You didn't tap any object, try again")
+            return
+        end
+        local e = State.PartToEntry[part] or entryOf(part)
+        local created = false
+        if not e then
+            e = newEntry(part)
+            created = true
+            markDirty(e)
+        end
+        State.Picking = false
+        if Hooks.pickOff then Hooks.pickOff() end
+        selectEntry(e)
+        if Hooks.onListChanged then Hooks.onListChanged() end
+        if created and not e.Path then
+            say("Listo: " .. e.Name .. ". Ojo: no es del mapa, esta no se puede guardar",
+                "Done: " .. e.Name .. ". Note: it's not part of the map, this one can't be saved")
+        end
+    end
+
+    table.insert(State.Conns, UserInputService.TouchTapInWorld:Connect(function(pos, processed)
+        if State.Picking and not processed then onPick(pos) end
+    end))
+
+    table.insert(State.Conns, UserInputService.InputBegan:Connect(function(input, processed)
+        if State.Picking and not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
+            onPick(Vector2.new(input.Position.X, input.Position.Y))
+        end
+    end))
+
+    -- ==================== UI PROPIA (sin librerias externas) ====================
+    -- Ventana flotante hecha aca mismo: fondo negro semitransparente, acento azul, iconos lucide.
+    -- No descarga nada para verse: todos los colores salen de la tabla Theme.
+    local TweenService = game:GetService("TweenService")
+
+    local PRESET_COLORS = {
+        Color3.fromRGB(0, 170, 255), Color3.fromRGB(255, 60, 60), Color3.fromRGB(60, 220, 110), Color3.fromRGB(255, 220, 50),
+        Color3.fromRGB(170, 90, 255), Color3.fromRGB(255, 150, 40), Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 90, 200),
+    }
+    local RAINBOW = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)), ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+        ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
+        ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)), ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+    })
+
+    local Theme = {
+        Panel = Color3.fromRGB(8, 9, 13),
+        PanelAlpha = 0.2,
+        White = Color3.fromRGB(255, 255, 255),
+        Text = Color3.fromRGB(238, 241, 247),
+        Dim = Color3.fromRGB(139, 146, 162),
+        Accent = Color3.fromRGB(64, 169, 255),
+        Danger = Color3.fromRGB(235, 77, 90),
+    }
+
+    -- IDs del pack lucide (iconos.txt)
+    local ICON = {
+        box = 101768155599700, minus = 118026365011536, maximize = 76045941763188,
+        pointer = 107150227368485, trash = 109843431391323, scaling = 122360365318466,
+        palette = 86350350950064, save = 126116963775616, load = 76018996254888,
+        layers = 81973586053257, shieldOn = 87354736164608, shieldOff = 133426959132690,
+        pencil = 137986121120732, info = 124560466474914, power = 96479131758775, close = 110786993356448,
+    }
+
+    local STYLE = {
+        normal = { bg = Theme.White, a = 0.93, ah = 0.85, st = Theme.White, sa = 0.86, tx = Theme.Text },
+        accent = { bg = Theme.Accent, a = 0.78, ah = 0.62, st = Theme.Accent, sa = 0.45, tx = Color3.fromRGB(232, 245, 255) },
+        danger = { bg = Theme.Danger, a = 0.85, ah = 0.7, st = Theme.Danger, sa = 0.55, tx = Color3.fromRGB(255, 226, 229) },
+        dim = { bg = Theme.White, a = 0.96, ah = 0.9, st = Theme.White, sa = 0.92, tx = Theme.Dim },
+    }
+
+    local function new(class, props, parent)
+        local o = Instance.new(class)
+        for k, v in pairs(props or {}) do o[k] = v end
+        if parent then o.Parent = parent end
+        return o
+    end
+
+    local function corner(o, r)
+        return new("UICorner", { CornerRadius = UDim.new(0, r) }, o)
+    end
+
+    local function stroke(o, color, alpha, thickness)
+        return new("UIStroke", { Color = color, Transparency = alpha, Thickness = thickness or 1,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+    end
+
+    local function padding(o, l, t, r, b)
+        return new("UIPadding", { PaddingLeft = UDim.new(0, l), PaddingTop = UDim.new(0, t),
+            PaddingRight = UDim.new(0, r), PaddingBottom = UDim.new(0, b) }, o)
+    end
+
+    local function vlist(o, gap)
+        return new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, gap or 0) }, o)
+    end
+
+    local function tween(o, t, props)
+        pcall(function()
+            TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+        end)
+    end
+
+    local function text(parent, props)
+        local p = {
+            BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Left, Text = "",
+        }
+        for k, v in pairs(props or {}) do p[k] = v end
+        return new("TextLabel", p, parent)
+    end
+
+    local function icon(parent, id, size, color, props)
+        local p = {
+            BackgroundTransparency = 1, Image = "rbxassetid://" .. tostring(id), ImageColor3 = color or Theme.Text,
+            Size = UDim2.fromOffset(size, size), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        }
+        for k, v in pairs(props or {}) do p[k] = v end
+        return new("ImageLabel", p, parent)
+    end
+
+    -- el contenedor se monta donde el executor lo permita (gethui > CoreGui > PlayerGui)
+    local function mountGui(gui)
+        if type(gethui) == "function" then
+            local ok = pcall(function() gui.Parent = gethui() end)
+            if ok and gui.Parent then return end
+        end
+        local ok2 = pcall(function() gui.Parent = game:GetService("CoreGui") end)
+        if ok2 and gui.Parent then return end
+        gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    -- cajas apilables: cada una lleva su propio contador de orden
+    local function newBox(frame)
+        return { Frame = frame, n = 0 }
+    end
+    local function nextIn(box)
+        box.n = box.n + 1
+        return box.n
+    end
+
+    -- Boton con icono opcional, hover y estado "encendido"
+    local function makeButton(parent, o)
+        local S = STYLE[o.Style or "normal"]
+        local hasText = (o.Text ~= nil and o.Text ~= "") or o.Es ~= nil
+        local btn = new("TextButton", {
+            LayoutOrder = o.LayoutOrder or 0, Size = o.Size, AutoButtonColor = false, Text = "", BorderSizePixel = 0,
+            BackgroundColor3 = S.bg, BackgroundTransparency = S.a,
+        }, parent)
+        corner(btn, o.Radius or 9)
+        local st = stroke(btn, S.st, S.sa, 1)
+        local ic, txt
+        if o.Icon then
+            ic = icon(btn, o.Icon, o.IconSize or 15, S.tx, hasText and { Position = UDim2.new(0, 17, 0.5, 0) } or nil)
+        end
+        if hasText then
+            txt = text(btn, {
+                Size = UDim2.new(1, o.Icon and -34 or -8, 1, 0), Position = UDim2.new(0, o.Icon and 32 or 4, 0, 0),
+                Font = Enum.Font.GothamMedium, TextSize = o.TextSize or 12, TextColor3 = S.tx, Text = o.Es and scriptText(o.Es, o.En) or o.Text,
+                TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd,
+            })
+        end
+        local curEs, curEn = o.Es, o.En
+        if txt and curEs then
+            Relabel[#Relabel + 1] = function() txt.Text = scriptText(curEs, curEn) end
+        end
+        local B = { Button = btn, On = false }
+        local hover = false
+        local function render()
+            local bg, a, sc, sa, tx
+            if B.On then
+                bg, a, sc, sa, tx = Theme.Accent, 0.45, Theme.Accent, 0.1, Theme.White
+            else
+                bg, a, sc, sa, tx = S.bg, (hover and S.ah or S.a), S.st, (hover and math.max(S.sa - 0.12, 0) or S.sa), S.tx
+            end
+            tween(btn, 0.12, { BackgroundColor3 = bg, BackgroundTransparency = a })
+            tween(st, 0.12, { Color = sc, Transparency = sa })
+            if txt then tween(txt, 0.12, { TextColor3 = tx }) end
+            if ic then tween(ic, 0.12, { ImageColor3 = tx }) end
+        end
+        function B:SetOn(on)
+            B.On = (on == true)
+            render()
+        end
+        function B:SetText(es, en)
+            curEs, curEn = es, en or es
+            if txt then txt.Text = scriptText(curEs, curEn) end
+        end
+        function B:SetIcon(id)
+            if ic then ic.Image = "rbxassetid://" .. tostring(id) end
+        end
+        btn.MouseEnter:Connect(function() hover = true render() end)
+        btn.MouseLeave:Connect(function() hover = false render() end)
+        btn.Activated:Connect(function()
+            if o.OnClick then o.OnClick() end
+        end)
+        return B
+    end
+
+    -- fila de botones; Width de cada uno es fraccion (0-1) del ancho
+    local function buttonRow(box, defs, height, gap)
+        gap = gap or 6
+        local row = new("Frame", { LayoutOrder = nextIn(box), Size = UDim2.new(1, 0, 0, height or 32), BackgroundTransparency = 1 }, box.Frame)
+        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, gap) }, row)
+        local out = {}
+        for i, d in ipairs(defs) do
+            d.LayoutOrder = i
+            d.Size = UDim2.new(d.Width, -gap * (#defs - 1) * d.Width, 1, 0)
+            out[i] = makeButton(row, d)
+        end
+        return out
+    end
+
+    local function Build()
+        local Ctl = {}
+        local conns = {}
+        local function keep(c)
+            conns[#conns + 1] = c
+            return c
+        end
+
+        local gui = new("ScreenGui", {
+            Name = "YYHitboxStudio", ResetOnSpawn = false, DisplayOrder = 100, IgnoreGuiInset = true,
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        })
+        mountGui(gui)
+        Hooks.gui = gui
+
+        local FULL = UDim2.new(0, 300, 0.85, 0)
+        local main = new("Frame", {
+            Name = "Main", Size = FULL, Position = UDim2.new(1, -312, 0, 10), BorderSizePixel = 0, ClipsDescendants = true,
+            BackgroundColor3 = Theme.Panel, BackgroundTransparency = Theme.PanelAlpha,
+        }, gui)
+        corner(main, 16)
+        stroke(main, Theme.White, 0.82, 1)
+        new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(165, 170, 185)), Rotation = 90 }, main)
+
+        -- ---------- cabecera ----------
+        local header = new("Frame", { Name = "Header", Size = UDim2.new(1, 0, 0, 52), BackgroundTransparency = 1, Active = true }, main)
+        local logo = new("Frame", {
+            Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(32, 32), BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.82,
+        }, header)
+        corner(logo, 9)
+        stroke(logo, Theme.Accent, 0.55, 1)
+        icon(logo, ICON.box, 18, Theme.Accent)
+        tr(text(header, { Position = UDim2.fromOffset(54, 9), Size = UDim2.new(1, -150, 0, 18), Font = Enum.Font.GothamBold,
+            TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd }), "ESTUDIO DE HITBOX", "HITBOX STUDIO")
+        local subLabel = text(header, { Position = UDim2.fromOffset(54, 27), Size = UDim2.new(1, -150, 0, 14), TextSize = 11,
+            TextColor3 = Theme.Dim, Text = "Ninguna seleccionada", TextTruncate = Enum.TextTruncate.AtEnd })
+        local subEs, subEn = "Ninguna seleccionada", "None selected"
+        local function setSub(es, en)
+            subEs, subEn = es, en or es
+            subLabel.Text = scriptText(subEs, subEn)
+        end
+        Relabel[#Relabel + 1] = function() subLabel.Text = scriptText(subEs, subEn) end
+        setSub(subEs, subEn)
+        local countPill = new("Frame", {
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -48, 0.5, 0), Size = UDim2.fromOffset(30, 20), BorderSizePixel = 0,
+            BackgroundColor3 = Theme.White, BackgroundTransparency = 0.9,
+        }, header)
+        corner(countPill, 10)
+        stroke(countPill, Theme.White, 0.85, 1)
+        local countLabel = text(countPill, { Size = UDim2.fromScale(1, 1), Font = Enum.Font.GothamBold, TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Center, Text = "0" })
+        local minBtn = makeButton(header, { Icon = ICON.minus, IconSize = 14, Size = UDim2.fromOffset(30, 30), Radius = 9, Style = "dim" })
+        minBtn.Button.AnchorPoint = Vector2.new(1, 0.5)
+        minBtn.Button.Position = UDim2.new(1, -10, 0.5, 0)
+        local line = new("Frame", { Position = UDim2.fromOffset(12, 52), Size = UDim2.new(1, -24, 0, 1), BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Accent }, main)
+        new("UIGradient", { Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.35), NumberSequenceKeypoint.new(1, 1),
+        }) }, line)
+
+        -- arrastrar la ventana desde la cabecera
+        local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+        local function keepOnScreen()
+            local vp = gui.AbsoluteSize
+            local ap, sz = main.AbsolutePosition, main.AbsoluteSize
+            local nx = math.clamp(ap.X, -sz.X + 80, vp.X - 80)
+            local ny = math.clamp(ap.Y, 0, math.max(vp.Y - 52, 0))
+            if nx ~= ap.X or ny ~= ap.Y then
+                main.Position = main.Position + UDim2.fromOffset(nx - ap.X, ny - ap.Y)
+            end
+        end
+        keep(header.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging, dragInput, dragStart, startPos = true, input, input.Position, main.Position
+            end
+        end))
+        keep(UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+                local d = input.Position - dragStart
+                main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end))
+        keep(UserInputService.InputEnded:Connect(function(input)
+            if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
+                dragging = false
+                keepOnScreen()
+            end
+        end))
+
+        -- ---------- cuerpo con scroll ----------
+        local body = new("ScrollingFrame", {
+            Name = "Body", Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 1, -54), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent, ScrollBarImageTransparency = 0.35,

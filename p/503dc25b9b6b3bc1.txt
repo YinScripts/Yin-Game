@@ -1,0 +1,552 @@
+-- Botones: PlayerGui.Game.HUD.Mobile.{Left,Right}.Mobile.* (verificado en el dump de Evade 24/11) y el salto de
+-- Roblox (PlayerGui.TouchGui.TouchControlFrame.JumpButton). Lo guardado se vuelve a poner cuando el juego rehace el HUD.
+-- v82: + vida y velocidad (GameHud.Root.BottomLeft, se mueven juntas y se les cambia el tamaño) y objetos
+-- (Game.HUD.Mobile.Center.Equipment). Los marcos se dibujan en capas con los mismos márgenes de pantalla que la
+-- ScreenGui de cada botón (en v81 quedaban corridos a la izquierda por el margen de la cámara del celular).
+-- v82: toggle "Quitar botones de Yin Yang" (Acercar, Tabla/stats y Pases de la barra de arriba).
+function setupMoverBotonesSection()
+    local MB = { File = "YinYang_BotonesMovidos.json", Saved = {}, Editing = false, Applying = false }
+    pcall(function()
+        if type(isfile) == "function" and isfile(MB.File) then
+            local data = HttpService:JSONDecode(readfile(MB.File))
+            if type(data) == "table" then MB.Saved = data end
+        end
+    end)
+    local function persist()
+        pcall(function()
+            if type(writefile) == "function" then writefile(MB.File, HttpService:JSONEncode(MB.Saved)) end
+        end)
+    end
+    local PG = LocalPlayer:WaitForChild("PlayerGui")
+    local function path(root, ...)
+        local cur = root
+        for _, n in ipairs({ ... }) do
+            cur = cur and cur:FindFirstChild(n)
+        end
+        return cur
+    end
+
+    -- lista de elementos { Key, Obj, Resize }
+    local function collect()
+        local list = {}
+        local mobile = path(PG, "Game", "HUD", "Mobile")
+        if mobile then
+            for _, side in ipairs({ "Left", "Right", "Center" }) do
+                local m = path(mobile, side, "Mobile")
+                if m then
+                    for _, b in ipairs(m:GetChildren()) do
+                        if b:IsA("GuiButton") then list[#list + 1] = { Key = side .. "/" .. b.Name, Obj = b } end
+                    end
+                end
+            end
+            local equip = path(mobile, "Center", "Equipment")
+            if equip and equip:IsA("GuiObject") then list[#list + 1] = { Key = "Center/Equipment", Obj = equip } end
+        end
+        local stats = path(PG, "GameHud", "Root", "BottomLeft")
+        if stats and stats:IsA("GuiObject") then list[#list + 1] = { Key = "GameHud/BottomLeft", Obj = stats, Resize = true } end
+        local jump = path(PG, "TouchGui", "TouchControlFrame", "JumpButton")
+        if jump and jump:IsA("GuiObject") then list[#list + 1] = { Key = "Roblox/JumpButton", Obj = jump } end
+        return list
+    end
+    local function toUD(t) return UDim2.new(t[1], t[2], t[3], t[4]) end
+
+    -- tamaño: UIScale propio "YinMBScale" (si el objeto ya traía un UIScale del juego, se multiplica sobre ese)
+    local function getScale(obj, create)
+        local sc = obj:FindFirstChild("YinMBScale") or obj:FindFirstChildOfClass("UIScale")
+        if not sc and create then
+            sc = Instance.new("UIScale")
+            sc.Name = "YinMBScale"
+            sc.Parent = obj
+        end
+        if sc and sc:GetAttribute("YinMBBase") == nil then sc:SetAttribute("YinMBBase", sc.Scale) end
+        return sc
+    end
+    local function setFactor(obj, f)
+        local sc = getScale(obj, f ~= 1)
+        if sc then sc.Scale = (sc:GetAttribute("YinMBBase") or 1) * f end
+    end
+    local function getFactor(obj)
+        local sc = getScale(obj, false)
+        if not sc then return 1 end
+        local base = sc:GetAttribute("YinMBBase") or 1
+        return base ~= 0 and sc.Scale / base or 1
+    end
+
+    -- poner lo guardado (fuera del editor); si el juego lo vuelve a mover, se repone (máx. 1 vez cada 0,5 s)
+    local hooked = setmetatable({}, { __mode = "k" })
+    local function applyOne(e, t)
+        MB.Applying = true
+        pcall(function() e.Obj.Position = toUD(t) end)
+        if e.Resize and tonumber(t[5]) then pcall(setFactor, e.Obj, tonumber(t[5])) end
+        MB.Applying = false
+    end
+    local function applySaved()
+        if MB.Editing then return end
+        for _, e in ipairs(collect()) do
+            local t = MB.Saved[e.Key]
+            if type(t) == "table" and #t >= 4 then
+                applyOne(e, t)
+                if not hooked[e.Obj] then
+                    hooked[e.Obj] = true
+                    local last = 0
+                    e.Obj:GetPropertyChangedSignal("Position"):Connect(function()
+                        if MB.Editing or MB.Applying then return end
+                        local t2 = MB.Saved[e.Key]
+                        if type(t2) ~= "table" or os.clock() - last < 0.5 then return end
+                        last = os.clock()
+                        task.defer(function()
+                            if not MB.Editing then applyOne(e, t2) end
+                        end)
+                    end)
+                end
+            end
+        end
+    end
+    local pendingApply = false
+    local function applySoon()
+        if pendingApply then return end
+        pendingApply = true
+        task.delay(1, function() pendingApply = false; applySaved() end)
+    end
+    local function watchGui(g)
+        g.DescendantAdded:Connect(function(d)
+            if d:IsA("GuiButton") or d.Name == "BottomLeft" or d.Name == "Equipment" then applySoon() end
+        end)
+    end
+    PG.ChildAdded:Connect(function(c)
+        if c.Name == "Game" or c.Name == "TouchGui" or c.Name == "GameHud" then
+            applySoon()
+            watchGui(c)
+        end
+    end)
+    for _, n in ipairs({ "Game", "TouchGui", "GameHud" }) do
+        local g = PG:FindFirstChild(n)
+        if g then watchGui(g) end
+    end
+    task.delay(2, applySaved)
+
+    -- ---------- editor ----------
+    local E = {}
+    local function finish(keep)
+        if not MB.Editing then return end
+        if not keep then
+            for _, it in ipairs(E.Items or {}) do
+                pcall(function() it.Obj.Position = it.Start end)
+                if it.Resize then pcall(setFactor, it.Obj, it.StartF) end
+            end
+        end
+        for _, c in ipairs(E.Conns or {}) do pcall(function() c:Disconnect() end) end
+        for _, g in ipairs(E.Guis or {}) do pcall(function() g:Destroy() end) end
+        pcall(function() UI.ScreenGui.Enabled = E.UIWasEnabled ~= false end)
+        E = {}
+        MB.Editing = false
+        applySaved()
+    end
+    local function saveNow()
+        for _, it in ipairs(E.Items or {}) do
+            local p = it.Obj.Position
+            if p ~= it.Start or MB.Saved[it.Key] or (it.Resize and getFactor(it.Obj) ~= 1) then
+                local t = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset }
+                if it.Resize then t[5] = math.floor(getFactor(it.Obj) * 100 + 0.5) / 100 end
+                MB.Saved[it.Key] = t
+            end
+        end
+        persist()
+    end
+
+    local function guiParent()
+        local parent = PG
+        pcall(function() if typeof(gethui) == "function" and gethui() then parent = gethui() end end)
+        return parent
+    end
+    local function newLayer(name, src)
+        local g = Instance.new("ScreenGui")
+        g.Name = name
+        g.ResetOnSpawn = false
+        g.DisplayOrder = 2147483646
+        g.ZIndexBehavior = Enum.ZIndexBehavior.Global
+        -- mismos márgenes de pantalla que la ScreenGui del botón: así AbsolutePosition coincide
+        if src then g.IgnoreGuiInset = src.IgnoreGuiInset else g.IgnoreGuiInset = true end
+        pcall(function() g.ScreenInsets = src and src.ScreenInsets or Enum.ScreenInsets.None end)
+        pcall(function() if src then g.SafeAreaCompatibility = src.SafeAreaCompatibility end end)
+        pcall(function() if src then g.ClipToDeviceSafeArea = src.ClipToDeviceSafeArea end end)
+        g.Parent = guiParent()
+        table.insert(E.Guis, g)
+        return g
+    end
+    -- borde visible real: el botón y lo que tenga adentro a la vista (el aro del botón es más grande que el botón)
+    local function bounds(obj)
+        local a, b = obj.AbsolutePosition, obj.AbsolutePosition + obj.AbsoluteSize
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("GuiObject") and d.Visible and d.AbsoluteSize.X > 1 and d.AbsoluteSize.Y > 1 then
+                local p, s = d.AbsolutePosition, d.AbsolutePosition + d.AbsoluteSize
+                a = Vector2.new(math.min(a.X, p.X), math.min(a.Y, p.Y))
+                b = Vector2.new(math.max(b.X, s.X), math.max(b.Y, s.Y))
+            end
+        end
+        return a, b - a
+    end
+
+    local function startEditor()
+        if MB.Editing then return end
+        local visible = {}
+        for _, e in ipairs(collect()) do
+            local okVis = false
+            pcall(function()
+                local _, size = bounds(e.Obj)
+                okVis = e.Obj.Visible and size.X > 2 and size.Y > 2
+            end)
+            if okVis then visible[#visible + 1] = e end
+        end
+        if #visible == 0 then
+            notifyLoadStatus("No hay botones del juego en pantalla (entrá a una ronda desde el celular).", 5,
+                "No game buttons on screen (join a round on mobile).")
+            return
+        end
+        MB.Editing = true
+        E = { Items = {}, Conns = {}, Guis = {} }
+        pcall(function() E.UIWasEnabled = UI.ScreenGui.Enabled; UI.ScreenGui.Enabled = false end)
+        local gui = newLayer("YinMoverBotones", nil)
+        local layers = {}
+
+        -- barra de arriba
+        local bar = Instance.new("Frame")
+        bar.AnchorPoint = Vector2.new(0.5, 0)
+        bar.Position = UDim2.new(0.5, 0, 0, 10)
+        bar.Size = UDim2.fromOffset(0, 40)
+        bar.AutomaticSize = Enum.AutomaticSize.X
+        bar.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
+        bar.BackgroundTransparency = 0.1
+        bar.BorderSizePixel = 0
+        bar.ZIndex = 50
+        bar.Parent = gui
+        Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 12)
+        local bs = Instance.new("UIStroke", bar)
+        bs.Color, bs.Transparency = Color3.fromRGB(255, 255, 255), 0.75
+        local pad = Instance.new("UIPadding", bar)
+        pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
+        local ll = Instance.new("UIListLayout", bar)
+        ll.FillDirection = Enum.FillDirection.Horizontal
+        ll.VerticalAlignment = Enum.VerticalAlignment.Center
+        ll.Padding = UDim.new(0, 6)
+        ll.SortOrder = Enum.SortOrder.LayoutOrder
+        local function barButton(order, es, en, light, cb)
+            local b = Instance.new("TextButton")
+            b.LayoutOrder = order
+            b.Size = UDim2.fromOffset(96, 30)
+            b.BackgroundColor3 = light and Color3.fromRGB(240, 240, 240) or Color3.fromRGB(40, 40, 44)
+            b.TextColor3 = light and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(240, 240, 240)
+            b.Font = Enum.Font.GothamBold
+            b.TextSize = 13
+            b.Text = scriptText(es, en)
+            b.AutoButtonColor = true
+            b.BorderSizePixel = 0
+            b.ZIndex = 51
+            b.Parent = bar
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+            b.Activated:Connect(cb)
+            return b
+        end
+        local saveBtn
+        saveBtn = barButton(1, "Guardar", "Save", true, function()
+            saveNow()
+            for _, it in ipairs(E.Items or {}) do
+                it.Start = it.Obj.Position
+                if it.Resize then it.StartF = getFactor(it.Obj) end
+            end
+            saveBtn.Text = scriptText("Guardado", "Saved")
+            task.delay(1.2, function() pcall(function() saveBtn.Text = scriptText("Guardar", "Save") end) end)
+        end)
+        barButton(2, "Cancelar", "Cancel", false, function() finish(false) end)
+        barButton(3, "Salir", "Exit", false, function() saveNow(); finish(true) end)
+        local hint = Instance.new("TextLabel")
+        hint.AnchorPoint = Vector2.new(0.5, 0)
+        hint.Position = UDim2.new(0.5, 0, 0, 56)
+        hint.Size = UDim2.fromOffset(0, 22)
+        hint.AutomaticSize = Enum.AutomaticSize.X
+        hint.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
+        hint.BackgroundTransparency = 0.25
+        hint.Font = Enum.Font.GothamMedium
+        hint.TextSize = 12
+        hint.TextColor3 = Color3.fromRGB(235, 235, 235)
+        hint.Text = scriptText("Arrastrá para mover · la esquina blanca cambia el tamaño",
+            "Drag to move · the white corner changes the size")
+        hint.ZIndex = 50
+        hint.Parent = gui
+        Instance.new("UICorner", hint).CornerRadius = UDim.new(0, 8)
+        local hp = Instance.new("UIPadding", hint)
+        hp.PaddingLeft, hp.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+
+        local function isPointer(input)
+            return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
+        end
+        local function sameDrag(input, drag)
+            return input == drag
+                or (drag.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)
+        end
+
+        -- un marco arrastrable encima de cada elemento
+        for _, e in ipairs(visible) do
+            local obj = e.Obj
+            local it = { Key = e.Key, Obj = obj, Start = obj.Position, Resize = e.Resize }
+            if it.Resize then it.StartF = getFactor(obj) end
+            -- cuánto se mueve en pantalla por cada píxel de Offset (UIScale/constraints del juego)
+            local k = 1
+            pcall(function()
+                local a0 = obj.AbsolutePosition
+                obj.Position = obj.Position + UDim2.fromOffset(100, 0)
+                local a1 = obj.AbsolutePosition
+                obj.Position = it.Start
+                local m = (a1.X - a0.X) / 100
+                if m > 0.05 then k = m end
+            end)
+            local tgui = obj:FindFirstAncestorOfClass("ScreenGui")
+            local lkey = tgui and tgui:GetFullName() or "?"
+            local layer = layers[lkey]
+            if not layer then
+                layer = newLayer("YinMoverBotonesCapa", tgui)
+                layers[lkey] = layer
+            end
+            local h = Instance.new("TextButton")
+            h.Text = ""
+            h.AutoButtonColor = false
+            h.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            h.BackgroundTransparency = 0.82
+            h.BorderSizePixel = 0
+            h.ZIndex = 40
+            h.Parent = layer
+            Instance.new("UICorner", h).CornerRadius = UDim.new(0, 10)
+            local st = Instance.new("UIStroke", h)
+            st.Color, st.Thickness, st.Transparency = Color3.fromRGB(255, 255, 255), 2, 0.15
+            local grip
+            if it.Resize then
+                grip = Instance.new("TextButton")
+                grip.Text = ""
+                grip.AutoButtonColor = false
+                grip.AnchorPoint = Vector2.new(0.5, 0.5)
+                grip.Position = UDim2.fromScale(1, 1)
+                grip.Size = UDim2.fromOffset(26, 26)
+                grip.BackgroundColor3 = Color3.fromRGB(245, 245, 245)
+                grip.BorderSizePixel = 0
+                grip.ZIndex = 42
+                grip.Parent = h
+                Instance.new("UICorner", grip).CornerRadius = UDim.new(1, 0)
+                local gs = Instance.new("UIStroke", grip)
+                gs.Color, gs.Thickness = Color3.fromRGB(20, 20, 20), 2
+            end
+            local function sync()
+                local p, s = bounds(obj)
+                h.Position = UDim2.fromOffset(p.X, p.Y)
+                h.Size = UDim2.fromOffset(s.X, s.Y)
+            end
+            sync()
+            table.insert(E.Conns, RunService.RenderStepped:Connect(sync))
+
+            local mode, drag, startInput, startPos, startF, startW = nil, nil, nil, nil, nil, nil
+            local function begin(input, m)
+                if drag or not isPointer(input) then return end
+                mode, drag, startInput = m, input, input.Position
+                startPos, startF, startW = obj.Position, getFactor(obj), math.max(h.AbsoluteSize.X, 20)
+                st.Transparency, h.BackgroundTransparency = 0, 0.65
+            end
+            h.InputBegan:Connect(function(input) begin(input, "move") end)
+            if grip then grip.InputBegan:Connect(function(input) begin(input, "size") end) end
+            table.insert(E.Conns, UserInputService.InputChanged:Connect(function(input)
+                if not (drag and sameDrag(input, drag)) then return end
+                local d = input.Position - startInput
+                if mode == "size" then
+                    -- la esquina se aleja/acerca: el tamaño sigue al dedo (de 0,5x a 2,5x)
+                    local f = math.clamp(startF * (startW + (d.X + d.Y) * 0.5) / startW, 0.5, 2.5)
+                    setFactor(obj, f)
+                    return
+                end
+                obj.Position = startPos + UDim2.fromOffset(math.floor(d.X / k + 0.5), math.floor(d.Y / k + 0.5))
+                -- no dejar que salga de la pantalla
+                local scr = layer.AbsoluteSize
+                local ap, as = bounds(obj)
+                local fx = (ap.X < 0 and -ap.X) or (ap.X + as.X > scr.X and scr.X - ap.X - as.X) or 0
+                local fy = (ap.Y < 0 and -ap.Y) or (ap.Y + as.Y > scr.Y and scr.Y - ap.Y - as.Y) or 0
+                if fx ~= 0 or fy ~= 0 then
+                    obj.Position = obj.Position + UDim2.fromOffset(math.floor(fx / k + 0.5), math.floor(fy / k + 0.5))
+                end
+            end))
+            table.insert(E.Conns, UserInputService.InputEnded:Connect(function(input)
+                if drag and (input == drag or input.UserInputType == Enum.UserInputType.MouseButton1) then
+                    drag = nil
+                    st.Transparency, h.BackgroundTransparency = 0.15, 0.82
+                end
+            end))
+            E.Items[#E.Items + 1] = it
+        end
+        -- si muere el personaje o el juego rehace el HUD mientras se edita, se cierra sin guardar
+        for _, it in ipairs(E.Items) do
+            table.insert(E.Conns, it.Obj.AncestryChanged:Connect(function(_, p)
+                if not p then task.defer(finish, false) end
+            end))
+        end
+    end
+
+    -- v82: quitar los botones que crea el script en la barra de arriba (marcados con YYTopbar)
+    local HIDE = { SecondaryButton = true, LeaderboardButton = true, YYPassesButton = true, ReloadButton = true }
+    local hideOn = false
+    local hidden = setmetatable({}, { __mode = "k" })
+    local function hideOne(b)
+        if not (b:IsA("GuiObject") and HIDE[b.Name] and b:GetAttribute("YYTopbar")) then return end
+        if hidden[b] == nil then
+            hidden[b] = b.Visible
+            b:GetPropertyChangedSignal("Visible"):Connect(function()
+                if hideOn and b.Visible then b.Visible = false end
+            end)
+        end
+        b.Visible = false
+    end
+    PG.DescendantAdded:Connect(function(d)
+        if hideOn and HIDE[d.Name] then task.defer(function() pcall(hideOne, d) end) end
+    end)
+    local function setHide(on)
+        hideOn = on
+        if on then
+            for _, d in ipairs(PG:GetDescendants()) do
+                if HIDE[d.Name] then pcall(hideOne, d) end
+            end
+        else
+            for b, was in pairs(hidden) do
+                pcall(function() b.Visible = was end)
+            end
+            hidden = setmetatable({}, { __mode = "k" })
+        end
+    end
+
+    YYSectionHeader(TabExtra, 5.80, "BOTONES", "BUTTONS")
+    YYPlace(TabExtra, 5.81)
+    TabExtra:CreateLabel("Mové y achicá los botones del juego, el de saltar, vida y velocidad y los objetos (celular, en ronda).",
+        "Move and resize the game buttons, jump, health and speed and the items (mobile, in a round).", 11)
+    TabExtra:CreateButton("Mover botones", "Move buttons", function() task.spawn(startEditor) end)
+    TabExtra:CreateToggle("Quitar botones de Yin Yang", "Hide Yin Yang buttons", false, function(enabled)
+        setHide(enabled == true)
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupMoverBotonesSection)
+
+-- ===== GANCHO DE AGARRE (Grapple Hook / Grapple Shot) · primero en la pestaña Extra =====
+-- Verificado en el código del juego (to_nick.zip):
+--   · Tirón: ReplicatedStorage.Objects.Game.ToolProfile.ViewmodelVisuals.Types.Grapple (cliente) clona su hijo
+--     "SpringConstraint" en cada enganche y lo une a HumanoidRootPart.VelPos → se modifica la PLANTILLA
+--     (sin require: también sirve en Solara). Al apagar se devuelven los valores originales.
+--   · Alcance: el servidor manda Speed 470 · Lifetime 0.12 y TU cliente simula el tiro en
+--     GenericImpulse.Types.Assets.Projectile (pasos de 0.2 s → 470 × 0.2 = 94 studs por paso). Con Lifetime 0.12
+--     el tiro hace UN solo paso y muere. El enganche y el tirón salen de esa simulación local (el servidor no crea
+--     el proyectil), así que subir el Lifetime que recibe TU cliente le da más pasos = más alcance.
+--     Eso necesita require → no se usa en Solara (allí require crea copias y puede matar al personaje).
+--   · Pared invisible: el tiro solo engancha en partes con Transparency ~= 1 y CanCollide ~= false, fuera de
+--     workspace.Effects / Players / Rigs. Si delante no hay nada dentro del alcance, se mantiene una pared local
+--     casi invisible justo antes del límite para que el tiro se agarre ahí.
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupGrappleSection()
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+
+    local STEP = 94          -- studs por paso de simulación (470 × 0.2)
+    local WALL_MARGIN = 10   -- la pared queda 10 studs antes del límite (el servidor puede verte unos studs atrás)
+    local G = { Enabled = false, Pull = 100, Damp = 100, Orig = nil, Range = STEP }
+    local PROPS = { "Stiffness", "Damping", "FreeLength", "MaxForce" }
+
+    -- estado compartido con el envoltorio de Projectile.new (sobrevive a re-ejecutar el script)
+    env.YYGrappleRange = env.YYGrappleRange or { Steps = 1, Hooked = false }
+    local RangeCfg = env.YYGrappleRange
+    RangeCfg.Steps = 1
+
+    local function template()
+        local ok, spring = pcall(function()
+            return ReplicatedStorage.Objects.Game.ToolProfile.ViewmodelVisuals.Types.Grapple:FindFirstChild("SpringConstraint")
+        end)
+        if ok and spring and spring:IsA("SpringConstraint") then return spring end
+        return nil
+    end
+
+    local function setLabel(label, es, en)
+        if not label then return end
+        pcall(function()
+            label:SetAttribute("TextSpanish", es)
+            label:SetAttribute("TextEnglish", en)
+            label.Text = scriptText(es, en)
+        end)
+    end
+
+    YYPlace(TabExtra, 1.00)
+    TabExtra:CreateLabel("GANCHO DE AGARRE", "GRAPPLE HOOK", 14)
+    TabExtra:CreateDivider()
+    local infoLabel = TabExtra:CreateLabel("Gancho original: esperando partida…", "Original grapple: waiting for a match…", 11)
+
+    local function showOriginal()
+        local o = G.Orig
+        if not (o and o.Stiffness and o.Damping) then return end
+        setLabel(infoLabel,
+            string.format("Gancho original · fuerza %.0f · amortiguación %.0f · alcance %d studs", o.Stiffness, o.Damping, STEP),
+            string.format("Original grapple · pull %.0f · damping %.0f · range %d studs", o.Stiffness, o.Damping, STEP))
+    end
+
+    local function readOriginal(spring)
+        if G.Orig then return end
+        G.Orig = {}
+        for _, prop in ipairs(PROPS) do
+            local ok, value = pcall(function() return spring[prop] end)
+            if ok then G.Orig[prop] = value end
+        end
+        showOriginal()
+    end
+
+    local function apply()
+        local spring = template()
+        if not spring then return false end
+        readOriginal(spring)
+        local o = G.Orig
+        pcall(function()
+            if G.Enabled then
+                spring.Stiffness = o.Stiffness * G.Pull / 100
+                spring.Damping = o.Damping * G.Damp / 100
+                -- si el resorte tiene un tope de fuerza, sube junto con la fuerza del tirón
+                if o.MaxForce and o.MaxForce < math.huge then
+                    spring.MaxForce = o.MaxForce * math.max(1, G.Pull / 100)
+                end
+            else
+                for _, prop in ipairs(PROPS) do
+                    if o[prop] ~= nil then spring[prop] = o[prop] end
+                end
+            end
+        end)
+        return true
+    end
+
+    -- ---------- ALCANCE (envoltorio de Projectile.new, solo fuera de Solara) ----------
+    local function installRangeHook()
+        if RangeCfg.Hooked then return true end
+        if isSolara then return false end
+        local ok, mod = pcall(function()
+            return require(ReplicatedStorage.Services.Shared.GenericImpulse.Types.Assets.Projectile)
+        end)
+        if not ok or type(mod) ~= "table" or type(mod.new) ~= "function" then
+            warn("[Gancho] No se pudo leer GenericImpulse.Types.Assets.Projectile: " .. tostring(mod))
+            return false
+        end
+        -- el original se guarda en getgenv para no envolver dos veces si el script se ejecuta de nuevo
+        local original = env.YYGrappleProjectileNew or mod.new
+        env.YYGrappleProjectileNew = original
+        mod.new = function(data, ...)
+            if type(data) == "table" then
+                local cfg = env.YYGrappleRange
+                local steps = cfg and tonumber(cfg.Steps) or 1
+                if steps > 1 then
+                    local proj = data.Projectile
+                    local isGrapple = proj == "Grapple" or (typeof(proj) == "Instance" and proj.Name == "Grapple")
+                    if isGrapple and data.Creator ~= nil and data.Creator == LocalPlayer.Character then
+                        -- el bucle corta cuando el tiempo pasado >= Lifetime, revisado después de cada paso de 0.2 s
+                        data.Lifetime = steps * 0.2 - 0.1
+                    end
+                end

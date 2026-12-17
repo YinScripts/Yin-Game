@@ -1,0 +1,587 @@
+            step = G4.vel * dt
+            if step.Magnitude > mag then step = offset end
+        end
+        if step.Magnitude < 0.0005 then return end
+        root.CFrame = root.CFrame + step
+    end
+
+    YYPlace(TabMove, 4.20)
+    TabMove:CreateFloatingToggle(
+        "Salto Goat",
+        "Goat Jump",
+        false,
+        function(enabled)
+            if GoatConnection then
+                GoatConnection:Disconnect()
+                GoatConnection = nil
+            end
+            lockedPart = nil
+            wasFalling = false
+            if enabled then
+                GoatConnection = RunService.Heartbeat:Connect(function(dt)
+                    local ok, err = pcall(goatStep, dt)
+                    if not ok and tostring(err) ~= lastErr then
+                        lastErr = tostring(err)
+                        warn("[Yin Yang Goat] " .. lastErr)
+                    end
+                end)
+            end
+        end
+    )
+
+    TabMove:CreateSlider(
+        "Goat Range",
+        1, 100, GoatRange,
+        function(value)
+            local n = tonumber(value)
+            if n and n > 0 then
+                GoatRange = n
+            end
+        end
+    )
+
+    TabMove:CreateSlider(
+        "Goat Height",
+        1, 100, GoatJumpHeight,
+        function(value)
+            local n = tonumber(value)
+            if n and n > 0 then
+                GoatJumpHeight = n
+            end
+        end
+    )
+
+    TabMove:CreateToggle(
+        "Apuntar con cámara",
+        "Aim with Camera",
+        false,
+        function(enabled)
+            GoatCameraMode = enabled
+            lockedPart = nil
+        end
+    )
+
+    TabMove:CreateToggle(
+        "Saltar",
+        "Jump",
+        false,
+        function(enabled)
+            GoatJump = enabled
+        end
+    )
+    TabMove:CreateDivider()
+end
+
+-- ===== Do not fall (suelo invisible) =====
+-- Al activarlo guarda la altura de tus pies en ese momento y mantiene un piso invisible a esa altura,
+-- siguiendote en X/Z, sin importar el lugar. Al apagarlo el piso se elimina. La altura se guarda al activar:
+-- si reapareces con el toggle encendido, apagalo y encendelo de nuevo para fijar la nueva altura.
+do
+    local FLOOR_SIZE = 14               -- studs: lado del piso invisible (cuadrado)
+    local FLOOR_THICKNESS = 1           -- studs: grosor del piso
+    local floorConnection = nil
+    local floorPart = nil
+    local floorY = nil                  -- altura (Y) de la superficie del piso
+    local floorErr = nil
+
+    local function destroyFloor()
+        if floorConnection then
+            floorConnection:Disconnect()
+            floorConnection = nil
+        end
+        if floorPart then
+            floorPart:Destroy()
+            floorPart = nil
+        end
+        floorY = nil
+    end
+
+    -- distancia del root a la planta de los pies (parte mas baja del personaje)
+    local function floorFeetOffset(character, root)
+        local lowest = math.huge
+        for _, child in ipairs(character:GetChildren()) do
+            if child:IsA("BasePart") then
+                local bottom = child.Position.Y - child.Size.Y * 0.5
+                if bottom < lowest then lowest = bottom end
+            end
+        end
+        if lowest == math.huge then return 3 end
+        return root.Position.Y - lowest
+    end
+
+    local function floorStep()
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        if not floorY then
+            floorY = root.Position.Y - floorFeetOffset(character, root)
+        end
+        if not (floorPart and floorPart.Parent) then
+            floorPart = Instance.new("Part")
+            floorPart.Name = "YY_DoNotFallFloor"
+            floorPart.Anchored = true
+            floorPart.CanCollide = true
+            floorPart.CanTouch = false
+            floorPart.CanQuery = false
+            floorPart.Transparency = 1
+            floorPart.CastShadow = false
+            floorPart.Size = Vector3.new(FLOOR_SIZE, FLOOR_THICKNESS, FLOOR_SIZE)
+            floorPart.Parent = Workspace
+        end
+        floorPart.CFrame = CFrame.new(root.Position.X, floorY - FLOOR_THICKNESS * 0.5, root.Position.Z)
+    end
+
+    YYPlace(TabMove, 4.30)
+    TabMove:CreateFloatingToggle(
+        "Anti caída",
+        "No Fall",
+        false,
+        function(enabled)
+            destroyFloor()
+            if enabled then
+                floorConnection = RunService.Heartbeat:Connect(function()
+                    local ok, err = pcall(floorStep)
+                    if not ok and tostring(err) ~= floorErr then
+                        floorErr = tostring(err)
+                        warn("[Do not fall] " .. floorErr)
+                    end
+                end)
+            end
+        end
+    )
+    TabMove:CreateDivider()
+end
+
+-- ===== MOVIMIENTOS YIN YANG (v58): Timón aéreo · Paso fantasma · Destello · Inercia viva ·
+-- =====                             Muro eterno · Rebote de pared · Crucero · Pixel surf =====
+-- Verificado en el código de Evade (ReplicatedStorage.Objects.Game.Character.Client.Movement, dumps 25/09 y 19/10):
+--   * La velocidad horizontal NO es la de la física: es DataRegistry "Velocity" (studs/s x 90, plano XZ). Cada frame
+--     MoveFunction (Run / Air / Slide) la recalcula a partir de ese mismo valor y el BaseMover (LinearVelocity en modo
+--     Plane, fuerza 100000) te lleva a ella. Por eso aquí se escribe ESE valor (como hacen Push / Jump del juego).
+--     Lo vertical (caer, saltar) sí es física normal: el BaseMover no lo toca.
+--   * El salto lo decide Movement:AttemptJump (si no estás en el suelo no salta) y lo hace Movement:Jump(stats, true).
+--     Saltar desde un wallrun (Jump) suma WallrunDir x 90 x 30 a la velocidad y un frame después pone la subida en
+--     Y x 0.1 + 10.
+--   * Helpers.WallImpact: si chocas una pared empinada (>= 60°) la velocidad se proyecta sobre la pared (de frente
+--     queda casi en 0, en diagonal te deslizas perdiendo velocidad).
+-- Hook propio sobre Movement.Update (antes/después del juego), Movement.AttemptJump y Movement.Jump. Convive con el
+-- hook del Bunny Hop: cada uno guarda la función anterior y la llama. Se instala la primera vez que se enciende algo.
+-- Si Salto frontal / Salto impulso / Salto atrás / Impulso de salto están encendidos, Timón aéreo, Inercia viva,
+-- Crucero (en el aire) y Pixel surf no actúan (esas opciones ya controlan el aire con su BodyVelocity).
+-- Bloque do...end con UNA sola tabla de estado: no suma locales al chunk principal (límite de 200).
+do
+    local MV = {
+        Air = false, AirTurn = 8, AirGain = 0,      -- Timón aéreo
+        Ghost = false, GhostTime = 0.18,            -- Paso fantasma
+        Keep = false, KeepTime = 0.35,              -- Inercia viva
+        DashPower = 90,                             -- Destello (studs/s)
+        Wall = false, WallPush = 1.8, WallLift = 0, -- Muro eterno (x empuje del juego, subida extra en studs/s)
+        Bounce = false, BouncePower = 0.8,          -- Rebote de pared (fracción de la velocidad que se devuelve)
+        Cruise = false, CruiseSpeed = 30,           -- Crucero (studs/s mínimos mientras vas para adelante)
+        Surf = false,                               -- Pixel surf
+        Meme = {
+            Enabled = false, Ramp = true, Impact = true, Strafe = true,
+            Cap = 115, RampGain = 78, TurnGain = 0.085,
+            Bank = 0, Character = nil, BeforeVel = Vector3.zero,
+            CameraForward = nil, TurnDegrees = 0, ImpactNormal = nil,
+            LastImpact = -10, Ray = RaycastParams.new(),
+        },
+        U = 90,                                     -- Evade: Speed = |Velocity| / 90 (Movement.Update)
+        MAX = 140 * 90,                             -- tope: 140 studs/s
+        DASH_TIME = 0.18, DASH_COOLDOWN = 0.6,
+        hooked = false, err = nil,
+        wasGrounded = true, lastGroundedAt = 0, groundJumpAt = -10, ghostUsed = false,
+        lastAirSpeed = 0, keepUntil = 0, keepStart = 0, keepSpeed = 0, preMag = 0, preVel = nil,
+        dashUntil = 0, dashStart = 0, dashDir = nil, dashReadyAt = 0, dashPendingAt = nil,
+        DASH_CARRY = 0.35, dashCarryUntil = 0, dashCarryStart = 0, dashCarryDir = nil,
+        bounceReadyAt = 0,
+        surfing = false, surfY = 0, surfNormal = nil, surfSpeed = 0,
+        ray = RaycastParams.new(),
+    }
+    MV.Meme.Ray.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() MV.Meme.Ray.IgnoreWater = true end)
+    MV.ray.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() MV.ray.IgnoreWater = true end)
+
+    function MV.othersOwnAir()
+        return Config.EnableFrontalJump or Config.EnableImpulseJump or Config.EnableBackJump or Config.EnableJumpAcceleration
+    end
+
+    function MV.active()
+        return MV.Meme.Enabled or MV.Air or MV.Ghost or MV.Keep or MV.Wall or MV.Bounce or MV.Cruise or MV.Surf
+            or MV.dashDir ~= nil or MV.dashPendingAt ~= nil
+    end
+
+    function MV.isMine(self)
+        return type(self) == "table" and self.Character ~= nil and self.Character == LocalPlayer.Character
+            and not self.Disabled and self.DataRegistry ~= nil
+    end
+
+    -- dirección pedida por el jugador, calculada igual que el juego en Air: LookCFrame:VectorToWorldSpace(MoveDirection)
+    function MV.wish(reg)
+        local md = reg:Get("MoveDirection")
+        local look = reg:Get("LookCFrame")
+        if typeof(md) ~= "Vector3" or typeof(look) ~= "CFrame" then return nil end
+        local w = look:VectorToWorldSpace(md)
+        w = Vector3.new(w.X, 0, w.Z)
+        if w.Magnitude < 0.05 then return nil end
+        return w.Unit, md
+    end
+
+    -- Movement de la opción actual (StateInfo del juego): MoveType "Run" / "Air" / "Slide", Wallrunning, Swimming
+    function MV.moveInfo(self)
+        local ok, info = pcall(function() return self:GetStateInfo() end)
+        return ok and info and info.Movement or nil
+    end
+
+    -- pared empinada en una dirección (mismo filtro que usa WallImpact del juego)
+    function MV.wallHit(self, dir, extra)
+        local char = self.Character
+        local root = char and char.PrimaryPart
+        if not root or not dir or dir.Magnitude < 0.01 then return nil end
+        local list = { char, Workspace.CurrentCamera }
+        for _, name in ipairs({ "Effects", "Players", "Rigs" }) do
+            local f = Workspace:FindFirstChild(name)
+            if f then list[#list + 1] = f end
+        end
+        local map = Workspace:FindFirstChild("Map")
+        local ignore = map and map:FindFirstChild("Ignore")
+        if ignore then list[#list + 1] = ignore end
+        MV.ray.FilterDescendantsInstances = list
+        pcall(function() MV.ray.CollisionGroup = root.CollisionGroup end)
+        local reach = root.Size.X * 0.5 + (extra or 1)
+        local hit = Workspace:Raycast(root.Position, dir.Unit * reach, MV.ray)
+        if hit and hit.Instance and hit.Instance.CanCollide and math.abs(hit.Normal.Y) < 0.35 then
+            return hit
+        end
+        return nil
+    end
+
+    -- escribe la velocidad y la manda al BaseMover en este mismo frame (Constraints:Update del juego divide por 90)
+    function MV.applyNow(self, vel)
+        self.DataRegistry:Set("Velocity", vel)
+        pcall(function()
+            self.Constraints:Update({ BaseMover = { PlaneVelocity = Vector2.new(vel.X, vel.Z) } })
+        end)
+    end
+
+    -- MEMEDASH MOVE (adaptación del movimiento, sin LinearVelocity externo).
+    -- El juego guarda la velocidad XZ en DataRegistry x90; el impulso se aplica
+    -- después de su Update para que Friction no lo elimine en el mismo frame.
+    -- Se usa una única tabla de estado y se filtran TODAS las piezas sólidas
+    -- del mapa, no solo las que se llaman Ramp.
+    function MV.memeReset()
+        local mm = MV.Meme
+        mm.Bank = 0
+        mm.BeforeVel = Vector3.zero
+        mm.CameraForward = nil
+        mm.TurnDegrees = 0
+        mm.ImpactNormal = nil
+        mm.LastImpact = -10
+    end
+
+    function MV.memeRayFilter(self)
+        local mm = MV.Meme
+        local exclude = { self.Character, Workspace.CurrentCamera }
+        for _, folder in ipairs({ "Players", "Rigs", "Effects" }) do
+            local inst = Workspace:FindFirstChild(folder)
+            if inst then exclude[#exclude + 1] = inst end
+        end
+        local map = Workspace:FindFirstChild("Map")
+        local ignore = map and map:FindFirstChild("Ignore")
+        if ignore then exclude[#exclude + 1] = ignore end
+        mm.Ray.FilterDescendantsInstances = exclude
+        local root = self.Character and self.Character:FindFirstChild("HumanoidRootPart")
+        if root then pcall(function() mm.Ray.CollisionGroup = root.CollisionGroup end) end
+    end
+
+    function MV.memeIsRamp(hit)
+        return hit and hit.Instance and hit.Instance.CanCollide
+            and hit.Normal.Y > 0.16 and hit.Normal.Y < 0.965
+    end
+
+    function MV.memePre(self, dt)
+        local mm = MV.Meme
+        if mm.Character ~= self.Character then
+            MV.memeReset()
+            mm.Character = self.Character
+        end
+        mm.ImpactNormal = nil
+        local reg = self.DataRegistry
+        local velocity = reg:Get("Velocity")
+        mm.BeforeVel = typeof(velocity) == "Vector3" and velocity or Vector3.zero
+
+        local camera = Workspace.CurrentCamera
+        local look = camera and camera.CFrame.LookVector
+        local fwd = look and Vector3.new(look.X, 0, look.Z) or Vector3.zero
+        fwd = fwd.Magnitude > 0.001 and fwd.Unit or nil
+        mm.TurnDegrees = 0
+        if fwd and mm.CameraForward and dt > 0.002 and dt <= 0.08 then
+            -- Signed yaw: positivo es girar la cámara hacia la derecha.
+            local old = mm.CameraForward
+            local delta = math.deg(math.atan2(old.X * fwd.Z - old.Z * fwd.X, old:Dot(fwd)))
+            -- No premia saltos repentinos de cámara ni frames congelados.
+            if math.abs(delta) <= 18 then
+                local md = reg:Get("MoveDirection")
+                if typeof(md) == "Vector3" then
+                    local side = md.X
+                    local reverse = md.Z > 0.25
+                    if math.abs(side) > 0.25 and (reverse and side * delta < -0.08 or not reverse and side * delta > 0.08) then
+                        mm.TurnDegrees = math.abs(delta)
+                    end
+                end
+            end
+        end
+        mm.CameraForward = fwd
+        if not mm.Impact or dt > 0.08 then return end
+        local root = self.Character and self.Character:FindFirstChild("HumanoidRootPart")
+        local before = Vector3.new(mm.BeforeVel.X, 0, mm.BeforeVel.Z)
+        if not root or before.Magnitude < 8 * MV.U then return end
+        local dir = before.Unit
+        MV.memeRayFilter(self)
+        local reach = math.clamp(root.Size.Z * 0.5 + (before.Magnitude / MV.U) * dt * 1.8 + 1.1, 2.5, 6)
+        for _, y in ipairs({ -0.6, -1.8 }) do
+            local hit = Workspace:Raycast(root.Position + Vector3.new(0, y, 0), dir * reach, mm.Ray)
+            if MV.memeIsRamp(hit) then
+                local n = hit.Normal
+                local nxz = Vector3.new(n.X, 0, n.Z)
+                if nxz.Magnitude > 0.01 and dir:Dot(nxz.Unit) < -0.25 then
+                    mm.ImpactNormal = n
+                    break
+                end
+            end
+        end
+    end
+
+    function MV.memePost(self, dt)
+        local mm = MV.Meme
+        if not mm.Enabled or dt <= 0 or dt > 0.10 or MV.dashDir or MV.surfing then return end
+        local reg = self.DataRegistry
+        if reg:Get("Downed") or reg:Get("Ragdolling") then
+            mm.Bank = 0
+            return
+        end
+        local root = self.Character and self.Character:FindFirstChild("HumanoidRootPart")
+        local hum = self.Character and self.Character:FindFirstChildOfClass("Humanoid")
+        if not root or not hum or hum.Health <= 0 then
+            mm.Bank = 0
+            return
+        end
+        local grounded = reg:Get("Grounded") == true
+        if not grounded and MV.othersOwnAir() then return end
+        local m = MV.moveInfo(self)
+        if m and (m.Swimming or m.Wallrunning or (m.MoveType ~= "Run" and m.MoveType ~= "Slide" and m.MoveType ~= "Air")) then return end
+        local v = reg:Get("Velocity")
+        if typeof(v) ~= "Vector3" then return end
+        local flat = Vector3.new(v.X, 0, v.Z)
+        local speed = flat.Magnitude / MV.U
+        local wish, md = MV.wish(reg)
+        local originalFlat = Vector3.new(mm.BeforeVel.X, 0, mm.BeforeVel.Z)
+        local beforeSpeed = originalFlat.Magnitude / MV.U
+        local dir = flat.Magnitude > MV.U and flat.Unit or (originalFlat.Magnitude > MV.U and originalFlat.Unit or wish)
+        if not dir then
+            mm.Bank = 0
+            return
+        end
+
+        MV.memeRayFilter(self)
+        -- En el suelo y al aproximarse: centro y borde delantero del personaje.
+        local slope = nil
+        local contactSlope = false
+        if mm.Ramp or mm.Impact then
+            for index, offset in ipairs({ Vector3.zero, dir * 1.6 }) do
+                local hit = Workspace:Raycast(root.Position + Vector3.new(0, 0.4, 0) + offset,
+                    Vector3.new(0, -5.6, 0), mm.Ray)
+                if MV.memeIsRamp(hit) then
+                    if index == 1 then contactSlope = true end
+                    if not slope or hit.Normal.Y < slope.Normal.Y then slope = hit end
+                end
+            end
+        end
+        local onSlope = slope ~= nil and (contactSlope and grounded
+            or not grounded and root.AssemblyLinearVelocity.Y < 8 and slope.Distance < 4.6)
+
+        -- Si se frena de golpe frente a una pared VERTICAL, no recupera el bank.
+        if not mm.ImpactNormal and not onSlope and beforeSpeed > 12 and speed < beforeSpeed * 0.43 then
+            mm.Bank = 0
+            return
+        end
+        if not wish then
+            mm.Bank = 0
+            if not mm.ImpactNormal then return end
+        else
+            mm.Bank = math.max(speed, math.max(0, mm.Bank - (onSlope and 5 or 52) * dt))
+        end
+        local target = math.max(speed, mm.Bank)
+        local now = os.clock()
+        local didImpact = false
+
+        if mm.Ramp and onSlope and wish and speed > 3 then
+            local n = slope.Normal
+            local horizontal = Vector3.new(n.X, 0, n.Z)
+            if horizontal.Magnitude > 0.01 then
+                local towardsSlope = wish:Dot(-horizontal.Unit)
+                local alignment = math.abs(towardsSlope)
+                if alignment > 0.10 then
+                    -- Subida y bajada: aceleración según inclinación real de la pieza.
+                    local steep = 1 - n.Y
+                    local gain = (16 + mm.RampGain * steep) * alignment * dt
+                    if towardsSlope < 0 then gain = gain * 1.12 end
+                    target = target + gain
+                end
+            end
+        end
+
+        if mm.Impact and mm.ImpactNormal and now - mm.LastImpact >= 0.42
+            and not (grounded and contactSlope) and beforeSpeed > 8 then
+            local n = mm.ImpactNormal
+            local projected = originalFlat - n * originalFlat:Dot(n)
+            local along = Vector3.new(projected.X, 0, projected.Z)
+            if along.Magnitude > 0.01 then
+                dir = along.Unit
+                target = math.max(target, beforeSpeed * 1.04 + 7 * (1 - n.Y))
+                mm.LastImpact = now
+                didImpact = true
+                -- Ayuda a montar la cara inclinada sin sobrescribir un salto existente.
+                local av = root.AssemblyLinearVelocity
+                local lift = math.min(24, 5 + beforeSpeed * (1 - n.Y) * 0.7)
+                if av.Y < lift then
+                    root.AssemblyLinearVelocity = Vector3.new(av.X, lift, av.Z)
+                end
+            end
+        end
+
+        if mm.Strafe and mm.TurnDegrees > 0 and wish and speed > 4 then
+            local alignment = dir:Dot(wish)
+            if alignment > -0.2 then
+                local diminishing = target > 65 and math.clamp(65 / (65 + (target - 65) * 2.6), 0.12, 1) or 1
+                target = target + mm.TurnDegrees * mm.TurnGain * diminishing
+                local steered = dir:Lerp(wish, math.clamp(dt * 3, 0, 0.14))
+                if steered.Magnitude > 0.1 then dir = steered.Unit end
+            end
+        end
+
+        -- El límite solo se aplica al IMPULSO de MemeDash: nunca reduce una
+        -- velocidad mayor que ya haya generado el juego u otra opción.
+        target = math.min(target, math.max(mm.Cap, speed))
+        if (wish or didImpact) and target > speed + 0.015 then
+            mm.Bank = target
+            MV.applyNow(self, Vector3.new(dir.X * target * MV.U, v.Y, dir.Z * target * MV.U))
+        elseif not wish then
+            mm.Bank = 0
+        end
+    end
+
+    -- ANTES del Update del juego
+    function MV.pre(self, dt)
+        local reg = self.DataRegistry
+        local now = os.clock()
+        local grounded = reg:Get("Grounded") == true
+        local v = reg:Get("Velocity")
+        if typeof(v) ~= "Vector3" then return end
+        local flat = Vector3.new(v.X, 0, v.Z)
+
+        if grounded then
+            -- aterrizaje: Inercia viva toma la velocidad que traías en el aire
+            if not MV.wasGrounded and MV.Keep and not MV.othersOwnAir() and MV.lastAirSpeed > 4 * MV.U then
+                MV.keepStart = now
+                MV.keepUntil = now + MV.KeepTime
+                MV.keepSpeed = math.min(MV.lastAirSpeed, MV.MAX)
+            end
+            MV.lastGroundedAt = now
+            MV.ghostUsed = false
+            MV.surfing = false
+        else
+            if MV.wasGrounded then
+                MV.keepUntil = 0
+                -- saliste del suelo subiendo (salto, auto salto, rebote...): no es una caída de borde
+                local root = self.Character:FindFirstChild("HumanoidRootPart")
+                if root and root.AssemblyLinearVelocity.Y > 5 then MV.groundJumpAt = now end
+            end
+            MV.lastAirSpeed = flat.Magnitude
+        end
+        MV.wasGrounded = grounded
+        MV.preMag = flat.Magnitude
+
+        -- DESTELLO: mientras dura manda él (0.18 s) y frena suave al final; después el juego sigue con esa velocidad
+        if MV.dashPendingAt then
+            if now - MV.dashPendingAt <= 0.3 then
+                local dir = MV.wish(reg)
+                if not dir then
+                    local look = reg:Get("LookCFrame")
+                    if typeof(look) == "CFrame" then
+                        local lv = Vector3.new(look.LookVector.X, 0, look.LookVector.Z)
+                        if lv.Magnitude > 0.05 then dir = lv.Unit end
+                    end
+                end
+                if dir then
+                    MV.dashDir = dir
+                    MV.dashStart = now
+                    MV.dashUntil = now + MV.DASH_TIME
+                end
+            end
+            MV.dashPendingAt = nil
+        end
+        if MV.dashDir then
+            if now < MV.dashUntil then
+                local t = (now - MV.dashStart) / MV.DASH_TIME
+                local s = MV.DashPower * MV.U * (1 - 0.55 * t * t)
+                reg:Set("Velocity", Vector3.new(MV.dashDir.X * s, v.Y, MV.dashDir.Z * s))
+                MV.surfing = false
+                return
+            end
+            MV.dashCarryDir = MV.dashDir
+            MV.dashCarryStart = now
+            MV.dashCarryUntil = now + MV.DASH_CARRY
+            MV.dashDir = nil
+        end
+
+        local m = (not grounded) and MV.moveInfo(self) or nil
+        local airNormal = m and m.MoveType == "Air" and not m.Wallrunning and not m.Swimming
+        -- v59: el wallrun del juego (WallrunLeft/Right) también es MoveType "Air": empujar en diagonal contra la pared
+        -- lo activa, así que el Pixel surf también funciona ahí (si no, se cortaba y entraba el wallrun del juego)
+        local airAny = m and m.MoveType == "Air" and not m.Swimming
+
+        -- PIXEL SURF: en el aire, empujando contra una pared, no caes; te deslizas por la pared a la misma altura
+        if MV.Surf and airAny and not MV.othersOwnAir() then
+            local wish = MV.wish(reg)
+            local root = self.Character.PrimaryPart
+            local hit = nil
+            if wish and root then
+                hit = MV.wallHit(self, wish, 1) or (flat.Magnitude > 0.5 * MV.U and MV.wallHit(self, flat.Unit, 1)) or nil
+            end
+            local into = hit and wish and wish:Dot(-Vector3.new(hit.Normal.X, 0, hit.Normal.Z).Unit) or 0
+            if hit and into > 0.35 and root then
+                local vy = root.AssemblyLinearVelocity.Y
+                if not MV.surfing then
+                    -- empieza solo si ya no estás subiendo (no corta un salto a la mitad)
+                    if vy <= 2 then
+                        MV.surfing = true
+                        MV.surfY = root.Position.Y
+                        MV.surfSpeed = flat.Magnitude
+                    end
+                end
+                if MV.surfing then
+                    MV.surfNormal = Vector3.new(hit.Normal.X, 0, hit.Normal.Z).Unit
+                    local av = root.AssemblyLinearVelocity
+                    root.AssemblyLinearVelocity = Vector3.new(av.X, 0, av.Z)
+                    -- la gravedad baja un poquito en cada frame: se devuelve a la altura del surf
+                    if root.Position.Y < MV.surfY - 0.05 then
+                        root.CFrame = root.CFrame + Vector3.new(0, MV.surfY - root.Position.Y, 0)
+                    end
+                end
+            else
+                MV.surfing = false
+            end
+        else
+            MV.surfing = false
+        end
+
+        -- TIMÓN AÉREO: giras hacia donde apuntas sin perder velocidad (hacia atrás frena el juego, como siempre)
+        if MV.Air and airNormal and not MV.surfing and not MV.othersOwnAir() and flat.Magnitude > 2 * MV.U then
+            local wish = MV.wish(reg)
+            local cur = flat.Unit
+            if wish and cur:Dot(wish) > -0.3 then
+                local dir = cur:Lerp(wish, 1 - math.exp(-MV.AirTurn * dt))
+                dir = dir.Magnitude > 0.01 and dir.Unit or wish
+                local mag = flat.Magnitude

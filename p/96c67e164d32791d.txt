@@ -1,0 +1,697 @@
+    local container = map and map:FindFirstChild("InvisParts")
+    if not container then
+        container = workspace:FindFirstChild("InvisParts", true)
+    end
+    return container
+end
+
+local function removeWallsDestroyParts(container)
+    local parts = container:GetDescendants()
+    for _, obj in ipairs(parts) do
+        if obj:IsA("BasePart") then
+            pcall(function()
+                local clone = obj:Clone()
+                clone:SetAttribute("__RW_ParentPath", obj.Parent:GetFullName())
+                table.insert(removeWallsBackup, clone)
+            end)
+            pcall(function() obj:Destroy() end)
+        end
+    end
+end
+
+local function removeWallsWatchNew(container)
+    if removeWallsWatcher then
+        pcall(function() removeWallsWatcher:Disconnect() end)
+        removeWallsWatcher = nil
+    end
+    removeWallsWatcher = container.DescendantAdded:Connect(function(obj)
+        if not Config.EnableRemoveWalls then return end
+        if obj:IsA("BasePart") then
+            task.defer(function()
+                if not Config.EnableRemoveWalls then return end
+                pcall(function()
+                    local clone = obj:Clone()
+                    clone:SetAttribute("__RW_ParentPath", obj.Parent:GetFullName())
+                    table.insert(removeWallsBackup, clone)
+                end)
+                pcall(function() obj:Destroy() end)
+            end)
+        end
+    end)
+end
+
+local function setRemoveWallsEnabled(state)
+    Config.EnableRemoveWalls = state
+
+    if state then
+        removeWallsBackup = {}
+        local container = getInvisPartsContainer()
+        if not container then
+            warn("[RemoveWalls] No se encontró InvisParts en el workspace.")
+            Config.EnableRemoveWalls = false
+            return
+        end
+        removeWallsParent = container
+        print("[RemoveWalls] Encontrado en: " .. container:GetFullName())
+        removeWallsDestroyParts(container)
+        removeWallsWatchNew(container)
+        print("[RemoveWalls] Activo — " .. #removeWallsBackup .. " partes eliminadas y guardadas")
+    else
+        if removeWallsWatcher then
+            pcall(function() removeWallsWatcher:Disconnect() end)
+            removeWallsWatcher = nil
+        end
+        local restored = 0
+        if removeWallsParent and removeWallsParent.Parent then
+            for _, clone in ipairs(removeWallsBackup) do
+                pcall(function()
+                    local newPart = clone:Clone()
+                    newPart.Parent = removeWallsParent
+                    restored = restored + 1
+                end)
+            end
+        end
+        removeWallsBackup = {}
+        removeWallsParent = nil
+        print("[RemoveWalls] Desactivado — " .. restored .. " partes restauradas")
+    end
+end
+
+print("OK REMOVE WALLS: Logic loaded")
+
+print("\nConfiguring Extra tab...")
+
+do
+    local DaraItemLimitToggle = nil
+    YYPlace(TabExtra, 4.10)
+    DaraItemLimitToggle = TabExtra:CreateFloatingToggle(
+        "Sin límite",
+        "No Item Limit",
+        false,
+        function(enabled)
+            if not enabled then return end
+            local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+            for i = 1, 4 do
+                local a = PlayerGui:FindFirstChild("Shared")
+                if a then a = a:FindFirstChild("HUD") end
+                if a then a = a:FindFirstChild("Interactors") end
+                if a then a = a:FindFirstChild("Popups") end
+                if a then a = a:FindFirstChild("Usables") end
+                if a then a = a:FindFirstChild("Wheel") end
+                if a then
+                    local b = a:FindFirstChild("Item" .. i)
+                    if b then b = b:FindFirstChild("Icon") end
+                    if b then b = b:FindFirstChild("TooMany") end
+                    if b then b:Destroy() end
+                end
+            end
+
+            for i = 1, 4 do
+                local a = ReplicatedStorage:FindFirstChild("Misc")
+                if a then a = a:FindFirstChild("UI") end
+                if a then a = a:FindFirstChild("Shared") end
+                if a then a = a:FindFirstChild("HUD") end
+                if a then a = a:FindFirstChild("Interactors") end
+                if a then a = a:FindFirstChild("Popups") end
+                if a then a = a:FindFirstChild("Usables") end
+                if a then a = a:FindFirstChild("Wheel") end
+                if a then
+                    local b = a:FindFirstChild("Item" .. i)
+                    if b then b = b:FindFirstChild("Icon") end
+                    if b then b = b:FindFirstChild("TooMany") end
+                    if b then b:Destroy() end
+                end
+            end
+        end,
+        {
+            imageId = "rbxassetid://77466337396355",
+            name = "Darks",
+            description = "Thanks to one of the creators of dara hub for contributing with us!"
+        }
+    )
+
+    local DaraToolDilayToggle = nil
+    YYPlace(TabExtra, 4.20)
+    DaraToolDilayToggle = TabExtra:CreateFloatingToggle(
+        "Sin espera",
+        "No Tool Delay",
+        false,
+        function(enabled)
+            if not enabled then return end
+            local toolsFolder = ReplicatedStorage:FindFirstChild("Tools")
+            if not toolsFolder then
+                if DaraToolDilayToggle then DaraToolDilayToggle.SetValue(false) end
+                warn("[Dara Tool dilay] No disponible: no se encontro ReplicatedStorage.Tools en este juego")
+                return
+            end
+
+            local function setFastShoot(data)
+                if type(data) ~= "table" then return end
+                for key, value in pairs(data) do
+                    if key == "Cooldown" and type(value) == "number" then
+                        data[key] = 1/65536
+                    elseif type(value) == "table" then
+                        setFastShoot(value)
+                    end
+                end
+            end
+
+            for _, tool in pairs(toolsFolder:GetChildren()) do
+                if tool:IsA("ModuleScript") then
+                    local success, toolData = pcall(require, tool)
+                    if success and type(toolData) == "table" and toolData.Tasks then
+                        for _, task in ipairs(toolData.Tasks) do
+                            for _, func in ipairs(task.Functions or {}) do
+                                for _, activation in ipairs(func.Activations or {}) do
+                                    for _, method in ipairs(activation.Methods or {}) do
+                                        if method.Info then setFastShoot(method.Info) end
+                                    end
+                                end
+                            end
+                            for _, autoFunc in ipairs(task.AutomaticFunctions or {}) do
+                                for _, method in ipairs(autoFunc.Methods or {}) do
+                                    if method.Info then setFastShoot(method.Info) end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end,
+        {
+            imageId = "rbxassetid://77466337396355",
+            name = "Darks",
+            description = "Thanks to one of the creators of dara hub for contributing with us!"
+        }
+    )
+
+    local DaraCameraConnection = nil
+    local DaraCameraStretchHorizontal = 0.80
+    local DaraCameraStretchVertical = 0.80
+
+    if not UserInputService.KeyboardEnabled then  -- Dara Camera solo celular
+    YYPlace(TabExtra, 5.10)
+    TabExtra:CreateFloatingToggle(
+        "Cámara estirada",
+        "Stretch Cam",
+        false,
+        function(enabled)
+            if DaraCameraConnection then
+                DaraCameraConnection:Disconnect()
+                DaraCameraConnection = nil
+            end
+            if not enabled then return end
+            DaraCameraConnection = RunService.RenderStepped:Connect(function()
+                local Camera = workspace.CurrentCamera
+                if not Camera then return end
+                Camera.CFrame = Camera.CFrame * CFrame.new(0, 0, 0, DaraCameraStretchHorizontal, 0, 0, 0, DaraCameraStretchVertical, 0, 0, 0, 1)
+            end)
+        end,
+        {
+            imageId = "rbxassetid://77466337396355",
+            name = "Darks",
+            description = "Thanks to one of the creators of dara hub for contributing with us!"
+        }
+    )
+
+    TabExtra:CreateSlider(
+        "Stretch X",
+        0.1, 2, DaraCameraStretchHorizontal,
+        function(value)
+            DaraCameraStretchHorizontal = tonumber(value) or 0.80
+        end
+    )
+
+    TabExtra:CreateSlider(
+        "Stretch Y",
+        0.1, 2, DaraCameraStretchVertical,
+        function(value)
+            DaraCameraStretchVertical = tonumber(value) or 0.80
+        end
+    )
+    TabExtra:CreateDivider()
+    end
+
+    local DaraColaInfoOk, DaraColaInfoRaw = pcall(function()
+        local colaModule = require(ReplicatedStorage.Tools.Cola)
+        return colaModule.Tasks[1].AutomaticFunctions[2].Methods[1].Info
+    end)
+    local DaraColaInfo = DaraColaInfoOk and type(DaraColaInfoRaw) == "table" and DaraColaInfoRaw or nil
+    local DaraColaReady = DaraColaInfo ~= nil
+        and getrawmetatable ~= nil and setreadonly ~= nil and newcclosure ~= nil
+        and getnamecallmethod ~= nil and firesignal ~= nil
+
+    local DaraColaDuration = tonumber(DaraColaInfo and DaraColaInfo.Duration) or 10
+    local DaraColaSpeed = tonumber(DaraColaInfo and DaraColaInfo.SpeedBoost) or 15
+    local DaraColaHooked = false
+    local DaraColaMeta = nil
+    local DaraColaOldNamecall = nil
+    local DaraColaEndlessEnabled = false   -- dara: endlessColaEnabled
+    local DaraColaBoosterEnabled = false   -- dara: modifyColaEnabled
+
+    local function DaraColaVignette()
+        local duration = DaraColaBoosterEnabled and DaraColaDuration or DaraColaInfo.Duration
+
+        firesignal(
+            YYGetRemote("UI", "SharedUISetType").OnClientEvent,
+            "Vignette",
+            DaraColaInfo.Color,
+            duration,
+            true
+        )
+    end
+
+    local function DaraColaSpeedBoost(Type)
+        local character = LocalPlayer.Character
+        if character then
+            local tag = character:GetAttribute("Tag")
+            if tag then
+                local speed = DaraColaBoosterEnabled and DaraColaSpeed or DaraColaInfo.SpeedBoost
+                local duration = DaraColaBoosterEnabled and DaraColaDuration or DaraColaInfo.Duration
+
+                firesignal(
+                    YYGetRemote("Character", "CharacterTask").OnClientEvent,
+                    tag,
+                    "Movement",
+                    {
+                        SpeedChange = {
+                            Value = speed,
+                            Type = Type or "Cola",
+                            Length = duration
+                        }
+                    }
+                )
+            end
+        end
+    end
+
+    local function DaraColaApplyHook()
+        if DaraColaHooked then return end
+
+        local toolAction = YYGetRemote("Character", "ToolAction")
+        DaraColaMeta = getrawmetatable(game)
+        DaraColaOldNamecall = DaraColaMeta.__namecall
+        local oldNamecall = DaraColaOldNamecall
+
+        setreadonly(DaraColaMeta, false)
+        DaraColaMeta.__namecall = newcclosure(function(self, ...)
+            local method = getnamecallmethod()
+
+            if self == toolAction and (method == "FireServer" or method == "fireServer") then
+                for i, v in ipairs({...}) do
+                    if typeof(v) == "buffer" then
+                        local content = buffer.tostring(v)
+                        if content == "\1\1\1" and DaraColaEndlessEnabled then
+                            return
+                        end
+                        if content == "\1\2\1" then
+                            if DaraColaEndlessEnabled then
+                                DaraColaSpeedBoost()
+                                task.wait()
+                                DaraColaVignette()
+                                return
+                            elseif DaraColaBoosterEnabled then
+                                task.spawn(function()
+                                    DaraColaSpeedBoost("FakeCola")
+                                    DaraColaVignette()
+                                end)
+                                return
+                            end
+                        end
+                    end
+                end
+            end
+
+            return oldNamecall(self, ...)
+        end)
+
+        setreadonly(DaraColaMeta, true)
+        DaraColaHooked = true
+    end
+
+    local function DaraColaRemoveHook()
+        if not DaraColaHooked then return end
+
+        setreadonly(DaraColaMeta, false)
+        DaraColaMeta.__namecall = DaraColaOldNamecall
+        setreadonly(DaraColaMeta, true)
+
+        DaraColaHooked = false
+    end
+
+    -- dara: checkColaHookStatus (el hook queda puesto mientras Endless Cola o Cola Booster esten encendidos)
+    local function DaraColaCheckHookStatus()
+        if DaraColaEndlessEnabled or DaraColaBoosterEnabled then
+            return pcall(DaraColaApplyHook)
+        end
+        pcall(DaraColaRemoveHook)
+        return true
+    end
+
+    -- dara: toggle "Visuals Endless Cola"
+    local DaraColaToggle = nil
+    YYPlace(TabExtra, 4.30)
+    DaraColaToggle = TabExtra:CreateFloatingToggle(
+        "Dara Cola",
+        "Dara Cola",
+        false,
+        function(enabled)
+            if not DaraColaReady then
+                if enabled and DaraColaToggle then DaraColaToggle.SetValue(false) end
+                warn("[Dara Cola] No disponible: falta ReplicatedStorage.Tools.Cola o alguna funcion del executor (getrawmetatable, setreadonly, newcclosure, getnamecallmethod, firesignal)")
+                return
+            end
+            DaraColaEndlessEnabled = enabled
+            local ok, err = DaraColaCheckHookStatus()
+            if not ok then
+                DaraColaEndlessEnabled = false
+                if DaraColaToggle then DaraColaToggle.SetValue(false) end
+                warn("[Dara Cola] No se pudo activar: " .. tostring(err))
+            end
+        end,
+        {
+            imageId = "rbxassetid://77466337396355",
+            name = "Darks",
+            description = "Thanks to one of the creators of dara hub for contributing with us!"
+        }
+    )
+
+    -- dara: toggle "Cola Booster" (modifyColaEnabled): con esto encendido se usan Cola Duration / Cola Speed
+    local DaraColaBoosterToggle = nil
+    YYPlace(TabExtra, 4.40)
+    DaraColaBoosterToggle = TabExtra:CreateFloatingToggle(
+        "Cola Boost",
+        "Cola Boost",
+        false,
+        function(enabled)
+            if not DaraColaReady then
+                if enabled and DaraColaBoosterToggle then DaraColaBoosterToggle.SetValue(false) end
+                warn("[Cola Booster] No disponible: falta ReplicatedStorage.Tools.Cola o alguna funcion del executor (getrawmetatable, setreadonly, newcclosure, getnamecallmethod, firesignal)")
+                return
+            end
+            DaraColaBoosterEnabled = enabled
+            local ok, err = DaraColaCheckHookStatus()
+            if not ok then
+                DaraColaBoosterEnabled = false
+                if DaraColaBoosterToggle then DaraColaBoosterToggle.SetValue(false) end
+                warn("[Cola Booster] No se pudo activar: " .. tostring(err))
+            end
+        end
+    )
+
+    TabExtra:CreateSlider(
+        "Cola Duration",
+        0.5, 60, math.clamp(DaraColaDuration, 0.5, 60),
+        function(value)
+            DaraColaDuration = tonumber(value) or DaraColaDuration
+        end
+    )
+
+    TabExtra:CreateSlider(
+        "Cola Speed",
+        0.1, 10, math.clamp(DaraColaSpeed, 0.1, 10),
+        function(value)
+            DaraColaSpeed = tonumber(value) or DaraColaSpeed
+        end
+    )
+    TabExtra:CreateDivider()
+end
+
+YYPlace(TabExtra, 7.10)
+
+do
+local function buildModifyStatistics()
+    local Players = game:GetService("Players")
+    local UIS = game:GetService("UserInputService")
+    local RS = game:GetService("ReplicatedStorage")
+    local lp = Players.LocalPlayer
+
+    local FIELDS = {
+        { key = "Level",     label = scriptText("Nivel", "Level") },
+        { key = "XP",        label = scriptText("XP actual", "Current XP") },
+        { key = "Tokens",    label = scriptText("Dinero (Tokens)", "Money (Tokens)") },
+        { key = "Points",    label = scriptText("Puntos", "Points") },
+        { key = "Survivals", label = scriptText("Victorias", "Wins") },
+        { key = "Streak",    label = scriptText("Racha", "Streak") },
+    }
+
+    local overrides = {}
+    local active = false
+    local alive = true
+    local cur = nil
+    local conns = {}
+    local realCache = { Level = 1, XP = 0, Tokens = 0, Points = 0, Survivals = 0, Streak = 0 }
+    local survNote = ""
+
+    local function comma(n)
+        local s = tostring(math.floor(n))
+        local r = s:reverse():gsub("(%d%d%d)", "%1,")
+        r = r:reverse():gsub("^,", "")
+        return r
+    end
+
+    local function reqXP(lvl)
+        return math.floor(lvl ^ 1.5 * 1.5 + 10)
+    end
+
+    local function findPath(root, names)
+        local o = root
+        for _, n in ipairs(names) do
+            o = o and o:FindFirstChild(n)
+        end
+        return o
+    end
+
+    local function getHook(name)
+        local ok, m = pcall(function()
+            local x = RS
+            for _, n in ipairs({ "Client", "Services", "UserData", (string.gsub(name, "^use", "")) }) do
+                x = x:FindFirstChild(n)
+                if not x then error("falta " .. n) end
+            end
+            return require(x)
+        end)
+        if ok then return m end
+        return nil
+    end
+
+    local function realValues()
+        local r = { Level = 1, XP = 0, Tokens = 0, Points = 0, Survivals = 0, Streak = 0 }
+        local p = getHook("useProgression")
+        if p then
+            local ok, t = pcall(p.Get)
+            if ok and type(t) == "table" then
+                r.Level = t.Level or 1
+                r.XP = t.XP or 0
+            end
+        end
+        local c = getHook("useCurrency")
+        if c then
+            local ok, t = pcall(c.All)
+            if ok and type(t) == "table" then
+                r.Tokens = t.Tokens or 0
+                r.Points = t.Points or 0
+            end
+        end
+        local n = getHook("useCounters")
+        if n then
+            local ok, t = pcall(n.All)
+            if ok and type(t) == "table" then
+                r.Survivals = t.Survivals or 0
+                r.Streak = t.Streak or 0
+            end
+        end
+        return r
+    end
+
+    local function resolve()
+        local pg = lp:FindFirstChildOfClass("PlayerGui")
+        local bottom = findPath(pg, { "HomePage", "Root", "Bottom" })
+        if not bottom then return nil end
+        local t = {
+            bottom = bottom,
+            levelText = findPath(bottom, { "Level", "Level" }),
+            xpText = findPath(bottom, { "Level", "Experience" }),
+            bar = findPath(bottom, { "Level", "Bar" }),
+            tokens = findPath(bottom, { "Left", "Tokens", "Pill", "Body", "Amount" }),
+            points = findPath(bottom, { "Left", "Points", "Pill", "Body", "Amount" }),
+            streak = findPath(bottom, { "Left", "Streak", "Pill", "Body", "Amount" }),
+            streakFrame = findPath(bottom, { "Left", "Streak" }),
+            surv = findPath(bottom, { "Left", "Survivals", "Pill", "Body", "Amount" }),
+            survFrame = findPath(bottom, { "Left", "Survivals" }),
+        }
+        survNote = ""
+        if not t.surv and t.survFrame then
+            for _, d in ipairs(t.survFrame:GetDescendants()) do
+                if d:IsA("TextLabel") and d.Name == "Amount" then
+                    t.surv = d
+                    survNote = " (ruta alterna: " .. d.Name .. ")"
+                    break
+                end
+            end
+            if not t.surv then
+                for _, d in ipairs(t.survFrame:GetDescendants()) do
+                    if d:IsA("TextLabel") and d.Name ~= "Cash" and d.Text ~= "+" and d.Text ~= "" then
+                        t.surv = d
+                        survNote = " (ruta alterna: " .. d.Name .. ")"
+                        break
+                    end
+                end
+            end
+        end
+        return t
+    end
+
+    local function setText(o, s)
+        if o and o.Parent and o.Text ~= s then
+            o.Text = s
+        end
+    end
+
+    local function setBar(bar, ratio)
+        if bar and bar.Parent then
+            local s = bar.Size
+            if math.abs(s.X.Scale - ratio) > 1e-4 then
+                bar.Size = UDim2.new(ratio, s.X.Offset, s.Y.Scale, s.Y.Offset)
+            end
+        end
+    end
+
+    local function enforceAll()
+        if not cur or not active then return end
+        local ov = overrides
+        if ov.Level or ov.XP then
+            local lvl = ov.Level or realCache.Level
+            local xp = ov.XP or realCache.XP
+            local req = reqXP(lvl)
+            if ov.Level then setText(cur.levelText, "LEVEL " .. lvl) end
+            setText(cur.xpText, xp .. "/" .. req)
+            setBar(cur.bar, math.clamp(xp / req, 0, 1))
+        end
+        if ov.Tokens then setText(cur.tokens, comma(ov.Tokens)) end
+        if ov.Points then setText(cur.points, comma(ov.Points)) end
+        if ov.Survivals then setText(cur.surv, comma(ov.Survivals)) end
+        if ov.Streak then
+            setText(cur.streak, comma(ov.Streak))
+            local f = cur.streakFrame
+            if f and f.Parent then
+                local want = ov.Streak > 0
+                if f.Visible ~= want then f.Visible = want end
+            end
+        end
+    end
+
+    local function writeReal()
+        if not cur then return end
+        local r = realCache
+        local req = reqXP(r.Level)
+        setText(cur.levelText, "LEVEL " .. r.Level)
+        setText(cur.xpText, r.XP .. "/" .. req)
+        setBar(cur.bar, math.clamp(r.XP / req, 0, 1))
+        setText(cur.tokens, comma(r.Tokens))
+        setText(cur.points, comma(r.Points))
+        setText(cur.surv, comma(r.Survivals))
+        setText(cur.streak, comma(r.Streak))
+        local f = cur.streakFrame
+        if f and f.Parent then
+            local want = r.Streak > 0
+            if f.Visible ~= want then f.Visible = want end
+        end
+    end
+
+    local function disconnectAll()
+        for _, c in ipairs(conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        conns = {}
+    end
+
+    local function watch(o, prop)
+        if o then
+            conns[#conns + 1] = o:GetPropertyChangedSignal(prop):Connect(enforceAll)
+        end
+    end
+
+    local function rebind(r)
+        disconnectAll()
+        cur = r
+        if not r then return end
+        watch(r.levelText, "Text")
+        watch(r.xpText, "Text")
+        watch(r.bar, "Size")
+        watch(r.tokens, "Text")
+        watch(r.points, "Text")
+        watch(r.surv, "Text")
+        watch(r.streak, "Text")
+        watch(r.streakFrame, "Visible")
+    end
+
+    local function getParent()
+        local ok, h = pcall(function() return gethui and gethui() end)
+        if ok and h then return h end
+        local ok2, cg = pcall(function() return game:GetService("CoreGui") end)
+        if ok2 and cg then return cg end
+        return lp:WaitForChild("PlayerGui")
+    end
+
+    local parent = getParent()
+    local old = parent:FindFirstChild("YinYangModifyStatistics")
+    if old then old:Destroy() end
+
+    -- la ventana la arma la librería (YinYang.Kit.Window) con el tema activo; acá solo van los campos
+    local K = _G.YinYang and _G.YinYang.Kit
+    if not K or not K.Window then
+        warn("[Modify Statistics] La librería UI no tiene el kit de ventanas (actualizala)")
+        return function() end
+    end
+    local W = K.Window({Name = "YinYangModifyStatistics", Parent = parent, Width = 250, Position = UDim2.fromOffset(20, 60),
+        Radius = 8, Transparency = 0.3, Pad = 8, PadTop = 6, Gap = 4, TitleSize = 12, Close = false,
+        Title = "Modify Statistics", Subtitle = scriptText("solo visual", "visual only")})
+    local gui = W.Gui
+
+    local boxes = {}
+    for _, f in ipairs(FIELDS) do
+        boxes[f.key] = W:Field(f.label, "real: ...")
+    end
+
+    -- los textos de Aplicar / Quitar quedan verdoso y rojizo
+    local actions = W:Buttons({
+        {Text = scriptText("Aplicar", "Apply"), TextColor = Color3.fromRGB(205, 232, 212)},
+        {Text = scriptText("Quitar", "Remove"), TextColor = Color3.fromRGB(235, 212, 208)},
+    }, {Height = 28, Radius = 5})
+    local bApply, bReset = actions[1].Button, actions[2].Button
+
+    local status = W:Box({Radius = 5, Transparency = 0.45}):Text(scriptText(
+        "Listo. Escribe los valores que quieras (vacio = no tocar) y toca Aplicar. Funciona en el menu principal.",
+        "Ready. Type the values you want (empty = leave untouched) and tap Apply. Works in the main menu."),
+        {Dim = true, Wrap = true, Height = 56, Size = 10, Font = Enum.Font.Gotham})
+
+    local function setStatus(s)
+        status.Text = s
+    end
+
+    local function refreshPlaceholders()
+        for _, f in ipairs(FIELDS) do
+            boxes[f.key].PlaceholderText = "real: " .. tostring(realCache[f.key])
+        end
+    end
+
+    local function bindReport(r)
+        local function ok(o) return o and "OK" or "NO" end
+        return scriptText(
+            "Enlace: Nivel %s | XP %s | Barra %s\nTokens %s | Points %s | Racha %s\nVictorias %s%s",
+            "Link: Level %s | XP %s | Bar %s\nTokens %s | Points %s | Streak %s\nWins %s%s"):format(
+            ok(r.levelText), ok(r.xpText), ok(r.bar),
+            ok(r.tokens), ok(r.points), ok(r.streak),
+            ok(r.surv), survNote)
+    end
+
+    bApply.MouseButton1Click:Connect(function()
+        local newOv = {}
+        for _, f in ipairs(FIELDS) do
+            local t = boxes[f.key].Text:gsub(",", ""):gsub("%s", "")
+            if t ~= "" then
+                local n = tonumber(t)
+                if not n then
+                    setStatus(scriptText("Valor invalido en: ", "Invalid value in: ") .. f.label)

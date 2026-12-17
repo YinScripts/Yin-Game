@@ -1,0 +1,590 @@
+        tab.Button.BackgroundTransparency = active and 0 or 1
+        tab.Label.TextColor3 = active and AvatarContrastColor(pal().Accent) or pal().TextDim
+    end
+    for key, chip in pairs(W.SkinChips) do
+        local active = key == AC.SkinTarget
+        chip.BackgroundColor3 = active and pal().Accent or pal().Secondary
+        chip.BackgroundTransparency = active and 0.05 or 0.45
+        chip.TextColor3 = active and AvatarContrastColor(pal().Accent) or pal().Text
+    end
+end
+
+-- acomoda la columna derecha segun el modo (buscador / chips / piel / resultados)
+local function layoutRight()
+    local y = 0
+    local showSearch = AC.Mode ~= "worn"
+    W.SearchHolder.Visible = showSearch
+    W.ChipScroll.Visible = showSearch
+    W.SkinRow.Visible = AC.Mode == "body"
+    if showSearch then
+        W.SearchHolder.Position = UDim2.fromOffset(0, y)
+        y += 40
+        W.ChipScroll.Position = UDim2.fromOffset(0, y)
+        y += 34
+    end
+    if AC.Mode == "body" then
+        W.SkinRow.Position = UDim2.fromOffset(0, y)
+        y += 64
+    end
+    W.Results.Position = UDim2.fromOffset(0, y)
+    W.Results.Size = UDim2.new(1, 0, 1, -y)
+end
+
+local function setMode(mode)
+    if AC.Mode == mode then return end
+    AC.Mode = mode
+    AC.Token += 1
+    layoutRight()
+    refreshChips()
+    if mode == "worn" then
+        renderWorn()
+    else
+        search()
+    end
+end
+
+local function chipButton(parent, es, en, order)
+    local b = new("TextButton", {
+        Size = UDim2.fromOffset(0, 26),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = "",
+        LayoutOrder = order,
+        ZIndex = 282,
+    }, parent)
+    corner(b, 13)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 11), PaddingRight = UDim.new(0, 11) }, b)
+    local l = new("TextLabel", {
+        Size = UDim2.fromOffset(0, 26),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
+        Text = scriptText(es, en),
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        ZIndex = 283,
+    }, b)
+    l:SetAttribute("TextSpanish", es)
+    l:SetAttribute("TextEnglish", en)
+    l:SetAttribute("IgnoreTextEffect", true)
+    return b, l
+end
+
+-- ---------- v79: ajustes visuales del catálogo ----------
+function W.ApplyVisual()
+    local v = AC.Visual
+    local leftScale = (v.Preview == "S" and 0.30) or (v.Preview == "L" and 0.46) or 0.38
+    if W.Left then
+        W.Left.Size = UDim2.new(leftScale, -14, 1, -62)
+        local p = pal()
+        if v.Backdrop == "Dark" then
+            W.Left.BackgroundColor3, W.Left.BackgroundTransparency = Color3.fromRGB(14, 14, 18), 0.05
+            W.Left:SetAttribute("ThemeRole", nil)
+        elseif v.Backdrop == "Light" then
+            W.Left.BackgroundColor3, W.Left.BackgroundTransparency = Color3.fromRGB(235, 235, 242), 0.05
+            W.Left:SetAttribute("ThemeRole", nil)
+        elseif v.Backdrop == "None" then
+            W.Left.BackgroundTransparency = 1
+            W.Left:SetAttribute("ThemeRole", nil)
+        else
+            W.Left.BackgroundColor3 = p.Secondary
+            W.Left.BackgroundTransparency = W.Embedded and 0.55 or 0.15
+            W.Left:SetAttribute("ThemeRole", "Secondary")
+        end
+        if W.Glow then W.Glow.Visible = v.Backdrop ~= "None" end
+        if W.LeftStroke then W.LeftStroke.Enabled = v.Backdrop ~= "None" end
+    end
+    if W.Right then
+        W.Right.Size = UDim2.new(1 - leftScale, -18, 1, -62)
+        W.Right.Position = UDim2.new(leftScale, 6, 0, 52)
+    end
+    if W.Camera then pcall(framePreview) end
+    if W.FitGrid then task.defer(W.FitGrid) end
+end
+
+function W.ToggleVisualPanel(force)
+    if not W.VisualPanel then return end
+    local show = force
+    if show == nil then show = not W.VisualPanel.Visible end
+    W.VisualPanel.Visible = show
+    if show then
+        W.VisualScale.Scale = 0.92
+        KeyTweenService:Create(W.VisualScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    end
+    W.GearButton.BackgroundTransparency = show and 0.05 or 1
+    W.GearButton.BackgroundColor3 = pal().Accent
+    W.GearIcon.ImageColor3 = show and AvatarContrastColor(pal().Accent) or pal().TextDim
+end
+
+function W.BuildVisualPanel(panel)
+    local box = new("Frame", {
+        Name = "CatalogVisualSettings",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -12, 0, 50),
+        Size = UDim2.new(0.62, 0, 1, -60),
+        BackgroundColor3 = pal().Background,
+        BackgroundTransparency = 0.04,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 300,
+    }, panel)
+    box:SetAttribute("ThemeRole", "Background")
+    corner(box, 14)
+    local st = new("UIStroke", { Color = pal().Accent, Thickness = 1.5, Transparency = 0.3 }, box)
+    st:SetAttribute("ThemeRole", "Accent")
+    W.VisualScale = new("UIScale", { Scale = 1 }, box)
+    W.VisualPanel = box
+    text(box, "AJUSTES VISUALES", "VISUAL SETTINGS", 13, Enum.Font.GothamBlack, "Text", {
+        Size = UDim2.new(1, -60, 0, 18), Position = UDim2.fromOffset(14, 10), ZIndex = 301,
+    })
+    local done = new("TextButton", {
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 8), Size = UDim2.fromOffset(28, 24),
+        BackgroundColor3 = pal().Secondary, BorderSizePixel = 0, AutoButtonColor = false, Text = "×",
+        TextColor3 = pal().Text, TextSize = 18, Font = Enum.Font.GothamBold, ZIndex = 302,
+    }, box)
+    done:SetAttribute("ThemeRole", "Secondary")
+    done:SetAttribute("ThemeTextRole", "Text")
+    corner(done, 8)
+    done.Activated:Connect(function() W.ToggleVisualPanel(false) end)
+    local list = new("ScrollingFrame", {
+        Position = UDim2.fromOffset(10, 36), Size = UDim2.new(1, -20, 1, -44), BackgroundTransparency = 1, BorderSizePixel = 0,
+        ScrollBarThickness = 3, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 301,
+    }, box)
+    new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+    local rows = {}
+    local function option(order, es, en, key, choices)
+        local row = new("Frame", { Size = UDim2.new(1, -6, 0, 50), BackgroundTransparency = 1, LayoutOrder = order, ZIndex = 301 }, list)
+        text(row, es, en, 11, Enum.Font.GothamBold, "Text", { Size = UDim2.new(1, 0, 0, 16), ZIndex = 302 })
+        local seg = new("Frame", {
+            Position = UDim2.fromOffset(0, 20), Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = pal().Secondary,
+            BackgroundTransparency = 0.35, BorderSizePixel = 0, ZIndex = 302,
+        }, row)
+        seg:SetAttribute("ThemeRole", "Secondary")
+        corner(seg, 14)
+        new("UIPadding", { PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3) }, seg)
+        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, seg)
+        local buttons = {}
+        local function paint()
+            for value, b in pairs(buttons) do
+                local on = AC.Visual[key] == value
+                KeyTweenService:Create(b, TweenInfo.new(0.2), { BackgroundTransparency = on and 0 or 1 }):Play()
+                b.BackgroundColor3 = pal().Accent
+                b.TextColor3 = on and AvatarContrastColor(pal().Accent) or pal().TextDim
+            end
+        end
+        for i, c in ipairs(choices) do
+            local b = new("TextButton", {
+                Size = UDim2.new(1 / #choices, -3, 1, -6), BackgroundTransparency = 1, BorderSizePixel = 0, AutoButtonColor = false,
+                Text = scriptText(c[2], c[3]), TextSize = 10, Font = Enum.Font.GothamBold, LayoutOrder = i, ZIndex = 303,
+            }, seg)
+            b:SetAttribute("TextSpanish", c[2])
+            b:SetAttribute("TextEnglish", c[3])
+            b:SetAttribute("IgnoreTextEffect", true)
+            corner(b, 11)
+            buttons[c[1]] = b
+            b.Activated:Connect(function()
+                AC.Visual[key] = c[1]
+                paint()
+                AC.SaveVisual()
+                W.ApplyVisual()
+                if key == "HD" then
+                    -- las miniaturas nuevas se piden con la calidad elegida
+                    if AC.Mode == "worn" then renderWorn() elseif #AC.Tiles > 0 then search() end
+                end
+            end)
+        end
+        rows[#rows + 1] = paint
+        paint()
+    end
+    option(1, "Vista previa del personaje", "Character preview", "Preview", { { "S", "Chica", "Small" }, { "M", "Normal", "Normal" }, { "L", "Grande", "Large" } })
+    option(2, "Zoom", "Zoom", "Zoom", { { "Far", "Lejos", "Far" }, { "Normal", "Normal", "Normal" }, { "Close", "Cerca", "Close" } })
+    option(3, "Fondo de la vista previa", "Preview background", "Backdrop", { { "Theme", "Tema", "Theme" }, { "Dark", "Oscuro", "Dark" }, { "Light", "Claro", "Light" }, { "None", "Sin fondo", "None" } })
+    option(4, "Girar solo", "Auto spin", "Spin", { { true, "Sí", "Yes" }, { false, "No", "No" } })
+    option(5, "Velocidad de giro", "Spin speed", "SpinSpeed", { { "Slow", "Lenta", "Slow" }, { "Normal", "Normal", "Normal" }, { "Fast", "Rápida", "Fast" } })
+    option(6, "Tamaño de las tarjetas", "Card size", "Cards", { { "Compact", "Chicas", "Small" }, { "Normal", "Normal", "Normal" }, { "Large", "Grandes", "Large" } })
+    option(7, "Miniaturas en alta calidad", "High quality thumbnails", "HD", { { true, "Sí", "Yes" }, { false, "No", "No" } })
+    W.RepaintVisual = function() for _, f in ipairs(rows) do pcall(f) end end
+end
+
+local function build(mainFrame, host)
+    -- v72: con "host" el catálogo se arma DENTRO de la pestaña Avatar (página del carrusel), sin ventana flotante.
+    -- Sin host queda como antes: ventana flotante en el ScreenGui de la librería.
+    local screenGui = mainFrame:FindFirstAncestorOfClass("ScreenGui") or mainFrame
+    local embedded = host ~= nil
+    W.Main = mainFrame
+    W.ScreenGui = screenGui
+    W.Embedded = embedded
+    W.Overlay = embedded and host or new("Frame", {
+        Name = "AvatarCatalogOverlay",
+        Size = UDim2.fromOffset(640, 400),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 278,
+    }, screenGui)
+    local panel = new("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = pal().Background,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 279,
+    }, W.Overlay)
+    panel:SetAttribute("ThemeRole", "Background")
+    corner(panel, 16)
+    local panelStroke = new("UIStroke", { Color = pal().Accent, Thickness = 1.5, Transparency = 0.35 }, panel)
+    panelStroke:SetAttribute("ThemeRole", "Accent")
+    W.PanelScale = new("UIScale", { Scale = 1 }, panel)
+    W.Panel = panel
+    if embedded then
+        -- dentro del hub: fondo un poco transparente para que se vea el arte del tema detrás
+        panel.BackgroundTransparency = 1
+        panelStroke.Transparency = 1
+    end
+
+    -- arrastrar la ventana desde la franja de arriba (los botones de arriba quedan por encima y siguen andando)
+    -- asa: boton invisible ENCIMA del titulo (zona izquierda) + franja fina arriba de todo;
+    -- las pestañas y la X quedan fuera del asa y siguen funcionando
+    if not embedded then
+    local dragHandle = new("TextButton", {
+        Name = "DragHandle",
+        Text = "",
+        AutoButtonColor = false,
+        Size = UDim2.new(0.5, 0, 0, 50),
+        BackgroundTransparency = 1,
+        ZIndex = 284,
+    }, panel)
+    local dragStrip = new("TextButton", {
+        Name = "DragStrip",
+        Text = "",
+        AutoButtonColor = false,
+        Size = UDim2.new(1, 0, 0, 8),
+        BackgroundTransparency = 1,
+        ZIndex = 284,
+    }, panel)
+    local grip = new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        Size = UDim2.fromOffset(44, 4),
+        Position = UDim2.new(0.5, 0, 0, 5),
+        BackgroundColor3 = pal().TextDim,
+        BackgroundTransparency = 0.5,
+        BorderSizePixel = 0,
+        ZIndex = 281,
+    }, panel)
+    grip:SetAttribute("ThemeRole", "TextDim")
+    corner(grip, 2)
+    local moving, moveStart, moveFrom = false, nil, nil
+    -- deja siempre la barra de arriba dentro de la pantalla (para poder agarrarla)
+    function W.ClampWindow()
+        local screen = W.ScreenGui.AbsoluteSize
+        local size = W.Overlay.Size
+        local maxX = screen.X - 120
+        if maxX < 0 then maxX = 0 end
+        local maxY = screen.Y - 60
+        if maxY < 0 then maxY = 0 end
+        local minX = -size.X.Offset + 120
+        if minX > maxX then minX = maxX end
+        local x = math.clamp(W.Overlay.Position.X.Offset, minX, maxX)
+        local y = math.clamp(W.Overlay.Position.Y.Offset, 0, maxY)
+        W.Overlay.Position = UDim2.fromOffset(x, y)
+    end
+    local function beginMove(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            moving = true
+            moveStart = input.Position
+            moveFrom = W.Overlay.Position
+            grip.BackgroundTransparency = 0.1
+        end
+    end
+    dragHandle.InputBegan:Connect(beginMove)
+    dragStrip.InputBegan:Connect(beginMove)
+    UserInputService.InputChanged:Connect(function(input)
+        if not moving then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local delta = input.Position - moveStart
+        W.Overlay.Position = UDim2.fromOffset(moveFrom.X.Offset + delta.X, moveFrom.Y.Offset + delta.Y)
+        W.ClampWindow()
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if moving and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            moving = false
+            grip.BackgroundTransparency = 0.5
+        end
+    end)
+    end -- not embedded
+
+    -- cabecera: titulo + estado + pestañas + cerrar
+    local titleLabel = text(panel, "CATÁLOGO DE AVATAR", "AVATAR CATALOG", 15, Enum.Font.GothamBlack, "Text", {
+        Size = UDim2.new(0.45, 0, 0, 22), Position = UDim2.fromOffset(16, 9),
+    })
+    -- v72: título con el mismo degradé que las pestañas (se oscurece desde la mitad)
+    pcall(function()
+        new("UIGradient", { Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(1, Color3.new(0.45, 0.45, 0.45)),
+        }) }, titleLabel)
+    end)
+    W.Status = text(panel, "", "", 10, Enum.Font.GothamMedium, "TextDim", {
+        Size = UDim2.new(0.45, 0, 0, 14), Position = UDim2.fromOffset(16, 31),
+    })
+    W.Status:SetAttribute("ThemeTextRole", nil)
+    W.Status.TextTruncate = Enum.TextTruncate.AtEnd
+    titleLabel.TextScaled = true
+    new("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9 }, titleLabel)
+
+    local tabBar = new("Frame", {
+        AnchorPoint = Vector2.new(1, 0),
+        Size = UDim2.fromOffset(0, 32),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Position = embedded and UDim2.new(1, -12, 0, 9) or UDim2.new(1, -52, 0, 9),
+        BackgroundColor3 = pal().Secondary,
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0,
+        ZIndex = 281,
+    }, panel)
+    tabBar:SetAttribute("ThemeRole", "Secondary")
+    corner(tabBar, 16)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3) }, tabBar)
+    new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, tabBar)
+    W.Tabs = {}
+    for order, info in ipairs({ { "catalog", "Ropa", "Clothes" }, { "body", "Cuerpo", "Body" }, { "worn", "Puesto", "Worn" } }) do
+        local b, l = chipButton(tabBar, info[2], info[3], order)
+        W.Tabs[info[1]] = { Button = b, Label = l }
+        b.Activated:Connect(function() setMode(info[1]) end)
+    end
+    -- v79: botón de ajustes visuales del catálogo
+    -- (ícono: el mismo engranaje de la pestaña Ajustes de la librería; el carácter ⚙ no se ve en todas las fuentes)
+    W.GearButton, W.GearLabel = chipButton(tabBar, "", "", 10)
+    W.GearLabel.AutomaticSize = Enum.AutomaticSize.None
+    W.GearLabel.Size = UDim2.fromOffset(18, 26)
+    W.GearIcon = new("ImageLabel", {
+        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 18),
+        BackgroundTransparency = 1, Image = "rbxassetid://98148562257039", ImageColor3 = pal().TextDim,
+        ScaleType = Enum.ScaleType.Fit, ZIndex = 284,
+    }, W.GearLabel)
+    W.GearButton.BackgroundTransparency = 1
+    -- v80: el título y el estado ocupan solo el espacio libre a la izquierda de las pestañas (antes chocaban)
+    local function fitHeader()
+        local free = tabBar.AbsolutePosition.X - panel.AbsolutePosition.X - 16 - 8
+        if free > 20 then
+            titleLabel.Size = UDim2.fromOffset(free, 22)
+            W.Status.Size = UDim2.fromOffset(free, 14)
+        end
+    end
+    tabBar:GetPropertyChangedSignal("AbsolutePosition"):Connect(fitHeader)
+    tabBar:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitHeader)
+    panel:GetPropertyChangedSignal("AbsolutePosition"):Connect(fitHeader)
+    task.defer(fitHeader)
+
+    local close = new("TextButton", {
+        Visible = not embedded,
+        Size = UDim2.fromOffset(32, 32),
+        Position = UDim2.new(1, -42, 0, 9),
+        BackgroundColor3 = pal().Secondary,
+        BorderSizePixel = 0,
+        Text = "×",
+        TextColor3 = pal().Text,
+        TextSize = 21,
+        Font = Enum.Font.GothamBold,
+        ZIndex = 283,
+    }, panel)
+    close:SetAttribute("ThemeRole", "Secondary")
+    close:SetAttribute("ThemeTextRole", "Text")
+    corner(close, 10)
+    close.Activated:Connect(function()
+        W.Overlay.Visible = false
+        AC.Token += 1 -- corta busquedas en curso
+        AC.PreviewToken += 1
+    end)
+
+    -- columna izquierda: escenario del avatar
+    local left = new("Frame", {
+        Size = UDim2.new(0.34, -14, 1, -62), -- v79: el ancho lo pone W.ApplyVisual (ajuste "Vista previa")
+        Position = UDim2.fromOffset(12, 52),
+        BackgroundColor3 = pal().Secondary,
+        BackgroundTransparency = 0.15,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 280,
+    }, panel)
+    left:SetAttribute("ThemeRole", "Secondary")
+    corner(left, 14)
+    if embedded then
+        -- v74: mismo tono que las tarjetas de la pestaña Avatar (no negro)
+        left.BackgroundTransparency = 0.55
+        local ls = new("UIStroke", { Color = pal().Stroke, Thickness = 1, Transparency = 0.55 }, left)
+        ls:SetAttribute("ThemeRole", "Stroke")
+        W.LeftStroke = ls
+    end
+    -- luz de fondo (degradado del color de acento) + plataforma
+    local glow = new("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = pal().Accent,
+        BackgroundTransparency = 0.82,
+        BorderSizePixel = 0,
+        ZIndex = 280,
+    }, left)
+    glow:SetAttribute("ThemeRole", "Accent")
+    new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.6, 0.4), NumberSequenceKeypoint.new(1, 0.9) }),
+    }, glow)
+    local platform = new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.new(0.7, 0, 0, 16),
+        Position = UDim2.new(0.5, 0, 1, -96),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+        BackgroundTransparency = 0.6,
+        BorderSizePixel = 0,
+        ZIndex = 280,
+    }, left)
+    corner(platform, 999)
+    -- v79: aro de luz en la plataforma (color del tema)
+    local platformRing = new("UIStroke", { Color = pal().Accent, Thickness = 2, Transparency = 0.35 }, platform)
+    platformRing:SetAttribute("ThemeRole", "Accent")
+    W.Left, W.Glow, W.Platform = left, glow, platform
+    W.Viewport = new("ViewportFrame", {
+        Size = UDim2.new(1, -8, 1, -98),
+        Position = UDim2.fromOffset(4, 4),
+        BackgroundTransparency = 1,
+        -- v79: la luz venía de atrás del personaje (le daba en la espalda) y se veía oscuro: ahora viene de la cámara
+        Ambient = Color3.fromRGB(215, 215, 222),
+        LightColor = Color3.fromRGB(255, 255, 255),
+        LightDirection = Vector3.new(-0.45, -0.75, 1),
+        ZIndex = 281,
+    }, left)
+    W.World = new("WorldModel", {}, W.Viewport)
+    W.Camera = new("Camera", { FieldOfView = 35 }, W.Viewport)
+    W.Viewport.CurrentCamera = W.Camera
+    W.Loading = new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 20),
+        Position = UDim2.new(0, 0, 0.45, 0),
+        BackgroundTransparency = 1,
+        Text = scriptText("Cargando vista previa...", "Loading preview..."),
+        TextColor3 = pal().TextDim,
+        TextSize = 11,
+        Font = Enum.Font.GothamMedium,
+        ZIndex = 283,
+    }, left)
+    W.Loading:SetAttribute("IgnoreTextEffect", true)
+    text(left, "Arrastrá para girar", "Drag to rotate", 9, Enum.Font.GothamMedium, "TextDim", {
+        Size = UDim2.new(1, -12, 0, 12), Position = UDim2.new(0, 6, 1, -86),
+        TextXAlignment = Enum.TextXAlignment.Center,
+    })
+    local function leftButton(es, en, y, role, callback)
+        local b = new("TextButton", {
+            Size = UDim2.new(1, -12, 0, 30),
+            Position = UDim2.new(0, 6, 1, y),
+            BackgroundColor3 = pal()[role],
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Text = scriptText(es, en),
+            TextColor3 = role == "Accent" and AvatarContrastColor(pal().Accent) or pal().Text,
+            TextSize = 11,
+            Font = Enum.Font.GothamBold,
+            ZIndex = 282,
+        }, left)
+        b:SetAttribute("ThemeRole", role)
+        b:SetAttribute("TextSpanish", es)
+        b:SetAttribute("TextEnglish", en)
+        b:SetAttribute("IgnoreTextEffect", true)
+        corner(b, 9)
+        b.Activated:Connect(callback)
+        return b
+    end
+    leftButton("Restablecer", "Reset", -70, "Accent", function()
+        if AC.Original and not AC.Busy then
+            task.spawn(applyDescription, AC.Original:Clone(), "Avatar restablecido.", "Avatar reset.")
+        end
+    end)
+    leftButton("Quitar accesorios", "Remove accessories", -36, "Background", function()
+        local desc = currentDescription()
+        if not desc or AC.Busy then return end
+        for _, map in pairs(ASSET_PROPS) do
+            if map[2] then
+                desc[map[1]] = ""
+            end
+        end
+        task.spawn(applyDescription, desc, "Accesorios quitados.", "Accessories removed.")
+    end)
+
+    -- arrastrar para girar
+    local dragging, lastX = false, 0
+    W.Viewport.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging, lastX = true, input.Position.X
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            AC.Angle = (AC.Angle + (input.Position.X - lastX) * 0.6) % 360
+            lastX = input.Position.X
+            placePreview()
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+            AC.LastDrag = os.clock()
+        end
+    end)
+    -- v72: el avatar gira solo, despacio, cuando se ve y no lo estás arrastrando (pausa 2 s después de soltarlo)
+    local spinAcc = 0
+    RunService.Heartbeat:Connect(function(dt)
+        if dragging or not W.PreviewModel or not W.Viewport.Visible then return end
+        if os.clock() - (AC.LastDrag or 0) < 2 then return end
+        if W.Viewport.AbsoluteSize.X <= 1 or not W.Viewport:IsDescendantOf(game) then return end
+        spinAcc += dt
+        if spinAcc < 1 / 30 then return end
+        if not AC.Visual.Spin then spinAcc = 0 return end
+        local spinSpeed = (AC.Visual.SpinSpeed == "Slow" and 7) or (AC.Visual.SpinSpeed == "Fast" and 30) or 14
+        AC.Angle = (AC.Angle + spinAcc * spinSpeed) % 360
+        spinAcc = 0
+        placePreview()
+    end)
+
+    -- columna derecha
+    local right = new("Frame", {
+        Size = UDim2.new(0.66, -18, 1, -62),
+        Position = UDim2.new(0.34, 6, 0, 52),
+        BackgroundTransparency = 1,
+        ZIndex = 280,
+    }, panel)
+    W.Right = right
+    W.SearchHolder = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = pal().Secondary,
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0,
+        ZIndex = 281,
+    }, right)
+    W.SearchHolder:SetAttribute("ThemeRole", "Secondary")
+    corner(W.SearchHolder, 11)
+    local searchStroke = new("UIStroke", { Color = pal().Stroke, Thickness = 1, Transparency = 0.55 }, W.SearchHolder)
+    W.Search = new("TextBox", {
+        Size = UDim2.new(1, -90, 1, 0),
+        Position = UDim2.fromOffset(12, 0),
+        BackgroundTransparency = 1,
+        ClearTextOnFocus = false,
+        Text = "",
+        PlaceholderText = scriptText("Buscar ropa, pelo, sombreros...", "Search clothes, hair, hats..."),
+        PlaceholderColor3 = pal().TextDim,
+        TextColor3 = pal().Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 282,
+    }, W.SearchHolder)
+    W.Search:SetAttribute("ThemeTextRole", "Text")
+    W.Search:SetAttribute("PlaceholderSpanish", "Buscar ropa, pelo, sombreros...")
+    W.Search:SetAttribute("PlaceholderEnglish", "Search clothes, hair, hats...")
+    local searchButton = new("TextButton", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.fromOffset(70, 26),

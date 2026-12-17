@@ -1,0 +1,529 @@
+        local radar = YYKitMake("Frame")
+        radar.Name = "Radar"
+        radar.AnchorPoint = Vector2.new(1, 0)
+        radar.Position = UDim2.new(1, -12, 0, 64)
+        local savedPos = persisted("MM|pos")
+        if type(savedPos) == "string" then
+            local px, py = savedPos:match("^(-?%d+),(-?%d+)$")
+            if px then
+                radar.AnchorPoint = Vector2.new(0, 0)
+                radar.Position = UDim2.fromOffset(tonumber(px), tonumber(py))
+            end
+        end
+        radar.Size = UDim2.fromOffset(SIZE, SIZE)
+        radar.Active = true
+        -- arrastrar solo con "Mover minimapa" activo (táctil y mouse); al soltar se guarda la posición
+        local dragInput, dragStart, startAbs
+        MM.DragConns[#MM.DragConns + 1] = radar.InputBegan:Connect(function(input)
+            if not MM.Move then return end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragInput, dragStart, startAbs = input, input.Position, radar.AbsolutePosition
+            end
+        end)
+        MM.DragConns[#MM.DragConns + 1] = UserInputService.InputChanged:Connect(function(input)
+            if not dragInput then return end
+            if input == dragInput or (dragInput.UserInputType == Enum.UserInputType.MouseButton1
+                and input.UserInputType == Enum.UserInputType.MouseMovement) then
+                local d = input.Position - dragStart
+                radar.AnchorPoint = Vector2.new(0, 0)
+                radar.Position = UDim2.fromOffset(math.floor(startAbs.X + d.X), math.floor(startAbs.Y + d.Y))
+            end
+        end)
+        MM.DragConns[#MM.DragConns + 1] = UserInputService.InputEnded:Connect(function(input)
+            if dragInput and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
+                dragInput = nil
+                pcall(YYPersistSet, "MM|pos", ("%d,%d"):format(radar.Position.X.Offset, radar.Position.Y.Offset))
+            end
+        end)
+        radar.BackgroundColor3 = col.Back
+        radar.BackgroundTransparency = 0.25
+        radar.BorderSizePixel = 0
+        radar.Parent = gui
+        local corner = YYKitMake("UICorner")
+        corner.CornerRadius = UDim.new(0.5, 0)
+        corner.Parent = radar
+        local stroke = YYKitMake("UIStroke")
+        stroke.Color = col.Stroke
+        stroke.Thickness = 2
+        stroke.Transparency = 0.2
+        stroke.Parent = radar
+        -- anillo a mitad de alcance
+        local ring = YYKitMake("Frame")
+        ring.AnchorPoint = Vector2.new(0.5, 0.5)
+        ring.Position = UDim2.fromScale(0.5, 0.5)
+        ring.Size = UDim2.fromScale(0.5, 0.5)
+        ring.BackgroundTransparency = 1
+        ring.Parent = radar
+        local rc = YYKitMake("UICorner")
+        rc.CornerRadius = UDim.new(0.5, 0)
+        rc.Parent = ring
+        local rs = YYKitMake("UIStroke")
+        rs.Color = col.Stroke
+        rs.Transparency = 0.75
+        rs.Parent = ring
+        -- vos: flecha fija en el centro (arriba = hacia donde mira la cámara)
+        local me = YYKitMake("TextLabel")
+        me.AnchorPoint = Vector2.new(0.5, 0.5)
+        me.Position = UDim2.fromScale(0.5, 0.5)
+        me.Size = UDim2.fromOffset(16, 16)
+        me.BackgroundTransparency = 1
+        me.Text = "▲"
+        me.TextColor3 = col.Me
+        me.TextSize = 14
+        me.Font = Enum.Font.GothamBold
+        me.ZIndex = 5
+        me.Parent = radar
+        local range = YYKitMake("TextLabel")
+        range.AnchorPoint = Vector2.new(0.5, 1)
+        range.Position = UDim2.new(0.5, 0, 1, -6)
+        range.Size = UDim2.fromOffset(80, 12)
+        range.BackgroundTransparency = 1
+        range.TextColor3 = col.Stroke
+        range.TextTransparency = 0.35
+        range.TextSize = 10
+        range.Font = Enum.Font.GothamMedium
+        range.ZIndex = 5
+        range.Parent = radar
+        -- v64: aviso de amenaza debajo del radar (el nextbot que antes te alcanza)
+        local threat = YYKitMake("TextLabel")
+        threat.AnchorPoint = Vector2.new(0.5, 0)
+        threat.Position = UDim2.new(0.5, 0, 1, 6)
+        threat.Size = UDim2.fromOffset(150, 20)
+        threat.BackgroundColor3 = col.Back
+        threat.BackgroundTransparency = 0.25
+        threat.TextColor3 = col.Player
+        threat.TextSize = 12
+        threat.Font = Enum.Font.GothamBold
+        threat.Text = ""
+        threat.ZIndex = 5
+        threat.Parent = radar
+        local tc = YYKitMake("UICorner")
+        tc.CornerRadius = UDim.new(0, 10)
+        tc.Parent = threat
+        gui.Parent = PlayerGui
+        YYKitAdopt(gui)
+        MM.Gui = gui
+
+        local acc = 0
+        MM.Conn = RunService.Heartbeat:Connect(function(dt)
+            acc = acc + dt
+            if acc < 0.1 then return end -- 10 actualizaciones por segundo: suficiente y liviano
+            acc = 0
+            if not radar.Parent then return end
+            -- v66: zoom automático: si un nextbot entra a la mitad del alcance, el radar se acerca (suave)
+            local target = MM.Range
+            if MM.AutoZoom and MM.NearestBot and MM.NearestBot < MM.Range * 0.5 then
+                target = math.max(40, MM.NearestBot * 1.8)
+            end
+            MM.Zoom = MM.Zoom and (MM.Zoom + (target - MM.Zoom) * 0.25) or target
+            local R = MM.Zoom
+            MM.NearestBot = nil
+            range.Text = tostring(math.floor(R + 0.5)) .. " studs"
+            if os.clock() - MM.DownedAt > 0.5 then
+                MM.DownedAt = os.clock()
+                pcall(refreshDowned)
+            end
+            local myChar = LocalPlayer.Character
+            local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            local folder = workspace:FindFirstChild("Players")
+            local cam = workspace.CurrentCamera
+            local seen = {}
+            local now = os.clock()
+            local minEta = nil
+            if myRoot and folder and cam then
+                local look = cam.CFrame.LookVector
+                local fwd = Vector3.new(look.X, 0, look.Z)
+                fwd = fwd.Magnitude > 0.001 and fwd.Unit or Vector3.new(0, 0, -1)
+                local right = Vector3.new(-fwd.Z, 0, fwd.X)
+                local half = SIZE / 2 - 8
+                for _, model in ipairs(folder:GetChildren()) do
+                    if model:IsA("Model") and model ~= myChar then
+                        local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+                        if root and root:IsA("BasePart") then
+                            local team = model:GetAttribute("Team")
+                            local isBot = team == "Nextbot"
+                            local kind
+                            if isBot then kind = "Bot"
+                            elseif MM.Downed[model] then kind = "Downed"
+                            elseif team == "PlayerTeam" then kind = "Player"
+                            else kind = "Other" end
+                            local off = root.Position - myRoot.Position
+                            local x = off:Dot(right) / R * half
+                            local y = -off:Dot(fwd) / R * half
+                            if isBot then
+                                local hd = Vector3.new(off.X, 0, off.Z).Magnitude
+                                if not MM.NearestBot or hd < MM.NearestBot then MM.NearestBot = hd end
+                            end
+                            local dist = math.sqrt(x * x + y * y)
+                            local outside = dist > half
+                            -- fuera de alcance: los nextbots quedan pegados al borde (sabés de dónde vienen); el resto se oculta
+                            if not outside or isBot then
+                                if outside then x, y = x / dist * half, y / dist * half end
+                                local dot = MM.Dots[model]
+                                if not dot then
+                                    dot = makeDot(radar, isBot and 10 or 8, isBot and 4 or 3)
+                                    MM.Dots[model] = dot
+                                end
+                                dot.BackgroundColor3 = col[kind]
+                                dot.BackgroundTransparency = outside and 0.45 or 0
+                                dot.Position = UDim2.new(0.5, x, 0.5, y)
+                                dot.Visible = true
+                                seen[model] = true
+                                if isBot then
+                                    -- v64: velocidad medida por diferencia de posición (no depende de la física replicada)
+                                    local prev = MM.Prev[model]
+                                    local vel = Vector3.zero
+                                    if prev and now - prev.t > 0.01 then vel = (root.Position - prev.p) / (now - prev.t) end
+                                    MM.Prev[model] = { p = root.Position, t = now }
+                                    local flatV = Vector3.new(vel.X, 0, vel.Z)
+                                    local arrow = dot:FindFirstChild("Dir")
+                                    if not arrow then
+                                        arrow = YYKitMake("TextLabel")
+                                        arrow.Name = "Dir"
+                                        arrow.AnchorPoint = Vector2.new(0.5, 0.5)
+                                        arrow.Size = UDim2.fromOffset(12, 12)
+                                        arrow.BackgroundTransparency = 1
+                                        arrow.Text = "▲"
+                                        arrow.TextSize = 11
+                                        arrow.Font = Enum.Font.GothamBold
+                                        arrow.TextColor3 = col.Bot
+                                        arrow.ZIndex = 5
+                                        arrow.Parent = dot
+                                    end
+                                    if flatV.Magnitude > 2 then
+                                        local hx, hy = flatV:Dot(right), -flatV:Dot(fwd)
+                                        local m = math.sqrt(hx * hx + hy * hy)
+                                        arrow.Position = UDim2.new(0.5, hx / m * 10, 0.5, hy / m * 10)
+                                        arrow.Rotation = math.deg(math.atan2(hx, -hy))
+                                        arrow.Visible = true
+                                    else
+                                        arrow.Visible = false
+                                    end
+                                    -- se acerca a vos: distancia / velocidad de acercamiento
+                                    local flatOff = Vector3.new(off.X, 0, off.Z)
+                                    local d = flatOff.Magnitude
+                                    if d > 0.5 then
+                                        local myV = myRoot.AssemblyLinearVelocity
+                                        local rel = flatV - Vector3.new(myV.X, 0, myV.Z)
+                                        local closing = -flatOff:Dot(rel) / d
+                                        if closing > 1 then
+                                            local eta = d / closing
+                                            if not minEta or eta < minEta then minEta = eta end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            for model, dot in pairs(MM.Dots) do
+                if not seen[model] then
+                    if model.Parent then
+                        dot.Visible = false
+                    else
+                        pcall(function() dot:Destroy() end)
+                        MM.Dots[model] = nil
+                        MM.Prev[model] = nil
+                    end
+                end
+            end
+            -- v64: color del aviso y del borde según el tiempo hasta que te alcance
+            if minEta and minEta < 30 then
+                local c = minEta < 3 and col.Bot or (minEta < 8 and col.Downed or col.Player)
+                threat.Text = string.format(scriptText("Nextbot en %.1f s", "Nextbot in %.1f s"), minEta)
+                threat.TextColor3 = c
+                stroke.Color = c
+            else
+                threat.Text = scriptText("Sin amenaza", "No threat")
+                threat.TextColor3 = col.Player
+                stroke.Color = col.Stroke
+            end
+        end)
+    end
+
+    YYPlace(TabExtra, 6.53)
+    TabExtra:CreateToggle("Minimapa", "Minimap", false, function(enabled)
+        if enabled then
+            local ok, err = pcall(create)
+            if not ok then warn("[Minimapa] " .. tostring(err)) destroy() end
+        else
+            destroy()
+        end
+    end)
+    TabExtra:CreateSlider("Minimap Range", 50, 400, MM.Range, function(value)
+        MM.Range = math.max(10, tonumber(value) or 150)
+    end)
+    TabExtra:CreateToggle("Mover minimapa", "Move minimap", false, function(enabled)
+        MM.Move = enabled
+        if enabled then pcall(notifyLoadStatus, "Arrastrá el minimapa; apagá el toggle para fijarlo", 4,
+            "Drag the minimap; turn the toggle off to lock it") end
+    end)
+    TabExtra:CreateToggle("Zoom automático del minimapa", "Minimap auto zoom", MM.AutoZoom, function(enabled)
+        MM.AutoZoom = enabled
+        pcall(YYPersistSet, "MM|autozoom", enabled)
+    end)
+    TabExtra:CreateSlider("Minimap Size", 120, 280, SIZE, function(value)
+        local v = math.floor(tonumber(value) or 170)
+        if v == SIZE then return end
+        SIZE = v
+        pcall(YYPersistSet, "MM|size", v)
+        if MM.Gui then destroy(); pcall(create) end
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupMiniMap)
+
+-- ===== PADS POTENCIADOS + AUTO-VOTO DE MAPA (v59) =====
+-- Pads: el impulso real del juego lo aplica el servidor (CharacterTask "Movement" → MoveStats:SpeedChange). Acá se suma
+-- un impulso PROPIO encima: velocidad con MoveStats:SpeedChange("YYPad", x) (el juego multiplica todos los SpeedChanges)
+-- y salto escalando la velocidad vertical cuando el JumpPad te lanza. Pads: workspace.Effects.Deployables.<SpeedPad|JumpPad>
+-- con BoundingBox. Auto-voto: envuelve PopupService.Types.Vote.CreateButtons y vota con Remotes.Round.Vote:FireServer(índice),
+-- igual que el botón del juego (todo verificado en la extracción de Esquivar v5100).
+function setupPadsAndVote()
+    local P = { Speed = false, SpeedMult = 1.5, SpeedTime = 3, Jump = false, JumpMult = 1.5,
+        SpeedToken = 0, Conn = nil, LastPad = setmetatable({}, { __mode = "k" }) }
+
+    local function moveStats()
+        local ms
+        pcall(function()
+            local cs = require(ReplicatedStorage.Services.Asset.CharacterService)
+            local ch = cs:GetLocalCharacter()
+            ms = ch and ch.Movement and ch.Movement.MoveStats or nil
+        end)
+        return ms
+    end
+    local function setPadSpeed(value)
+        local ms = moveStats()
+        if ms and type(ms.SpeedChange) == "function" then
+            pcall(ms.SpeedChange, ms, "YYPad", value)
+        end
+    end
+    local function padKind(model)
+        local n = string.lower(model.Name)
+        if string.find(n, "speedpad", 1, true) then return "Speed" end
+        if string.find(n, "jumppad", 1, true) then return "Jump" end
+        return nil
+    end
+    local function onPad(box, pos)
+        local rel = box.CFrame:PointToObjectSpace(pos)
+        local h = box.Size / 2
+        return math.abs(rel.X) <= h.X + 0.5 and math.abs(rel.Z) <= h.Z + 0.5 and rel.Y >= -h.Y - 1 and rel.Y <= h.Y + 4
+    end
+    local function boostSpeed()
+        P.SpeedToken = P.SpeedToken + 1
+        local token = P.SpeedToken
+        setPadSpeed(P.SpeedMult)
+        task.delay(P.SpeedTime, function()
+            if P.SpeedToken == token then setPadSpeed(nil) end
+        end)
+    end
+    -- espera el lanzamiento del JumpPad (subida brusca de la velocidad vertical) y lo multiplica una sola vez
+    local function boostJump(root)
+        task.spawn(function()
+            local start = os.clock()
+            local lastY = root.AssemblyLinearVelocity.Y
+            while os.clock() - start < 0.6 and root.Parent do
+                RunService.Heartbeat:Wait()
+                local v = root.AssemblyLinearVelocity
+                if v.Y > 15 and v.Y > lastY + 5 then
+                    root.AssemblyLinearVelocity = Vector3.new(v.X, v.Y * P.JumpMult, v.Z)
+                    return
+                end
+                lastY = v.Y
+            end
+        end)
+    end
+    local function ensureLoop()
+        if P.Conn then return end
+        local acc = 0
+        P.Conn = RunService.Heartbeat:Connect(function(dt)
+            acc = acc + dt
+            if acc < 0.05 then return end
+            acc = 0
+            if not P.Speed and not P.Jump then
+                P.Conn:Disconnect()
+                P.Conn = nil
+                return
+            end
+            local char = LocalPlayer.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local effects = workspace:FindFirstChild("Effects")
+            local folder = effects and effects:FindFirstChild("Deployables")
+            if not root or not folder then return end
+            local now = os.clock()
+            for _, pad in ipairs(folder:GetChildren()) do
+                local kind = pad:IsA("Model") and padKind(pad) or nil
+                if kind and ((kind == "Speed" and P.Speed) or (kind == "Jump" and P.Jump)) then
+                    local box = pad:FindFirstChild("BoundingBox")
+                    if box and box:IsA("BasePart") and onPad(box, root.Position) then
+                        -- solo al ENTRAR al pad (quedarse parado encima no lo repite)
+                        if now - (P.LastPad[pad] or 0) > 1 then
+                            if kind == "Speed" then boostSpeed() else boostJump(root) end
+                        end
+                        P.LastPad[pad] = now
+                    end
+                end
+            end
+        end)
+    end
+
+    YYPlace(TabExtra, 4.60)
+    TabExtra:CreateLabel("PADS POTENCIADOS", "BOOSTED PADS", 13)
+    TabExtra:CreateToggle("Speed Pad potenciado", "Boosted Speed Pad", false, function(enabled)
+        P.Speed = enabled
+        if enabled then ensureLoop() else P.SpeedToken = P.SpeedToken + 1; setPadSpeed(nil) end
+    end)
+    TabExtra:CreateSlider("Speed Pad %", 100, 400, 150, function(value)
+        P.SpeedMult = math.max(1, (tonumber(value) or 150) / 100)
+    end)
+    TabExtra:CreateSlider("Speed Pad Time", 1, 15, 3, function(value)
+        P.SpeedTime = math.max(0.5, tonumber(value) or 3)
+    end)
+    TabExtra:CreateToggle("Jump Pad potenciado", "Boosted Jump Pad", false, function(enabled)
+        P.Jump = enabled
+        if enabled then ensureLoop() end
+    end)
+    TabExtra:CreateSlider("Jump Pad %", 100, 500, 150, function(value)
+        P.JumpMult = math.max(1, (tonumber(value) or 150) / 100)
+    end)
+    TabExtra:CreateDivider()
+
+    -- ===== auto-voto =====
+    local AV = { On = false, Map = nil, Hooked = false }
+    local mapNames = {}
+    pcall(function()
+        for _, m in ipairs(ReplicatedStorage.Info.Maps:GetChildren()) do
+            if m:IsA("ModuleScript") then mapNames[#mapNames + 1] = m.Name end
+        end
+    end)
+    table.sort(mapNames)
+
+    local function hookVote()
+        if AV.Hooked then return true end
+        local ok, Vote = pcall(function() return require(ReplicatedStorage.Services.UI.PopupService.Types.Vote) end)
+        if not ok or type(Vote) ~= "table" or type(Vote.CreateButtons) ~= "function" then return false end
+        local original = Vote.CreateButtons
+        local okSet = pcall(function()
+            Vote.CreateButtons = function(self, kind, ...)
+                local result = table.pack(original(self, kind, ...))
+                if AV.On and AV.Map and kind == "Map" then
+                    task.defer(function()
+                        -- mismo orden que arma el juego (pairs sobre VoteMaps) → mismo índice que manda su botón
+                        local index = 0
+                        for _, name in pairs(self.VoteMaps or {}) do
+                            index = index + 1
+                            if name == AV.Map then
+                                pcall(function() ReplicatedStorage.Remotes.Round.Vote:FireServer(index) end)
+                                pcall(notifyLoadStatus, "Auto-voto: " .. name, 4, "Auto vote: " .. name)
+                                return
+                            end
+                        end
+                    end)
+                end
+                return table.unpack(result, 1, result.n)
+            end
+        end)
+        AV.Hooked = okSet
+        return okSet
+    end
+
+    YYPlace(TabExtra, 3.40)
+    TabExtra:CreateToggle("Auto-voto de mapa", "Auto map vote", false, function(enabled)
+        AV.On = enabled
+        if enabled and not hookVote() then
+            pcall(notifyLoadStatus, "Auto-voto: no se encontró el sistema de votación", 5, "Auto vote: voting system not found")
+        end
+    end)
+    TabExtra:CreateDropdown("Mapa favorito", "Favorite map", mapNames, nil, function(value)
+        AV.Map = value
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupPadsAndVote)
+
+-- ===== MAPAS LOCALES + ESPECTAR (v60) =====
+-- Mapas: Roblox no deja bajar los modelos de mapas de Evade (GetObjects devuelve vacío: asset privado, probado en juego).
+-- Se capturan mientras se juegan (workspace.Map es un Folder → se pasa a Model) junto con el TERRENO de esa zona
+-- (Terrain:CopyRegion), y se arman lejos del mapa real. Todo local; tu personaje sí se mueve de verdad.
+-- Espectar: igual que la página Spectate del juego (Objects.Menu.Menu.Views.Spectate, v5100): cámara al modelo de
+-- workspace.Players y Remotes.Spectate.StreamFocus:FireServer("Watch", Tag) / ("Unwatch").
+function setupLocalMapsAndSpectate()
+    local FAR = Vector3.new(20000, 600, 20000)
+    local CHUNK = 500
+    local ML = { captured = {}, loaded = nil, selected = nil, returnCF = nil, busy = false, auto = false, autoConn = nil }
+    local statusLabel
+
+    local function setStatus(es, en)
+        if statusLabel then pcall(function() statusLabel.Text = scriptText(es, en or es) end) end
+    end
+    local function notify(es, en) pcall(notifyLoadStatus, es, 4, en or es) end
+
+    local mapNames = {}
+    pcall(function()
+        for _, m in ipairs(ReplicatedStorage.Info.Maps:GetChildren()) do
+            if m:IsA("ModuleScript") then mapNames[#mapNames + 1] = m.Name end
+        end
+    end)
+    table.sort(mapNames)
+
+    local function partBounds(root)
+        local minV, maxV
+        for i, d in ipairs(root:GetDescendants()) do
+            if d:IsA("BasePart") then
+                local p = d.Position
+                minV = minV and Vector3.new(math.min(minV.X, p.X), math.min(minV.Y, p.Y), math.min(minV.Z, p.Z)) or p
+                maxV = maxV and Vector3.new(math.max(maxV.X, p.X), math.max(maxV.Y, p.Y), math.max(maxV.Z, p.Z)) or p
+            end
+            if i % CHUNK == 0 then task.wait() end
+        end
+        return minV, maxV
+    end
+
+    -- v66: cada mapa capturado se guarda en la carpeta "Mapas" (Mapas/<Nombre>.json) para usarlo en otras sesiones.
+    -- Se guardan las piezas (clase, tamaño, posición, color, material, forma, mesh y textura). El terreno no.
+    local MAPS_FOLDER = "Mapas"
+    local function r4(x) return math.floor(x * 10000 + 0.5) / 10000 end
+    local function mapFile(name) return MAPS_FOLDER .. "/" .. tostring(name):gsub("[^%w_%-]", "_") .. ".json" end
+    local function hasMapFile(name)
+        local ok, r = pcall(function() return isfile and isfile(mapFile(name)) end)
+        return ok and r == true
+    end
+    -- v67: terreno del mapa (suelo hecho con Terrain) con ReadVoxels, comprimido por tramos repetidos
+    -- ("material.ocupación x cantidad"); al cargar se escribe con WriteVoxels junto a la copia lejana.
+    local function readTerrain(minCell, maxCell)
+        if not (minCell and maxCell) then return nil end
+        local sx, sy, sz = maxCell.X - minCell.X + 1, maxCell.Y - minCell.Y + 1, maxCell.Z - minCell.Z + 1
+        if sx * sy * sz > 8000000 then return nil end
+        local mats, matIdx, slabs = {}, {}, {}
+        local step = math.max(1, math.floor(600000 / (sy * sz)))
+        local any = false
+        for x0 = minCell.X, maxCell.X, step do
+            local x1 = math.min(x0 + step - 1, maxCell.X)
+            local region = Region3.new(Vector3.new(x0, minCell.Y, minCell.Z) * 4, Vector3.new(x1 + 1, maxCell.Y + 1, maxCell.Z + 1) * 4)
+            local okR, materials, occ = pcall(function() return workspace.Terrain:ReadVoxels(region, 4) end)
+            if okR and materials then
+                local size = materials.Size
+                local out, lastKey, run = {}, nil, 0
+                for ix = 1, size.X do
+                    for iy = 1, size.Y do
+                        for iz = 1, size.Z do
+                            local m, o = materials[ix][iy][iz], occ[ix][iy][iz]
+                            local key = "0"
+                            if m ~= Enum.Material.Air and o > 0 then
+                                local id = matIdx[m]
+                                if not id then mats[#mats + 1] = m.Name; id = #mats; matIdx[m] = id end
+                                key = id .. "." .. math.floor(o * 15 + 0.5)
+                                any = true
+                            end
+                            if key == lastKey then run = run + 1
+                            else
+                                if lastKey then out[#out + 1] = lastKey .. "x" .. run end
+                                lastKey, run = key, 1
+                            end
+                        end
+                    end
+                    if ix % 8 == 0 then task.wait() end
+                end
+                if lastKey then out[#out + 1] = lastKey .. "x" .. run end
+                slabs[#slabs + 1] = { x = x0 - minCell.X, sx = size.X, sy = size.Y, sz = size.Z, d = table.concat(out, ",") }

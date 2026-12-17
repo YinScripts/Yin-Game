@@ -1,0 +1,212 @@
+                      h = { "Sirven para practicar o grabar. Te persiguen esquivando paredes. El daño es solo un efecto en tu pantalla; Yin IA también los esquiva.", "Good for practice or recording. They chase you around walls. Damage is only an effect on your screen; Yin AI dodges them too." },
+                      sl = { { "Al frente / Alrededor / Clic", "dónde aparece el bot elegido.", "where the picked bot appears." }, { "Persigue · Anima · Sonido", "cómo se comportan los nuevos.", "how new ones behave." }, { "Velocidad · Escala · Alcance", "con - y +.", "with - and +." } } },
+                    { n = { "Lag switch", "Lag Switch" }, t = { "BUTTON" }, s = { "Congela tu juego 1 segundo y saltás 1.5x por 5 segundos.", "Freezes your game for 1 second and you jump 1.5x for 5 seconds." } },
+                } },
+                { "INTERFAZ", "INTERFACE", {
+                    { n = { "Menú", "Menu" }, t = { "FLOAT", "NOSOLARA" }, s = { "Abre el menú de Evade en una ventana, sin salir de la partida.", "Opens Evade's menu in a window without leaving the match." },
+                      h = { "Tienda, inventario y objetos se ven en 3D dentro de la ventana (arrastrá el modelo para girarlo); en Personaje se ve tu cuerpo real en vivo. Movela desde su barra, fijala con 📌 y cerrala con X. No toca tu cámara ni tu HUD.", "Shop, inventory and items show in 3D inside the window (drag the model to rotate it); Character shows your real body live. Move it from its bar, lock it with 📌 and close it with X. It doesn't touch your camera or HUD." } },
+                    { n = { "Ocultar chat, menú y voz", "Hide chat, menu and voice" }, s = { "Saca la pastilla de Roblox de arriba para tener más espacio.", "Removes Roblox's top pill to free up space." } },
+                    { n = { "Ocultar botón de Roblox", "Hide Roblox button" }, s = { "Saca el botón de Roblox de la esquina.", "Removes the Roblox button in the corner." }, h = { "En PC el menú de Roblox se sigue abriendo con Esc.", "On PC the Roblox menu still opens with Esc." } },
+                    { n = { "Minimapa", "Minimap" }, new = true, t = { "VISUAL" }, s = { "Radar en la esquina con jugadores, caídos y bots.", "Corner radar with players, downed players and bots." },
+                      h = { "Arriba del radar es hacia donde mira tu cámara. El aviso y el borde cambian de color según cuánto falta para que un bot te alcance.", "The top of the radar is where your camera faces. The warning and border change color based on how soon a bot will reach you." },
+                      sl = { { "Minimap Range", "cuántos studs alrededor muestra.", "how many studs around it shows." }, { "Minimap Size", "el tamaño en pantalla.", "its size on screen." }, { "Mover minimapa", "prendelo para arrastrarlo a donde quieras.", "turn it on to drag it anywhere." }, { "Zoom automático", "acerca o aleja solo según lo que haya cerca.", "zooms in or out by itself based on what's nearby." } } },
+                } },
+                { "MAPAS", "MAPS", {
+                    { n = { "Mapas locales", "Local maps" }, new = true, t = { "VISUAL" }, s = { "Guardá los mapas que jugás y cargalos cuando quieras.", "Save the maps you play and load them whenever you want." },
+                      h = { "El mapa se captura mientras se juega (con su terreno) y se arma lejos del mapa real. Lo ves solo vos, pero tu personaje se mueve de verdad.", "The map is captured while it's played (with its terrain) and built far from the real map. Only you see it, but your character really moves." },
+                      sl = { { "Capturar mapa actual", "guarda el mapa de esta ronda.", "saves this round's map." }, { "Auto-capturar mapas", "guarda solo cada mapa nuevo que empieza.", "saves every new map that starts by itself." }, { "Cargar mapa elegido", "arma el mapa elegido en la lista.", "builds the map picked in the list." }, { "Ir / Volver", "te lleva al mapa cargado o de vuelta al real.", "takes you to the loaded map or back to the real one." }, { "Quitar mapa cargado", "lo borra.", "removes it." } } },
+                    { n = { "Espectar", "Spectate" }, new = true, s = { "Mirá a otros jugadores, igual que la página Espectar del juego.", "Watch other players, just like the game's Spectate page." },
+                      sl = { { "◀ Anterior · Siguiente ▶", "cambia de jugador.", "switches player." } } },
+                    { n = { "Mi recorrido", "My run" }, new = true, t = { "VISUAL" }, s = { "Grabá tu recorrido y vé una copia tuya repitiéndolo.", "Record your run and watch a copy of you replaying it." },
+                      h = { "La copia tiene tu ropa, accesorios y animaciones, y la ves solo vos. Podés guardar el mejor recorrido de cada mapa (dura la sesión).", "The copy has your clothes, accessories and animations, and only you see it. You can save the best run for each map (lasts the session)." },
+                      sl = { { "Grabar recorrido", "prendelo, hacé el recorrido y apagalo.", "turn it on, do the run and turn it off." }, { "Mostrar mi recorrido", "muestra la copia repitiéndolo.", "shows the copy replaying it." }, { "Bucle del recorrido", "lo repite sin parar.", "repeats it nonstop." }, { "Guardar como mejor", "lo guarda como el mejor de este mapa.", "saves it as this map's best." } } },
+                } },
+                { "AVANZADO", "ADVANCED", {
+                    { n = { "Hitbox studio", "Hitbox studio" }, new = true, t = { "VISUAL" }, s = { "Tocá un objeto del mapa y creale una hitbox propia.", "Tap an object on the map and create your own hitbox for it." },
+                      h = { "Abre su propia ventana. Apagar el toggle solo oculta la ventana: las hitbox siguen funcionando. \"Salir del estudio\" quita todo.", "Opens its own window. Turning the toggle off only hides the window: hitboxes keep working. \"Exit studio\" removes everything." } },
+                    { n = { "Performance Boost", "Performance Boost" }, new = true, t = { "FLOAT" }, s = { "Optimiza el juego usando los ajustes propios de Evade.", "Optimizes the game using Evade's own settings." },
+                      h = { "No toca bots, física, colisiones, HUD, sonido ni herramientas.", "It doesn't touch bots, physics, collisions, HUD, sound or tools." },
+                      sl = { { "Nivel optimización", "1 Normal · 2 Boost · 3 Ultra (Ultra quita solo efectos decorativos del mapa).", "1 Normal · 2 Boost · 3 Ultra (Ultra only removes decorative map effects)." } } },
+                    { n = { "Modificar stats", "Modify Stats" }, t = { "FLOAT", "VISUAL" }, s = { "Abre un panel para cambiar tus stats en pantalla.", "Opens a panel to change your stats on screen." } },
+                    { n = { "Unlock All", "Unlock All" }, t = { "FLOAT", "VISUAL" }, s = { "Todo desbloqueado: emotes, cosméticos, skins y boombox.", "Everything unlocked: emotes, cosmetics, skins and boombox." }, h = { "Debajo aparecen Boombox y Perfiles de look. Al apagarlo vuelve todo.", "Boombox and Look profiles show below it. Turning it off restores everything." } },
+                } },
+                { "YIN IA", "YIN AI", {
+                    { n = { "Yin IA", "Yin AI" }, t = { "FLOAT", "NOSOLARA" }, s = { "Juega sola mientras estás AFK.", "Plays by itself while you're AFK." },
+                      h = { "Usa las mismas teclas que vos: se mueve con la física de Evade, gira la cámara, esquiva paredes, huye de los bots antes de que lleguen, revive a los caídos que están a salvo, abre puertas, usa escaleras, nada y hace bhop, trimp y air-strafe. Si tocás las teclas te devuelve el control 1.5 s. El cartel de arriba muestra qué está haciendo y tiene Pausa.", "It uses the same keys you do: it moves with Evade's physics, turns the camera, avoids walls, runs from bots before they arrive, revives downed players who are safe, opens doors, uses ladders, swims and does bhop, trimp and air-strafe. If you press the keys it hands control back for 1.5 s. The card at the top shows what it's doing and has Pause." },
+                      sl = { { "Siempre activo", "mueve la cámara, revive, hace trucos, imita a un jugador (botón Otro = cambia de jugador) y huye también de los Bots visuales.", "moves the camera, revives, does tricks, copies a player (Next button = switch player) and also runs from Visual bots." }, { "Distancia peligro", "a qué distancia empieza a huir de un bot que se acerca.", "how close an approaching bot gets before it runs." }, { "Rango revivir", "hasta qué distancia va a revivir.", "how far it goes to revive." }, { "Retraso imitar (s)", "cuántos segundos detrás del jugador que imita va.", "how many seconds behind the copied player it goes." }, { "Velocidad extra IA", "cuánto acelera cuando huye, va a revivir lejos o alcanza el recorrido (1 = nunca). Si ya tenés Velocidad prendida, no la toca.", "how much it speeds up when fleeing, reviving far away or catching up (1 = never). If you already have Speed on, it leaves it alone." } } },
+                } },
+                { "GRABADOR DE MOVIMIENTO", "MOVEMENT RECORDER", {
+                    { n = { "Grabar movimiento", "Record movement" }, t = { "FLOAT", "NOSOLARA" }, s = { "Graba tu recorrido y lo repite solo.", "Records your route and replays it by itself." },
+                      h = { "Prendelo, movete y apagalo: la grabación aparece abajo en la lista con ▶ (reproducir, ■ para parar) y ✕ (borrar). Graba el camino, la cámara, los saltos, agacharse/slide y la E (revivir, puertas, escaleras), con sus tiempos. Al darle ▶, si estás lejos del inicio primero camina hasta ahí. Si tocás los controles, se detiene y manejás vos. Las grabaciones duran mientras estés en el juego (máx. 15 min cada una). No lo uses junto con Yin IA.", "Turn it on, move and turn it off: the recording shows up in the list below with ▶ (play, ■ to stop) and ✕ (delete). It records the path, camera, jumps, crouch/slide and E (revive, doors, ladders), with their timing. When you tap ▶, if you're far from the start it first walks there. If you touch the controls, it stops and you take over. Recordings last while you're in the game (max 15 min each). Don't use it together with Yin AI." },
+                      sl = { { "Repetir en bucle", "al terminar vuelve al inicio y la repite.", "when it ends it goes back to the start and repeats it." } } },
+                } },
+            },
+        },
+        {
+            Key = "emote", Es = "Emote", En = "Emote", Icon = "rbxassetid://97339999657987",
+            Sum = { "Cambiá cómo se ve tu emote.", "Change how your emote looks." },
+            Sections = {
+                { "CAMBIADOR VISUAL", "VISUAL CHANGER", {
+                    { n = { "Cambiador visual de emotes", "Visual emote changer" }, t = { "VISUAL" }, s = { "Tu emote se ve como otro que elijas.", "Your emote looks like another one you pick." },
+                      sl = {
+                          { "Emote actual", "el emote que tenés equipado.", "the emote you have equipped." },
+                          { "Emote visual", "el que querés que se vea.", "the one you want to show." },
+                          { "Aplicar", "toca APLICAR EMOTE VISUAL y usá tu emote.", "tap APPLY VISUAL EMOTE and use your emote." },
+                      } },
+                } },
+            },
+        },
+        {
+            Key = "avatar", Es = "Avatar", En = "Avatar", Icon = "rbxassetid://91028192488544",
+            Sum = { "Usá el avatar de otro jugador o probá ropa.", "Use another player's avatar or try clothes." },
+            Sections = {
+                { "CAMBIO DE AVATAR", "AVATAR CHANGE", {
+                    { n = { "Avatar por nombre", "Avatar by name" }, t = { "VISUAL" }, s = { "Copiá el avatar de cualquier jugador.", "Copy any player's avatar." },
+                      h = { "Escribí su nombre de usuario: aparece una vista previa con su avatar. Si es el correcto, tocá APLICAR AVATAR.", "Type their username: a preview with their avatar shows up. If it's the right one, tap APPLY AVATAR." } },
+                    { n = { "Catálogo", "Catalog" }, t = { "VISUAL" }, s = { "Probá ropa, accesorios y paquetes en tu avatar.", "Try clothes, accessories and bundles on your avatar." } },
+                } },
+                { "PARTES", "BODY PARTS", {
+                    { n = { "Korblox · Headless", "Korblox · Headless" }, t = { "VISUAL" }, s = { "Pierna Korblox y cabeza invisible en tu avatar.", "Korblox leg and invisible head on your avatar." }, h = { "Headless + Deleted también borra la cara.", "Headless + Deleted also removes the face." } },
+                } },
+            },
+        },
+        {
+            Key = "color", Es = "Color", En = "Color", Icon = "rbxassetid://78348824672381",
+            Sum = { "Pintá el HUD del juego a tu gusto.", "Paint the game's HUD your way." },
+            Sections = {
+                { "COLORES DEL HUD", "HUD COLORS", {
+                    { n = { "Elementos del HUD", "HUD elements" }, t = { "VISUAL" }, s = { "Cambiá el color de ruedas, vida, velocidad y botones.", "Change the color of wheels, health, speed and buttons." }, h = { "Elegí un elemento, después la parte (ícono, fondo o borde) y el color. Se guarda solo. Vida, velocidad y ruedas usan el HUD nuevo de Evade (las ruedas solo tienen Fondo).", "Pick an element, then the part (icon, background or border) and the color. It saves by itself. Health, speed and wheels use Evade's new HUD (wheels only have Background)." } },
+                    { n = { "Tabla de jugadores", "Player board" }, t = { "MOBILE" }, s = { "El botón de tabla de la barra de arriba abre la tabla de Yin Yang.", "The board button in the top bar opens the Yin Yang board." }, h = { "Arriba: TU CUENTA con tu nivel, XP (cuánta tenés, cuánta falta y %), tokens y puntos. Por jugador: foto con su nivel, racha, estado (vivo, caído, lo llevan, cargando), distancia, velocidad y bot más cerca. Tocá un jugador para más datos. Se ordena por racha, nivel, tiempo o cercanía. La XP y las monedas de los demás no las envía el juego, por eso solo se ven las tuyas.", "On top: YOUR ACCOUNT with your level, XP (how much you have, how much is left and %), tokens and points. Per player: photo with level, streak, state (alive, downed, carried, carrying), distance, speed and nearest bot. Tap a player for more. Sort by streak, level, time or distance. The game doesn't send other players' XP and currencies, so only yours show." } },
+                    { n = { "Barra de arriba", "Top bar" }, t = { "VISUAL" }, s = { "También podés pintar Zoom, Cámara, Tabla y Pases.", "You can also paint Zoom, Camera, Board and Passes." } },
+                    { n = { "Temas rápidos", "Quick themes" }, t = { "VISUAL" }, s = { "Un toque y todo el HUD cambia de estilo.", "One tap and the whole HUD changes style." } },
+                    { n = { "Bordes animados", "Animated borders" }, t = { "PREMIUM", "VISUAL" }, s = { "Bordes con un degradado en movimiento.", "Borders with a moving gradient." },
+                      sl = { { "Color", "14 estilos: Arcoíris, Neón, Oro, Galaxia y más.", "14 styles: Rainbow, Neon, Gold, Galaxy and more." }, { "Velocidad", "lento, normal o rápido.", "slow, normal or fast." }, { "Movimiento", "girar, vaivén o barrido.", "spin, swing or sweep." } } },
+                } },
+            },
+        },
+        {
+            Key = "ui", Es = "Interfaz", En = "Interface", Tab = "Ajustes", Icon = "rbxassetid://98148562257039",
+            Sum = { "Favoritos, Ajustes, Spotify y la ventana.", "Favorites, Settings, Spotify and the window." },
+            Sections = {
+                { "FAVORITOS", "FAVORITES", {
+                    { n = { "Favo", "Favs" }, new = true, demo = "fav", s = { "Tus opciones favoritas juntas, con sus sliders.", "Your favorite options together, with their sliders." },
+                      h = { "Tocá ★ en una opción y aparece en Favo junto con todos sus sliders. Arriba se divide en Todas + una sección por cada pestaña de la que tengas favoritos.", "Tap ★ on an option and it shows up in Favs along with all its sliders. At the top it's split into All + one section per tab you have favorites from." } },
+                } },
+                { "AJUSTES", "SETTINGS", {
+                    { n = { "Secciones de Ajustes", "Settings sections" }, new = true, demo = "segments", s = { "General, Interfaz, Flotantes y Rendimiento.", "General, Interface, Floating and Performance." },
+                      sl = { { "General", "idioma, chat, sonidos, plataforma.", "language, chat, sounds, platform." }, { "Interfaz", "ícono, sliders, nieve, marcos, pestañas.", "icon, sliders, snow, frames, tabs." }, { "Flotantes", "estilo, diseño y tamaño de los botones flotantes.", "style, design and size of floating buttons." }, { "Rendimiento", "apagar lo que da lag.", "turn off what causes lag." } } },
+                    { n = { "Tamaño de los toggles flotantes", "Floating toggle size" }, new = true, s = { "Chico, Normal, Grande o Enorme.", "Small, Normal, Large or Huge." },
+                      h = { "Se aplica al instante, también a los que ya tenés afuera, y se guarda.", "Applies instantly, also to the ones already out, and it's saved." } },
+                    { n = { "Marcos en las esquinas", "Corner frames" }, new = true, s = { "Una L en cada esquina de la ventana, con los colores del tema.", "An L on each window corner, with the theme colors." },
+                      h = { "Se apagan en Ajustes > Interfaz.", "Turn them off in Settings > Interface." } },
+                    { n = { "Modo rendimiento máximo", "Max performance mode" }, s = { "Un botón que apaga todo lo que da lag.", "One button that turns off everything that causes lag." },
+                      h = { "Está en Ajustes > Rendimiento. \"Volver todo a la normalidad\" lo deshace.", "It's in Settings > Performance. \"Restore everything to normal\" undoes it." } },
+                } },
+                { "SPOTIFY", "SPOTIFY", {
+                    { n = { "Spotify", "Spotify" }, s = { "Escuchá canciones del catálogo mientras jugás.", "Listen to catalog songs while you play." },
+                      h = { "El catálogo se carga desde GitHub. Mientras suena, la cabecera de la ventana muestra la tapa, el nombre, el tiempo y los controles; la × la apaga.", "The catalog loads from GitHub. While it plays, the window header shows the cover, name, time and controls; × turns it off." } },
+                    { n = { "Estás escuchando", "Now listening" }, new = true, s = { "Cada tanto la cabecera te recuerda qué canción suena.", "Every so often the header reminds you which song is playing." },
+                      h = { "Cada ~20 s de reproducción la info sube y entra \"ESTÁS ESCUCHANDO\" con el nombre de la canción por 2-3 segundos.", "Every ~20 s of playback the info slides up and \"NOW LISTENING\" comes in with the song name for 2-3 seconds." } },
+                } },
+            },
+        },
+        {
+            Key = "all", Es = "All", En = "All", Icon = "rbxassetid://125111822154519",
+            Sum = { "Catálogo, cosméticos y skins de herramientas.", "Catalog, cosmetics and tool skins." },
+            Sections = {
+                { "PÁGINAS", "PAGES", {
+                    { n = { "Catálogo", "Catalog" }, t = { "VISUAL" }, s = { "Buscá y probá cosas del juego.", "Search and try game items." } },
+                    { n = { "Cosmetics Changer", "Cosmetics Changer" }, t = { "VISUAL" }, s = { "Cambiá un cosmético tuyo por otro.", "Swap one of your cosmetics for another." } },
+                    { n = { "Tools Skin Changer", "Tools Skin Changer" }, t = { "VISUAL" }, s = { "Cambiá la skin de tus herramientas.", "Change your tools' skin." } },
+                } },
+            },
+        },
+    }
+
+    local K = YYKit()
+    if not (K and K.Page and K.Page.Guide) then error("la librería UI no tiene la guía (actualizala)") end
+    K.Page.Guide(page, {
+        Data = GUIDE, Tags = TAGS, T = scriptText, Start = "start", Badge = "?",
+        TagColors = { PREMIUM = Color3.fromRGB(255, 200, 60), NOSOLARA = Color3.fromRGB(255, 130, 120) },
+        Title = { "GUÍA YIN YANG", "YIN YANG GUIDE" },
+        Subtitle = { "Aprendé cada opción en segundos.", "Learn every option in seconds." },
+        Placeholder = { "Buscar una opción… (ej: salto, gancho)", "Search an option… (e.g. jump, grapple)" },
+        NotFound = function(q)
+            return "No encontré nada con \"" .. q .. "\". Probá con otra palabra.", "Nothing found for \"" .. q .. "\". Try another word."
+        end,
+    })
+end
+local guideOk, guideErr = pcall(setupGuideTab)
+if not guideOk then warn("[Guía] " .. tostring(guideErr)) end
+
+
+-- ===== SECCIONES DE PESTAÑA (v62) =====
+-- Selector arriba de Move, Map y Extra (Tab:CreateSegments de Yin-UI). Cada elemento va a la sección según su
+-- posición YYOrd (la misma que usa YYPlace para ordenar). Si la librería no tiene CreateSegments, no hace nada.
+function setupTabSegments()
+    local function byOrd(ranges)
+        return function(child)
+            local pos = child:GetAttribute("YYOrd")
+            if type(pos) ~= "number" then return nil end
+            for _, r in ipairs(ranges) do
+                if pos >= r[2] and pos < r[3] then return r[1] end
+            end
+            return nil
+        end
+    end
+    local defs = {
+        { TabMove, "Move", {
+            { Id = "vel", Es = "Velocidad", En = "Speed" },
+            { Id = "salto", Es = "Salto", En = "Jump" },
+            { Id = "trimp", Es = "Trimp", En = "Trimp" },
+            { Id = "aire", Es = "Aire y más", En = "Air and more" },
+        }, { { "vel", 0, 2 }, { "salto", 2, 3 }, { "trimp", 3, 4 }, { "aire", 4, 100 } } },
+        { TabMap, "Map", {
+            { Id = "vis", Es = "Visual", En = "Visual" },
+            { Id = "esp", Es = "ESP", En = "ESP" },
+            { Id = "farm", Es = "Farm", En = "Farm" },
+        }, { { "vis", 0, 2 }, { "esp", 2, 3 }, { "farm", 3, 100 } } },
+        { TabExtra, "Extra", {
+            { Id = "mov", Es = "Movimiento", En = "Movement" },
+            { Id = "partida", Es = "Partida", En = "Match" },
+            { Id = "visual", Es = "Visual", En = "Visual" },
+            { Id = "mapas", Es = "Mapas", En = "Maps" },
+            { Id = "avanzado", Es = "Avanzado", En = "Advanced" },
+        }, { { "mov", 0, 2 }, { "partida", 2, 5 }, { "visual", 5, 6.6 }, { "mapas", 6.6, 7 }, { "avanzado", 7, 100 } } },
+    }
+    for _, d in ipairs(defs) do
+        local tab, key, list = d[1], "Seg|" .. d[2], d[3]
+        if tab and type(tab.CreateSegments) == "function" then
+            pcall(YYFlushOrder, tab)
+            local ok, seg = pcall(tab.CreateSegments, tab, list, byOrd(d[4]))
+            if ok and type(seg) == "table" then
+                -- marca la barra como ya ordenada: YYFlushOrder no le cambia el LayoutOrder (queda primera)
+                if seg.Bar then pcall(function() seg.Bar:SetAttribute("YYOrd", -1) end) end
+                -- v64: abrir en la última sección usada y guardarla al cambiar (mismo archivo que las opciones)
+                local saved = YYPersist and YYPersist.Data and YYPersist.Data.opts and YYPersist.Data.opts[key]
+                for _, s in ipairs(list) do
+                    if s.Id == saved then pcall(seg.Select, saved) end
+                end
+                if seg.Bar then
+                    for _, b in ipairs(seg.Bar:GetDescendants()) do
+                        if b:IsA("TextButton") and string.sub(b.Name, 1, 4) == "Seg_" then
+                            local id = string.sub(b.Name, 5)
+                            b.MouseButton1Click:Connect(function() pcall(YYPersistSet, key, id) end)
+                        end
+                    end
+                end
+                task.delay(3, function()
+                    pcall(YYFlushOrder, tab)
+                    pcall(seg.Refresh)
+                end)
+            end
+        end
+    end
+end
+pcall(setupTabSegments)
+
+refreshScriptLanguage()
+
+pcall(YYPersistFlush)
+
+return UI

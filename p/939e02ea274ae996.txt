@@ -1,0 +1,780 @@
+            end
+        end)
+        if not uaActive() then
+            if themeEs then
+                profStatus("Tema " .. themeEs .. " · activá Unlock All para el look completo", "Theme " .. themeEn .. " · turn on Unlock All for the full look", AMBER)
+            else
+                profStatus("Activá Unlock All primero", "Turn on Unlock All first", AMBER)
+            end
+            return
+        end
+        rolling = true
+        profStatus("Tirando los dados...", "Rolling the dice...", AMBER)
+        task.spawn(function()
+            local m = ua()
+            local ok, applied = pcall(function()
+                local snap = m.RandomLook()
+                return snap and m.ApplySnapshot(snap)
+            end)
+            rolling = false
+            paintBoomTiles()
+            local suffixEs = themeEs and (" · tema " .. themeEs) or ""
+            local suffixEn = themeEn and (" · " .. themeEn .. " theme") or ""
+            if ok and applied then
+                profStatus("Look sorpresa listo" .. suffixEs .. " · guardalo si te gusta", "Surprise look ready" .. suffixEn .. " · save it if you like it", GREEN)
+            else
+                profStatus("No se pudo armar el look", "Couldn't build the look", AMBER)
+            end
+        end)
+    end)
+
+    ------------------------------------------------------------------ arranque
+    loadProfiles()
+    rebuildList()
+    profStatus("Tus perfiles se guardan en " .. PROFILE_FILE, "Your profiles are saved in " .. PROFILE_FILE, GRAY)
+    rebuildBoombox()
+
+    -- La lista de boombox se arma cuando Unlock All termina de activarse (carga las listas en segundo plano):
+    -- se revisa cada 1.5 s SOLO mientras la pestaña Extra esta abierta.
+    local page = holder:FindFirstAncestorWhichIsA("ScrollingFrame") or holder.Parent
+    task.spawn(function()
+        while holder.Parent do
+            task.wait(1.5)
+            if page and page.Visible then
+                local on = uaActive()
+                local m = ua()
+                local n = 0
+                if on then
+                    pcall(function() n = #(m.GetBoomboxSkins()) end)
+                end
+                if on ~= B.LastActive or (on and n ~= #B.Skins) then
+                    B.LastActive = on
+                    rebuildBoombox()
+                else
+                    paintBoomTiles()
+                end
+            end
+        end
+    end)
+end
+do
+    local okExtras, errExtras = pcall(setupUnlockExtras, UnlockExtrasHolder)
+    if not okExtras then
+        warn("[Unlock All] Panel de boombox/perfiles fallo: " .. tostring(errExtras))
+    end
+end
+
+
+function setupAllTab()
+local TabAll = UI:CreateTab("All", "All", "rbxassetid://125111822154519")
+local AllStatus
+local AllCount
+
+-- ===== Carrusel de All: Catálogo <-> Cosmetics Changer (misma lógica que el carrusel de Emote) =====
+local AllCarousel = nil
+local AllCarouselPages = {
+    Catalog = nil,
+    Cosmetics = nil,
+    Skins = nil,
+}
+local AllActivePage = nil
+local AllCarouselMode = nil
+local AllCarouselAnimating = false
+local AllCarouselHeightUpdating = false
+local AllCarouselSwipe = {
+    input = nil,
+    start = nil,
+    threshold = 36,
+}
+
+local function allTrackInstance(inst)
+    if type(inst) == "table" then
+        inst = inst.Holder
+    end
+    return inst
+end
+
+local function allEnsureCarousel()
+    if AllCarousel and AllCarousel.Parent then
+        return AllCarousel
+    end
+
+    AllCarousel = YYKitMake("Frame")
+    AllCarousel.Name = "AllCarousel"
+    AllCarousel.Parent = TabAll.Page
+    AllCarousel.Size = UDim2.new(1, 0, 0, 430)
+    AllCarousel.BackgroundTransparency = 1
+    AllCarousel.BorderSizePixel = 0
+    AllCarousel.ClipsDescendants = true
+    AllCarousel.LayoutOrder = -900
+    AllCarousel.ZIndex = 8
+
+    return AllCarousel
+end
+
+local function allUpdateCarouselHeight(page)
+    if AllCarouselHeightUpdating then return end
+    if not page or not page.Parent then return end
+
+    AllCarouselHeightUpdating = true
+    task.defer(function()
+        if page and page.Parent then
+            local layout = page:FindFirstChildOfClass("UIListLayout")
+            if layout then
+                local contentHeight = layout.AbsoluteContentSize.Y + 8
+                local h = math.max(430, contentHeight)
+                if page.Size.Y.Offset ~= h then
+                    page.Size = UDim2.new(1, 0, 0, h)
+                end
+                if AllActivePage == page and AllCarousel and AllCarousel.Parent
+                    and AllCarousel.Size.Y.Offset ~= h then
+                    AllCarousel.Size = UDim2.new(1, 0, 0, h)
+                end
+            end
+        end
+        AllCarouselHeightUpdating = false
+    end)
+end
+
+local function allMakeCarouselPage(name)
+    local viewport = allEnsureCarousel()
+    local page = YYKitMake("Frame")
+    page.Name = name or "AllCarouselContent"
+    page.Size = UDim2.new(1, 0, 0, 430)
+    page.Position = UDim2.new(1, 0, 0, 0)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ZIndex = 9
+    page.ClipsDescendants = false
+    page.Parent = viewport
+
+    local pageLayout = YYKitMake("UIListLayout")
+    pageLayout.Padding = UDim.new(0, 6)
+    pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    pageLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+    pageLayout.Parent = page
+
+    pageLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        allUpdateCarouselHeight(page)
+    end)
+
+    task.defer(function()
+        allUpdateCarouselHeight(page)
+    end)
+
+    return page
+end
+
+local function allSetCarouselMode(mode, direction)
+    if AllCarouselAnimating then return end
+    local newPage = AllCarouselPages[mode]
+    if not newPage or not newPage.Parent then return end
+
+    local oldPage = AllActivePage
+    if oldPage == newPage and AllCarouselMode == mode then
+        return
+    end
+
+    AllCarouselMode = mode
+
+    allUpdateCarouselHeight(newPage)
+    if not oldPage or not oldPage.Parent then
+        newPage.Position = UDim2.new(0, 0, 0, 0)
+        AllActivePage = newPage
+        return
+    end
+
+    local incomingStart = direction and direction > 0 and 1 or -1
+    local outgoingEnd = direction and direction > 0 and -1 or 1
+    newPage.Position = UDim2.new(incomingStart, 0, 0, 0)
+    AllCarouselAnimating = true
+
+    KeyTweenService:Create(oldPage, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Position = UDim2.new(outgoingEnd, 0, 0, 0)
+    }):Play()
+
+    local tween = KeyTweenService:Create(newPage, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Position = UDim2.new(0, 0, 0, 0)
+    })
+    tween:Play()
+    AllActivePage = newPage
+    tween.Completed:Connect(function()
+        AllCarouselAnimating = false
+    end)
+end
+
+-- Página 1: el catálogo que ya existía. Todo lo que se crea hasta ResetContentContainer entra aquí.
+local AllCatalogPage = allMakeCarouselPage("AllCatalogCarouselContent")
+AllCarouselPages.Catalog = AllCatalogPage
+TabAll:SetContentContainer(AllCatalogPage)
+
+-- Diseño de la página 1 (mismo estilo que el resto de All): cabecera, estado, buscador, filtros y grilla.
+local AllPage = TabAll.Page
+AllPage = AllCatalogPage
+local AllUI = { Filter = "all", Chips = {}, Dirty = true }
+local AllHeaderCard = AllDesign.Header(
+    AllCatalogPage,
+    "CATÁLOGO VISUAL", "VISUAL CATALOG",
+    "Tocá un cosmético o un aura para equiparlo. Podés llevar varios a la vez.",
+    "Tap a cosmetic or an aura to equip it. You can wear several at once."
+)
+AllHeaderCard.LayoutOrder = 1
+AllStatus = AllDesign.Status(AllCatalogPage, "Preparando catálogo...", "Preparing catalog...")
+AllStatus.Parent.LayoutOrder = 2
+
+-- buscador
+local AllSearchHolder = AllDesign.Card(AllCatalogPage, "AllSearchHolder", 40, 0.7)
+AllSearchHolder.LayoutOrder = 10
+local AllSearchStroke = AllSearchHolder:FindFirstChildOfClass("UIStroke")
+local AllSearch = YYKitMake("TextBox")
+AllSearch.Name = "AllSearch"
+AllSearch.Size = UDim2.new(1, -24, 1, 0)
+AllSearch.Position = UDim2.fromOffset(14, 0)
+AllSearch.BackgroundTransparency = 1
+AllSearch.BorderSizePixel = 0
+AllSearch.ClearTextOnFocus = false
+AllSearch.PlaceholderText = scriptText("Buscar por nombre o ruta...", "Search by name or path...")
+AllSearch.PlaceholderColor3 = GetAvatarPalette().TextDim
+AllSearch.Text = ""
+AllSearch.TextColor3 = GetAvatarPalette().Text
+AllSearch.Font = Enum.Font.GothamMedium
+AllSearch.TextSize = 12
+AllSearch.TextXAlignment = Enum.TextXAlignment.Left
+AllSearch.ZIndex = 12
+AllSearch.Parent = AllSearchHolder
+AllSearch:SetAttribute("ThemeTextRole", "Text")
+AllSearch:SetAttribute("PlaceholderSpanish", "Buscar por nombre o ruta...")
+AllSearch:SetAttribute("PlaceholderEnglish", "Search by name or path...")
+AllSearch.Focused:Connect(function()
+    if AllSearchStroke then
+        AllSearchStroke.Color = GetAvatarPalette().Accent
+        AllSearchStroke.Transparency = 0.05
+    end
+end)
+AllSearch.FocusLost:Connect(function()
+    if AllSearchStroke then
+        AllSearchStroke.Color = GetAvatarPalette().Stroke
+        AllSearchStroke.Transparency = 0.55
+    end
+end)
+
+-- filtros (chips) + contador
+local AllFilterRow = YYKitMake("Frame")
+AllFilterRow.Name = "AllFilterRow"
+AllFilterRow.Size = UDim2.new(1, 0, 0, 30)
+AllFilterRow.BackgroundTransparency = 1
+AllFilterRow.LayoutOrder = 11
+AllFilterRow.ZIndex = 10
+AllFilterRow.Parent = AllCatalogPage
+local AllFilterLayout = YYKitMake("UIListLayout")
+AllFilterLayout.FillDirection = Enum.FillDirection.Horizontal
+AllFilterLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+AllFilterLayout.Padding = UDim.new(0, 6)
+AllFilterLayout.SortOrder = Enum.SortOrder.LayoutOrder
+AllFilterLayout.Parent = AllFilterRow
+
+AllUI.KindColor = {
+    model = Color3.fromRGB(74, 166, 255),
+    aura = Color3.fromRGB(171, 112, 255),
+}
+
+function allRefreshChips()
+    local palette = GetAvatarPalette()
+    for key, chip in pairs(AllUI.Chips) do
+        local active = AllUI.Filter == key
+        chip.Button.BackgroundColor3 = active and palette.Accent or palette.Secondary
+        chip.Button.BackgroundTransparency = active and 0.1 or 0.55
+        chip.Label.TextColor3 = active and AvatarContrastColor(palette.Accent) or palette.Text
+    end
+end
+
+for order, info in ipairs({
+    { "all", "Todo", "All" },
+    { "model", "Cosméticos", "Cosmetics" },
+    { "aura", "Auras", "Auras" },
+    { "equipped", "Equipados", "Equipped" },
+}) do
+    local chipButton = YYKitMake("TextButton")
+    chipButton.Name = "AllChip_" .. info[1]
+    chipButton.Size = UDim2.fromOffset(0, 28)
+    chipButton.AutomaticSize = Enum.AutomaticSize.X
+    chipButton.BorderSizePixel = 0
+    chipButton.AutoButtonColor = false
+    chipButton.Text = ""
+    chipButton.LayoutOrder = order
+    chipButton.ZIndex = 11
+    chipButton.Parent = AllFilterRow
+    AvatarCorner(chipButton, 14)
+    local chipPadding = YYKitMake("UIPadding")
+    chipPadding.PaddingLeft = UDim.new(0, 12)
+    chipPadding.PaddingRight = UDim.new(0, 12)
+    chipPadding.Parent = chipButton
+    local chipLabel = YYKitMake("TextLabel")
+    chipLabel.Size = UDim2.fromOffset(0, 28)
+    chipLabel.AutomaticSize = Enum.AutomaticSize.X
+    chipLabel.BackgroundTransparency = 1
+    chipLabel.Text = scriptText(info[2], info[3])
+    chipLabel.Font = Enum.Font.GothamBold
+    chipLabel.TextSize = 11
+    chipLabel.ZIndex = 12
+    chipLabel.Parent = chipButton
+    chipLabel:SetAttribute("IgnoreTextEffect", true)
+    chipLabel:SetAttribute("TextSpanish", info[2])
+    chipLabel:SetAttribute("TextEnglish", info[3])
+    AllUI.Chips[info[1]] = { Button = chipButton, Label = chipLabel }
+    chipButton.MouseButton1Click:Connect(function()
+        if AllUI.Filter ~= info[1] then
+            AllUI.Filter = info[1]
+            allRefreshChips()
+            AllUI.Dirty = true
+            allRebuildRows()
+        end
+    end)
+end
+
+AllCount = YYKitMake("TextLabel")
+AllCount.Name = "AllCount"
+AllCount.Size = UDim2.fromOffset(0, 28)
+AllCount.AutomaticSize = Enum.AutomaticSize.X
+AllCount.BackgroundTransparency = 1
+AllCount.Text = ""
+AllCount.TextColor3 = GetAvatarPalette().TextDim
+AllCount.Font = Enum.Font.GothamMedium
+AllCount.TextSize = 10
+AllCount.LayoutOrder = 10
+AllCount.ZIndex = 11
+AllCount.Parent = AllFilterRow
+AllCount:SetAttribute("ThemeTextRole", "TextDim")
+AllCount:SetAttribute("IgnoreTextEffect", true)
+allRefreshChips()
+AllHeaderCard:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+    task.defer(allRefreshChips)
+end)
+
+-- grilla de 2 columnas
+local AllGrid = YYKitMake("Frame")
+AllGrid.Name = "AllGrid"
+AllGrid.Size = UDim2.new(1, 0, 0, 0)
+AllGrid.AutomaticSize = Enum.AutomaticSize.Y
+AllGrid.BackgroundTransparency = 1
+AllGrid.LayoutOrder = 100
+AllGrid.ZIndex = 10
+AllGrid.Parent = AllCatalogPage
+local AllGridLayout = YYKitMake("UIGridLayout")
+AllGridLayout.CellSize = UDim2.new(0.5, -4, 0, 112)
+AllGridLayout.CellPadding = UDim2.fromOffset(8, 8)
+AllGridLayout.SortOrder = Enum.SortOrder.LayoutOrder
+AllGridLayout.Parent = AllGrid
+
+local AllCandidates = {}
+local AllRows = {}
+local AllCurrentRoot = nil
+local AllDiscoveryRunning = false
+local AllDiscoveryToken = 0
+local AllMaxDiscoveryNodes = 2200
+local AllDiscoveryBatch = 18
+local AllDiscoveryWait = 0.035
+local AllTabVisible = false
+local ALL_MAX_VISIBLE = 60
+
+function allSetStatus(text)
+    if AllStatus and AllStatus.Parent then
+        AllDesign.SetStatus(AllStatus, tostring(text), Color3.fromRGB(175, 185, 205))
+    end
+end
+
+local AllEquipped = {} -- [module] = { candidate = c, clone = model }
+local AllEquippedCount = 0
+
+function allSetCount(value)
+    if AllCount and AllCount.Parent then
+        AllCount.Text = tostring(value) .. scriptText(" items · ", " items · ")
+            .. tostring(AllEquippedCount) .. scriptText(" equipados", " equipped")
+    end
+end
+
+function allLower(value)
+    return string.lower(tostring(value or ""))
+end
+
+local AllExcludedNames = {
+    defectrebel = true,
+    davethebrickbattler = true,
+    darkestknight = true,
+    cursedkrampus = true,
+    combustor = true,
+    clark = true,
+    catbobosuit = true,
+    capeofposeidon = true,
+    bunnyjard = true,
+    bobo = true,
+    anniversaryfireworks = true,
+    anniversarycatjard = true,
+    duckywaterfall = true,
+    frostysnowman = true,
+    gardenerjard = true,
+    ghost = true,
+    ghostlyanchor = true,
+    frankenstein = true,
+    interloper = true,
+    jardclown = true,
+    jard = true,
+    jardsunderland = true,
+    jollysanta = true,
+    krampus = true,
+    leviathananchor = true,
+    lupen = true,
+    markv = true,
+    masterchief = true,
+    mechanicalbugler = true,
+    overseer = true,
+    pootis = true,
+    poseidon = true,
+    retrosunset = true,
+    seal = true,
+    sharkbobo = true,
+    spy = true,
+    summerjard = true,
+    thecorrupted = true,
+    thehidden = true,
+    trooper = true,
+    vanguard = true,
+    weepingbobo = true,
+    werewolf = true,
+    woodennutcracker = true,
+    workerelf = true,
+    zombie = true,
+    zombieskeleton = true,
+}
+
+function allIsExcludedName(name)
+    return AllExcludedNames[allLower(name)] == true
+end
+
+function allPathOf(instance)
+    local parts = {}
+    local current = instance
+    while current and current ~= game do
+        parts[#parts + 1] = current.Name
+        current = current.Parent
+    end
+    local result = {}
+    for index = #parts, 1, -1 do
+        result[#result + 1] = parts[index]
+    end
+    return table.concat(result, ".")
+end
+
+function allIsCosmeticsPath(instance)
+    local path = allLower(allPathOf(instance))
+    return string.find(path, ".cosmetics", 1, true) ~= nil
+        or allLower(instance.Name) == "cosmetics"
+end
+
+function allMatchesSearch(candidate)
+    if allIsExcludedName(candidate.name) then return false end
+    if AllUI.Filter == "equipped" then
+        if not AllEquipped[candidate.module] then return false end
+    elseif AllUI.Filter ~= "all" and candidate.kind ~= AllUI.Filter then
+        return false
+    end
+    local query = allLower(AllSearch.Text)
+    if query == "" then return true end
+    return string.find(allLower(candidate.name), query, 1, true) ~= nil
+        or string.find(allLower(candidate.path), query, 1, true) ~= nil
+end
+
+function allClearRows()
+    for _, row in ipairs(AllRows) do
+        pcall(function()
+            if row and row.Destroy then
+                row:Destroy()
+            elseif row and row.Holder and row.Holder.Destroy then
+                row.Holder:Destroy()
+            end
+        end)
+    end
+    AllRows = {}
+end
+
+local bodyNames = {
+    ["head"] = true, ["torso"] = true, ["left arm"] = true, ["right arm"] = true,
+    ["left leg"] = true, ["right leg"] = true, ["uppertorso"] = true,
+    ["lowertorso"] = true, ["lefthand"] = true, ["righthand"] = true,
+    ["leftupperarm"] = true, ["rightupperarm"] = true,
+    ["leftlowerarm"] = true, ["rightlowerarm"] = true,
+    ["leftupperleg"] = true, ["rightupperleg"] = true,
+    ["leftlowerleg"] = true, ["rightlowerleg"] = true,
+    ["leftfoot"] = true, ["rightfoot"] = true,
+    ["humanoidrootpart"] = true, ["torsorot"] = true, ["armrot"] = true,
+}
+
+function allIsReferenceBodyPart(instance)
+    if not instance:IsA("BasePart") then return false end
+    local name = allLower(instance.Name)
+    return bodyNames[name]
+        or string.find(name, "body", 1, true) ~= nil
+        or string.find(name, "limb", 1, true) ~= nil
+end
+
+function allPrepareVisualModel(model)
+    local hidden = 0
+    local parts = 0
+    local vfx = 0
+    local sounds = 0
+    for _, instance in ipairs(model:GetDescendants()) do
+        if instance:IsA("BasePart") then
+            parts = parts + 1
+            instance.CanCollide = false
+            instance.CanTouch = false
+            instance.CanQuery = false
+            instance.Massless = true
+            if allIsReferenceBodyPart(instance) then
+                instance.Transparency = 1
+                hidden = hidden + 1
+            end
+        elseif instance:IsA("ParticleEmitter")
+            or instance:IsA("Beam")
+            or instance:IsA("Trail")
+            or instance:IsA("Highlight")
+            or instance:IsA("PointLight")
+            or instance:IsA("SpotLight")
+            or instance:IsA("SurfaceLight") then
+            vfx = vfx + 1
+        elseif instance:IsA("Sound") then
+            sounds = sounds + 1
+        end
+    end
+    return hidden, parts, vfx, sounds
+end
+
+function allRepairInternalJoints(model)
+    local repaired = 0
+    for _, joint in ipairs(model:GetDescendants()) do
+        if joint:IsA("Motor6D") or joint:IsA("Weld") then
+            local p0 = joint.Part0
+            local p1 = joint.Part1
+            if p0 and not p0:IsDescendantOf(model) then
+                local replacement = model:FindFirstChild(p0.Name, true)
+                if replacement and replacement:IsA("BasePart") then
+                    pcall(function() joint.Part0 = replacement end)
+                    repaired = repaired + 1
+                end
+            end
+            if p1 and not p1:IsDescendantOf(model) then
+                local replacement = model:FindFirstChild(p1.Name, true)
+                if replacement and replacement:IsA("BasePart") then
+                    pcall(function() joint.Part1 = replacement end)
+                    repaired = repaired + 1
+                end
+            end
+        end
+    end
+    return repaired
+end
+
+function allGetTargetRig()
+    local rigs = Workspace:FindFirstChild("Rigs")
+    local rig = rigs and rigs:FindFirstChild(LocalPlayer.Name)
+    if not rig then rig = Workspace:FindFirstChild(LocalPlayer.Name) end
+    if not rig then return nil, nil end
+    local root = rig:FindFirstChild("HumanoidRootPart")
+        or rig:FindFirstChild("Torso")
+        or rig:FindFirstChild("UpperTorso")
+        or rig.PrimaryPart
+    return rig, root
+end
+
+function allGetContainer()
+    local container = Workspace:FindFirstChild("__YY_AllVisualCandidates")
+    if not container then
+        container = Instance.new("Folder")
+        container.Name = "__YY_AllVisualCandidates"
+        container.Parent = Workspace
+    end
+    return container
+end
+
+-- Arma el visual de un candidato y lo suelda al rig. Devuelve el clon o nil + mensaje.
+function allBuildVisual(candidate)
+    local sourceModule = candidate.module
+    if not sourceModule or not sourceModule.Parent then
+        return nil, candidate.name .. " ya no está disponible"
+    end
+    local rig, targetRoot = allGetTargetRig()
+    if not rig or not targetRoot then
+        return nil, "No se encontró el rig visual o su root"
+    end
+
+    local characterModel = sourceModule:FindFirstChild("CharacterClassic")
+        or sourceModule:FindFirstChild("Character")
+    local sourceAura = sourceModule:FindFirstChild("Aura")
+    local useModel = candidate.kind == "model" and characterModel and characterModel:IsA("Model")
+    local useAura = candidate.kind == "aura"
+        and sourceAura
+        and (sourceAura:IsA("BasePart") or sourceAura:IsA("Model"))
+    if not useModel and not useAura then
+        return nil, candidate.name .. " ya no tiene un formato visual compatible"
+    end
+
+    local ok, clone = pcall(function()
+        if useModel then
+            return characterModel:Clone()
+        end
+        if sourceAura:IsA("BasePart") then
+            local wrapper = Instance.new("Model")
+            local auraClone = sourceAura:Clone()
+            auraClone.Parent = wrapper
+            wrapper.PrimaryPart = auraClone
+            return wrapper
+        end
+        return sourceAura:Clone()
+    end)
+    if not ok or not clone then
+        return nil, "No se pudo clonar " .. candidate.name
+    end
+
+    clone.Name = candidate.name .. (useModel and "_VisualOnly" or "_AuraVisualOnly")
+    clone.Parent = allGetContainer()
+    allPrepareVisualModel(clone)
+    if useAura then
+        local carrier = clone:FindFirstChild("Aura", true)
+        if carrier and carrier:IsA("BasePart") then
+            carrier.Transparency = 1
+        end
+    end
+    allRepairInternalJoints(clone)
+    local cloneRoot = clone:FindFirstChild("HumanoidRootPart", true)
+        or clone:FindFirstChild("Torso", true)
+        or clone.PrimaryPart
+    if not cloneRoot or not cloneRoot:IsA("BasePart") then
+        pcall(function() clone:Destroy() end)
+        return nil, candidate.name .. " no tiene root part"
+    end
+
+    clone.PrimaryPart = cloneRoot
+    pcall(function() clone:PivotTo(targetRoot.CFrame) end)
+    local weld = Instance.new("WeldConstraint")
+    weld.Name = "__YY_AllFollowTarget"
+    weld.Part0 = cloneRoot
+    weld.Part1 = targetRoot
+    weld.Parent = cloneRoot
+    return clone
+end
+
+function allRefreshCards()
+    for _, row in ipairs(AllRows) do
+        if type(row) == "table" and row.Refresh then
+            row.Refresh()
+        end
+    end
+    allSetCount(#AllCandidates)
+end
+
+function allRemoveCurrent()
+    local container = Workspace:FindFirstChild("__YY_AllVisualCandidates")
+    if container then pcall(function() container:Destroy() end) end
+    AllEquipped = {}
+    AllEquippedCount = 0
+    AllCurrentRoot = nil
+    allSetStatus("Se quitaron todos los cosméticos y auras")
+    if AllUI.Filter == "equipped" then
+        AllUI.Dirty = true
+        allRebuildRows()
+    else
+        allRefreshCards()
+    end
+end
+
+function allUnequip(candidate)
+    local entry = AllEquipped[candidate.module]
+    if not entry then return end
+    if entry.clone then
+        pcall(function() entry.clone:Destroy() end)
+    end
+    AllEquipped[candidate.module] = nil
+    AllEquippedCount = math.max(0, AllEquippedCount - 1)
+end
+
+-- Tocar una tarjeta: si estaba equipado se quita, si no se agrega (se pueden tener varios a la vez)
+function allTestCandidate(candidate)
+    if AllEquipped[candidate.module] then
+        allUnequip(candidate)
+        allSetStatus(candidate.name .. " quitado • " .. tostring(AllEquippedCount) .. " equipados")
+    else
+        local clone, err = allBuildVisual(candidate)
+        if not clone then
+            allSetStatus(err)
+            return
+        end
+        AllEquipped[candidate.module] = { candidate = candidate, clone = clone }
+        AllEquippedCount = AllEquippedCount + 1
+        AllCurrentRoot = allGetContainer()
+        allSetStatus(candidate.name .. " equipado • " .. tostring(AllEquippedCount) .. " equipados")
+    end
+    if AllUI.Filter == "equipped" then
+        AllUI.Dirty = true
+        allRebuildRows()
+    else
+        allRefreshCards()
+    end
+end
+
+-- Si el rig visual se vuelve a crear (respawn), se re-equipa todo lo que estaba puesto
+function allReequipAll()
+    for module, entry in pairs(AllEquipped) do
+        if entry.clone then
+            pcall(function() entry.clone:Destroy() end)
+        end
+        local clone = allBuildVisual(entry.candidate)
+        if clone then
+            entry.clone = clone
+        else
+            AllEquipped[module] = nil
+            AllEquippedCount = math.max(0, AllEquippedCount - 1)
+        end
+    end
+    allRefreshCards()
+end
+
+function allCreateCard(candidate, order)
+    local palette = GetAvatarPalette()
+    local kindColor = AllUI.KindColor[candidate.kind] or AllUI.KindColor.model
+
+    local card = YYKitMake("TextButton")
+    card.Name = "AllCard_" .. tostring(order)
+    card.BackgroundColor3 = palette.Secondary
+    card.BackgroundTransparency = 0.6
+    card.BorderSizePixel = 0
+    card.AutoButtonColor = false
+    card.Text = ""
+    card.LayoutOrder = order
+    card.ClipsDescendants = true
+    card.ZIndex = 10
+    card.Parent = AllGrid
+    card:SetAttribute("ThemeRole", "Secondary")
+    AvatarCorner(card, 12)
+
+    local stroke = YYKitMake("UIStroke")
+    stroke.Thickness = 1
+    stroke.Parent = card
+
+    -- franja superior con degradado del color del tipo
+    local band = YYKitMake("Frame")
+    band.Size = UDim2.new(1, 0, 0, 46)
+    band.BackgroundColor3 = kindColor
+    band.BackgroundTransparency = 0.55
+    band.BorderSizePixel = 0
+    band.ZIndex = 10
+    band.Parent = card
+    local bandGradient = YYKitMake("UIGradient")
+    bandGradient.Rotation = 90
+    bandGradient.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0),
+        NumberSequenceKeypoint.new(1, 1),
+    })
+    bandGradient.Parent = band
+
+    local glyph = YYKitMake("TextLabel")
+    glyph.Size = UDim2.fromOffset(36, 36)
+    glyph.Position = UDim2.fromOffset(10, 10)

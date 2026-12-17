@@ -1,0 +1,505 @@
+        local thin = false
+        pcall(function()
+            if not part:IsA("BasePart") or part:IsA("Terrain") then return end
+            local size, cf = part.Size, part.CFrame
+            local minH, height = math.huge, 0
+            for _, a in ipairs({ { cf.RightVector, size.X }, { cf.UpVector, size.Y }, { cf.LookVector, size.Z } }) do
+                local vy = math.abs(a[1].Y)
+                if vy < 0.5 and a[2] < minH then minH = a[2] end
+                height = height + a[2] * vy
+            end
+            thin = minH <= 4 and height <= 14 and height >= 2.5
+        end)
+        PL.Cache[part] = thin
+        return thin
+    end
+    local function folder()
+        if PL.Folder and PL.Folder.Parent then return PL.Folder end
+        local old = workspace:FindFirstChild("YYPlataformas")
+        if old then old:Destroy() end
+        local f = Instance.new("Folder")
+        f.Name = "YYPlataformas"
+        f.Parent = workspace
+        PL.Folder = f
+        return f
+    end
+    local function clear()
+        for p, plat in pairs(PL.Plats) do
+            pcall(function() plat:Destroy() end)
+            PL.Plats[p] = nil
+        end
+    end
+    -- plataforma: arriba del objeto, girada como él (solo el giro horizontal), un poco más grande (Margen)
+    local function place(p, plat)
+        local cf, s = p.CFrame, p.Size
+        local look = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+        if look.Magnitude < 0.1 then look = Vector3.new(cf.UpVector.X, 0, cf.UpVector.Z) end
+        if look.Magnitude < 0.1 then look = Vector3.new(0, 0, -1) end
+        look = look.Unit
+        local right = look:Cross(Vector3.new(0, 1, 0))
+        local function ext(dir)
+            return math.abs(cf.RightVector:Dot(dir)) * s.X + math.abs(cf.UpVector:Dot(dir)) * s.Y + math.abs(cf.LookVector:Dot(dir)) * s.Z
+        end
+        local h = ext(Vector3.new(0, 1, 0))
+        local top = p.Position + Vector3.new(0, h / 2 + 0.2, 0)
+        plat.Size = Vector3.new(ext(right) + PL.Margin * 2, 0.4, ext(look) + PL.Margin * 2)
+        plat.CFrame = CFrame.lookAt(top, top + look)
+        plat.Transparency = PL.Show and 0.6 or 1
+    end
+    local function scan()
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        local now = os.clock()
+        -- v113: se busca más seguido (antes cada 6 studs o 5 s: a mucha velocidad llegabas antes que la plataforma)
+        if PL.LastPos and (root.Position - PL.LastPos).Magnitude < 3 and now - PL.LastScan < 2 then return end
+        PL.LastPos, PL.LastScan = root.Position, now
+        local params = OverlapParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local skip = { char }
+        for _, n in ipairs({ "Players", "Rigs", "Effects" }) do
+            local f = workspace:FindFirstChild(n)
+            if f then skip[#skip + 1] = f end
+        end
+        if workspace.CurrentCamera then skip[#skip + 1] = workspace.CurrentCamera end
+        skip[#skip + 1] = folder()
+        params.FilterDescendantsInstances = skip
+        local found = {}
+        for _, p in ipairs(workspace:GetPartBoundsInRadius(root.Position, PL.Range, params)) do
+            if p.CanCollide and p.Transparency < 0.95 and p.Size.Magnitude < 40 and isThin(p) then
+                found[#found + 1] = { p, (p.Position - root.Position).Magnitude }
+            end
+        end
+        table.sort(found, function(a, b) return a[2] < b[2] end)
+        local keep, f = {}, folder()
+        for i = 1, math.min(#found, PL.Max) do
+            local p = found[i][1]
+            keep[p] = true
+            local plat = PL.Plats[p]
+            if not plat then
+                plat = Instance.new("Part")
+                plat.Name = "Plataforma"
+                plat.Anchored, plat.CanCollide, plat.CanQuery, plat.CanTouch, plat.CastShadow = true, true, true, false, false
+                plat.Material = Enum.Material.ForceField
+                plat.Color = Color3.fromRGB(80, 255, 190)
+                plat.Parent = f
+                PL.Plats[p] = plat
+            end
+            place(p, plat)
+        end
+        for p, plat in pairs(PL.Plats) do
+            if not keep[p] or not p.Parent then
+                pcall(function() plat:Destroy() end)
+                PL.Plats[p] = nil
+            end
+        end
+    end
+    local function refreshAll()
+        for p, plat in pairs(PL.Plats) do pcall(place, p, plat) end
+    end
+    local G = (type(getgenv) == "function" and getgenv() or _G)
+    G.YY_PlatGen = (G.YY_PlatGen or 0) + 1 -- al ejecutar otra vez, el bucle viejo se corta solo
+    local gen = G.YY_PlatGen
+    local running = false
+    local function loop()
+        if running then return end
+        running = true
+        task.spawn(function()
+            while PL.On and G.YY_PlatGen == gen do
+                pcall(scan)
+                task.wait(0.4)
+            end
+            running = false
+            if G.YY_PlatGen == gen then clear() end
+        end)
+    end
+    YYPlace(TabMove, 2.38)
+    TabMove:CreateFloatingToggle("Plataforma sobre cactus / rejas", "Platform on cactus / fences", false, function(enabled)
+        PL.On = enabled and true or false
+        PL.LastPos = nil
+        if PL.On then loop() else clear() end
+    end)
+    YYSliderNames["Platform Size"] = "Tamaño de plataforma"
+    -- v113 (el jugador: "a veces me caigo"). Verificado en Movement/Terms.lua (Term "Grounded"): el juego tira rayos
+    -- hacia abajo y si el del CENTRO de tu raíz no toca nada, corta y te toma como en el aire (aunque tu cuerpo esté
+    -- apoyado en el borde). Con la plataforma justa del ancho del cactus el centro se salía enseguida: por defecto
+    -- ahora es 2 studs más grande por lado (antes 1) y llega hasta 5.
+    TabMove:CreateSlider("Platform Size", 0, 5, PL.Margin, function(value)
+        PL.Margin = math.clamp(tonumber(value) or 2, 0, 5)
+        refreshAll()
+    end)
+    TabMove:CreateToggle("Ver plataformas", "Show platforms", false, function(enabled)
+        PL.Show = enabled and true or false
+        refreshAll()
+    end)
+    TabMove:CreateLabel("Pone una plataforma invisible arriba de cada cactus, reja u objeto fino cercano para pararte y hacer 360 hop. Solo existe en tu juego.",
+        "Puts an invisible platform on top of every nearby cactus, fence or thin object so you can stand and 360 hop. Only exists in your game.", 11)
+    TabMove:CreateDivider()
+end
+pcall(setupPlataformaCactus)
+
+-- ===== TABLA DE JUGADORES (v48) =====
+-- Se abre con el botón de tabla de la barra de arriba (reemplaza a la tabla de Evade).
+-- Datos (verificados): la tabla original de Evade lee de CharacterService:GetCharacterFromPlayer(p).DataRegistry
+-- "Level", "Streak", "TimeAlive", "GamePoints", "Downed". Los términos que el juego replica a todos
+-- (Shared.Networking.Terms) incluyen "Level", "Streak", "Speed", "State", "Downed", "Carried", "Carrying".
+-- La XP y las monedas NO se replican para otros jugadores: solo se pueden mostrar las tuyas (tarjeta "TU CUENTA",
+-- de ClientHooks useProgression/useCurrency).
+function setupPlayerBoard()
+    local GENV = (type(getgenv) == "function" and getgenv()) or _G
+    local TweenService = game:GetService("TweenService")
+    local B = { Gui = nil, Open = false, Rows = {}, Cache = {}, Sort = "Streak", Expanded = {}, Conn = nil, Hooks = {} }
+    local serverState = nil
+    local function state(key)
+        if not serverState then
+            pcall(function() serverState = require(ReplicatedStorage.Services.Data.ServerStateRegistryService) end)
+        end
+        if not serverState then return nil end
+        local ok, v = pcall(function() return serverState:Get(key) end)
+        return ok and v or nil
+    end
+    local function hook(name, fn, ...)
+        if B.Hooks[name] == nil then
+            local ok, h = pcall(function() return require(ReplicatedStorage.Client.Services.UserData:FindFirstChild((string.gsub(name, "^use", "")))) end)
+            B.Hooks[name] = ok and h or false
+        end
+        local h = B.Hooks[name]
+        if not h or type(h[fn]) ~= "function" then return nil end
+        local ok, v = pcall(h[fn], ...)
+        return ok and v or nil
+    end
+    local function comma(n)
+        n = math.floor(tonumber(n) or 0)
+        local s = tostring(math.abs(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+        if s:sub(1, 1) == "," then s = s:sub(2) end
+        return (n < 0 and "-" or "") .. s
+    end
+    local function short(n)
+        n = tonumber(n) or 0
+        if n >= 1e6 then return string.format("%.1fM", n / 1e6) end
+        if n >= 1e4 then return string.format("%.1fK", n / 1e3) end
+        return comma(n)
+    end
+    local function clock(secs)
+        secs = math.floor(tonumber(secs) or 0)
+        if secs >= 3600 then return string.format("%d:%02d:%02d", math.floor(secs / 3600), math.floor((secs % 3600) / 60), secs % 60) end
+        return string.format("%d:%02d", math.floor(secs / 60), secs % 60)
+    end
+    local function truthy(v) return v ~= nil and v ~= false and v ~= 0 and v ~= "" end
+
+    local function readPlayer(plr, cs, myPos, bots)
+        local c = B.Cache[plr] or {}
+        B.Cache[plr] = c
+        local ch = nil
+        if cs then
+            local ok, v = pcall(function() return cs:GetCharacterFromPlayer(plr) end)
+            if ok then ch = v end
+        end
+        local model = plr.Character
+        local alive = model ~= nil and model.Parent ~= nil
+        c.status, c.dist, c.speed, c.bot = "dead", nil, nil, nil
+        if ch and type(ch) == "table" and ch.DataRegistry then
+            local reg = ch.DataRegistry
+            local function get(k)
+                local ok, v = pcall(function() return reg:Get(k) end)
+                return ok and v or nil
+            end
+            c.level = tonumber(get("Level")) or c.level
+            c.streak = tonumber(get("Streak")) or c.streak
+            c.time = tonumber(get("TimeAlive")) or c.time
+            c.points = tonumber(get("GamePoints")) or c.points
+            if alive then
+                if truthy(get("Downed")) then c.status = "downed"
+                elseif truthy(get("Carried")) then c.status = "carried"
+                elseif truthy(get("Carrying")) then c.status = "carrying"
+                else c.status = "alive" end
+            end
+            local part = ch.PrimaryPart
+            if part and part.Parent then
+                local v = part.AssemblyLinearVelocity
+                c.speed = Vector3.new(v.X, 0, v.Z).Magnitude
+                if myPos then c.dist = (part.Position - myPos).Magnitude end
+                local best = nil
+                for _, b in ipairs(bots) do
+                    local d = (b - part.Position).Magnitude
+                    if not best or d < best then best = d end
+                end
+                c.bot = best
+            end
+        elseif alive then
+            c.status = "alive"
+        end
+        return c
+    end
+
+    local STATUS = {
+        alive = { "VIVO", "ALIVE", Color3.fromRGB(120, 235, 130) },
+        downed = { "CAÍDO", "DOWNED", Color3.fromRGB(255, 95, 95) },
+        carried = { "LO LLEVAN", "CARRIED", Color3.fromRGB(160, 160, 170) },
+        carrying = { "CARGANDO", "CARRYING", Color3.fromRGB(110, 200, 255) },
+        dead = { "AFUERA", "OUT", Color3.fromRGB(120, 120, 130) },
+    }
+
+    local function build()
+        -- la ventana la da la librería (YinYang.Kit.Window); acá solo se dice qué mostrar
+        local K = YYKit()
+        if not (K and K.Window) then error("la librería UI no tiene el kit de ventanas (actualizala)") end
+        local W = K.Window({ Name = "YYPlayerBoard", DisplayOrder = 120, IgnoreGuiInset = true, Width = 380, Height = UDim.new(0.8, 0),
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.52), MinSize = Vector2.new(300, 300), MaxSize = Vector2.new(440, 700),
+            Title = scriptText("JUGADORES", "PLAYERS"), TitleSize = 18, Subtitle = "", Info = "", HeaderHeight = 62, Radius = 20,
+            OnClose = function() if GENV.YYBoardToggle then GENV.YYBoardToggle(false) end return true end })
+        -- TU CUENTA: nivel, XP, dinero (tokens) y puntos
+        local account = W:Summary({ UserId = LocalPlayer.UserId, Caption = scriptText("TU CUENTA", "YOUR ACCOUNT"),
+            Pills = { { Icon = "rbxassetid://7149239101", Color = Color3.fromRGB(163, 255, 87) }, { Icon = "rbxassetid://4648327306", Color = Color3.fromRGB(255, 255, 255) } } })
+        account:SetTitle(scriptText("NIVEL -", "LEVEL -"))
+        -- orden
+        local sortKeys = { { "Streak", "Racha", "Streak" }, { "Level", "Nivel", "Level" }, { "Time", "Tiempo", "Time" }, { "Dist", "Cerca", "Near" } }
+        local defs = {}
+        for i, s in ipairs(sortKeys) do
+            defs[i] = { Text = scriptText(s[2], s[3]), Width = 0.25, Dim = true, OnClick = function() B.Sort = s[1] B.PaintSort() if B.Refresh then B.Refresh() end end }
+        end
+        local sortButtons = W:Buttons(defs, { Height = 28, Radius = 14 })
+        B.PaintSort = function()
+            for i, s in ipairs(sortKeys) do sortButtons[i]:SetOn(B.Sort == s[1]) end
+        end
+        B.PaintSort()
+        local labels = { time = { "Tiempo vivo", "Time alive" }, points = { "Puntos ronda", "Round points" }, speed = { "Velocidad", "Speed" },
+            dist = { "Distancia", "Distance" }, state = { "Estado", "State" }, bot = { "Bot cerca", "Nearest bot" } }
+        local cells = {}
+        for _, key in ipairs({ "time", "points", "speed", "dist", "state", "bot" }) do
+            cells[#cells + 1] = { Key = key, Label = scriptText(labels[key][1], labels[key][2]) }
+        end
+        local people = W:People({ Size = UDim2.new(1, 0, 1, -146), Cells = cells,
+            Pill = { Icon = "rbxassetid://13518130183", Color = Color3.fromRGB(255, 217, 78), Bg = Color3.fromRGB(58, 46, 12) } })
+
+        -- fila de un jugador: [foto + nivel] [nombre / @usuario / en vivo] [racha]
+        local function makeRow(plr)
+            local row = people:Row(plr, { UserId = plr.UserId, Name = plr.DisplayName, Sub = "@" .. plr.Name, Highlight = plr == LocalPlayer })
+            return { Frame = row.Frame, Ring = row.Ring, Level = row.Badge, Streak = row.Pill, Live = row.Live, Cells = row.Cells, Row = row }
+        end
+
+        local function refreshAccount()
+            local level = tonumber(hook("useProgression", "Level")) or 1
+            local xp = tonumber(hook("useProgression", "XP")) or 0
+            local req = tonumber(hook("useProgression", "RequiredXP", level)) or math.max(level * 100, 1)
+            local progress = math.clamp(xp / math.max(req, 1), 0, 1)
+            account:SetTitle(scriptText("NIVEL ", "LEVEL ") .. level)
+            account:SetProgress(progress, string.format("XP %s / %s  ·  %d%%  ·  %s %s", comma(xp), comma(req), math.floor(progress * 100),
+                scriptText("faltan", "need"), comma(math.max(req - xp, 0))))
+            account:SetPill(1, short(hook("useCurrency", "Balance", "Tokens") or 0))
+            account:SetPill(2, short(hook("useCurrency", "Balance", "Points") or 0))
+        end
+
+        local function refresh()
+            if not B.Open then return end
+            pcall(refreshAccount)
+            local cs = FindCharService and FindCharService()
+            local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local myPos = myRoot and myRoot.Position
+            local bots = {}
+            if cs then
+                local ok, chars = pcall(function() return cs:GetCharacters() end)
+                if ok and type(chars) == "table" then
+                    for i = 1, #chars do
+                        local v = chars[i]
+                        if type(v) == "table" and v.AI == true and v.PrimaryPart then bots[#bots + 1] = v.PrimaryPart.Position end
+                    end
+                end
+            end
+            local entries, n = {}, { alive = 0, downed = 0, out = 0 }
+            for _, plr in ipairs(Players:GetPlayers()) do
+                local c = readPlayer(plr, cs, myPos, bots)
+                entries[#entries + 1] = { plr = plr, c = c }
+                if c.status == "downed" or c.status == "carried" then n.downed = n.downed + 1
+                elseif c.status == "dead" then n.out = n.out + 1
+                else n.alive = n.alive + 1 end
+            end
+            local function key(e)
+                local c = e.c
+                if B.Sort == "Level" then return c.level or 0 end
+                if B.Sort == "Time" then return c.time or 0 end
+                if B.Sort == "Dist" then return -(c.dist or 1e9) end
+                return c.streak or 0
+            end
+            table.sort(entries, function(a, b)
+                local da, db = a.c.status == "dead", b.c.status == "dead"
+                if da ~= db then return db end
+                return key(a) > key(b)
+            end)
+            local seen = {}
+            for i, e in ipairs(entries) do
+                seen[e.plr] = true
+                local r = B.Rows[e.plr] or makeRow(e.plr)
+                B.Rows[e.plr] = r
+                r.Frame.LayoutOrder = i
+                local c, st = e.c, STATUS[e.c.status]
+                r.Ring.Color = st[3]
+                r.Level.Text = c.level and tostring(c.level) or "-"
+                r.Streak.Text = c.streak and short(c.streak) or "-"
+                local parts = { string.format('<font color="#%s"><b>%s</b></font>', st[3]:ToHex(), scriptText(st[1], st[2])) }
+                if c.dist and e.plr ~= LocalPlayer then parts[#parts + 1] = string.format("%d m", math.floor(c.dist)) end
+                if c.speed and c.status ~= "dead" then parts[#parts + 1] = string.format("%d vel", math.floor(c.speed + 0.5)) end
+                if c.bot then
+                    local col = c.bot < 30 and "ff5a5a" or (c.bot < 70 and "ffc85a" or "78e68c")
+                    parts[#parts + 1] = string.format('<font color="#%s">bot %d m</font>', col, math.floor(c.bot))
+                end
+                r.Live.Text = table.concat(parts, "  ·  ")
+                r.Cells.time.Text = c.time and clock(c.time) or "-"
+                r.Cells.points.Text = c.points and short(c.points) or "-"
+                r.Cells.speed.Text = c.speed and string.format("%d", math.floor(c.speed + 0.5)) or "-"
+                r.Cells.dist.Text = (c.dist and e.plr ~= LocalPlayer) and string.format("%d m", math.floor(c.dist)) or "-"
+                r.Cells.state.Text = scriptText(st[1], st[2])
+                r.Cells.state.TextColor3 = st[3]
+                r.Cells.bot.Text = c.bot and string.format("%d m", math.floor(c.bot)) or "-"
+                r.Frame.BackgroundTransparency = c.status == "dead" and 0.55 or 0.2
+            end
+            for plr, r in pairs(B.Rows) do
+                if not seen[plr] then r.Row:Remove() B.Rows[plr] = nil B.Cache[plr] = nil end
+            end
+            local bits = {}
+            pcall(function()
+                local map = workspace:FindFirstChild("Map")
+                local id = map and map:GetAttribute("MapName")
+                if id then bits[#bits + 1] = require(ReplicatedStorage.Info.Maps[id]).Name or id end
+            end)
+            pcall(function()
+                local gm = state("Gamemode")
+                if gm then bits[#bits + 1] = require(ReplicatedStorage.Info.Gamemodes[gm]).Info.Name or gm end
+            end)
+            pcall(function()
+                local total = state("RoundsPerMap")
+                if total then bits[#bits + 1] = scriptText("Ronda ", "Round ") .. math.min(total, (state("RoundsCompleted") or 0) + 1) .. "/" .. total end
+            end)
+            W:SetSubtitle(#bits > 0 and table.concat(bits, "  ·  ") or scriptText("Sin datos de la partida", "No match data"))
+            W:SetInfo(string.format('<font color="#78eb82">%d %s</font>   <font color="#ff5f5f">%d %s</font>   <font color="#8c8c96">%d %s</font>   %d bots',
+                n.alive, scriptText("vivos", "alive"), n.downed, scriptText("caídos", "downed"), n.out, scriptText("afuera", "out"), #bots))
+        end
+        B.Refresh = refresh
+        B.Gui, B.Scale = W.Gui, W.Scale
+    end
+
+    GENV.YYBoardToggle = function(open)
+        if open == nil then open = not B.Open end
+        if open then
+            if not B.Gui or not B.Gui.Parent then
+                B.Rows, B.Gui = {}, nil
+                local ok, err = pcall(build)
+                if not ok then warn("[Tabla] " .. tostring(err)) return false end
+            end
+            B.Open = true
+            B.Gui.Enabled = true
+            B.Scale.Scale = 0.92
+            TweenService:Create(B.Scale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+            pcall(B.Refresh)
+            if not B.Conn then
+                local acc = 0
+                B.Conn = RunService.Heartbeat:Connect(function(dt)
+                    acc = acc + dt
+                    if acc >= 0.5 then acc = 0 pcall(B.Refresh) end
+                end)
+            end
+        else
+            B.Open = false
+            if B.Conn then B.Conn:Disconnect() B.Conn = nil end
+            if B.Gui then B.Gui.Enabled = false end
+        end
+        return true
+    end
+end
+pcall(setupPlayerBoard)
+
+-- ===== DIRECCIÓN CON SENSORES (v42): la usan los Bots visuales y Yin IA =====
+-- Prueba 16 direcciones con rayos a la altura de rodilla y de pecho, y elige la que más se acerca a donde
+-- se quiere ir sin chocar. Recuerda la dirección anterior para que el giro sea suave (sin zig-zag).
+-- Devuelve: dirección elegida (o nil), si adelante hay algo bajo que se puede saltar, y distancia libre adelante.
+YYSteerDirs = {}
+for i = 0, 15 do
+    local a = i / 16 * math.pi * 2
+    YYSteerDirs[#YYSteerDirs + 1] = Vector3.new(math.cos(a), 0, math.sin(a))
+end
+function YYContextSteer(origin, wantDir, params, lookAhead, lastDir, kneeDrop)
+    kneeDrop = kneeDrop or 1.6
+    local knee = origin - Vector3.new(0, kneeDrop, 0)
+    local best, bestScore, lowAhead, freeAhead = nil, -math.huge, false, lookAhead
+    for _, d in ipairs(YYSteerDirs) do
+        local interest = d:Dot(wantDir)
+        if interest > -0.35 then
+            local hitChest = workspace:Raycast(origin, d * lookAhead, params)
+            local hitKnee = workspace:Raycast(knee, d * lookAhead, params)
+            local chestFree = hitChest and (hitChest.Position - origin).Magnitude or lookAhead
+            local kneeFree = hitKnee and (hitKnee.Position - knee).Magnitude or lookAhead
+            -- una pared casi horizontal (piso/rampa) no cuenta como obstáculo
+            if hitKnee and hitKnee.Normal.Y > 0.6 then kneeFree = lookAhead end
+            if hitChest and hitChest.Normal.Y > 0.6 then chestFree = lookAhead end
+            local free = math.min(chestFree, kneeFree)
+            local danger = 1 - free / lookAhead
+            -- algo bajo (rodilla choca, pecho libre) se puede saltar: pesa poco
+            local jumpable = kneeFree < lookAhead * 0.6 and chestFree >= lookAhead * 0.95
+            if jumpable then danger = danger * 0.25 end
+            local score = interest * 1.0 - danger * 1.6 + (lastDir and d:Dot(lastDir) * 0.3 or 0)
+            if score > bestScore then best, bestScore = d, score end
+            if d:Dot(wantDir) > 0.97 then
+                freeAhead = free
+                lowAhead = jumpable
+            end
+        end
+    end
+    return best, lowAhead, freeAhead
+end
+
+-- ===== BOTS VISUALES (v42, basado en YY_BotSpawnVisual_TEST_v2) =====
+-- Bots de ReplicatedStorage.NPCs que existen SOLO en tu pantalla (el servidor no los ve): sirven para practicar,
+-- grabar clips o probar Yin IA (la IA los toma como amenaza). El "daño" es solo efecto visual.
+-- Mejoras: persecución con sensores + ruta de Pathfinding cuando se traban, ventana nueva con el estilo del script,
+-- controles por bot, contador y registro corto.
+function setupBotSpawn()
+    local GENV = (type(getgenv) == "function" and getgenv()) or _G
+    local B = { Built = false, Gui = nil, Window = nil, Spawned = {}, Conns = {}, Selected = nil, Armed = false,
+        AI = true, Anim = true, Sound = true, Damage = false, Kill = false, Scale = 1, Speed = 22, Range = 5,
+        Hits = 0, KillHits = 0, ShakeUntil = 0, Log = {}, Refresh = nil, SetInfo = nil, Toggle = nil }
+    local Debris = game:GetService("Debris")
+    local TweenService = game:GetService("TweenService")
+    local PathfindingService = game:GetService("PathfindingService")
+    local NPCS = nil
+    local container = nil
+    local BOTS = {}
+
+    local function log(...)
+        local parts = {}
+        for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+        local line = table.concat(parts, " ")
+        B.Log[#B.Log + 1] = line
+        if #B.Log > 120 then table.remove(B.Log, 1) end
+        if B.SetInfo then B.SetInfo(line) end
+    end
+    local function getTemplate(npc)
+        local variants = npc:FindFirstChild("Variants")
+        if not variants then return nil end
+        local d = variants:FindFirstChild("Default")
+        if d and d:IsA("Model") then return d end
+        for _, c in ipairs(variants:GetChildren()) do
+            if c:IsA("Model") then return c end
+        end
+        return nil
+    end
+    local function getHRP()
+        local ch = LocalPlayer.Character
+        return ch and ch:FindFirstChild("HumanoidRootPart")
+    end
+    local function rayParams()
+        local p = RaycastParams.new()
+        p.FilterType = Enum.RaycastFilterType.Exclude
+        local ex = { container }
+        if LocalPlayer.Character then ex[#ex + 1] = LocalPlayer.Character end
+        local pl = workspace:FindFirstChild("Players")
+        if pl then ex[#ex + 1] = pl end
+        p.FilterDescendantsInstances = ex
+        return p
+    end
+    local function groundPos(pos)
+        local hit = workspace:Raycast(pos + Vector3.new(0, 20, 0), Vector3.new(0, -200, 0), rayParams())
+        return hit and hit.Position or pos
+    end
+    local function getRoot(model)
+        if model.PrimaryPart then return model.PrimaryPart end
+        local r = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("RootPart")

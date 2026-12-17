@@ -1,0 +1,664 @@
+print("\n" .. string.rep("=", 80))
+print("Yin Yang V39")
+print(string.rep("=", 80))
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Workspace = game:GetService("Workspace")
+local Debris = game:GetService("Debris")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalizationService = game:GetService("LocalizationService")
+
+-- Evade (version de lugar 5073, dump del 2026-11-01) movio los remotes de ReplicatedStorage.Events a
+-- ReplicatedStorage.Remotes.<grupo> (Character, Session, Registry, UI...). Se busca primero la ruta nueva y,
+-- si no esta, la vieja. timeout (opcional) = segundos para esperar la ruta nueva si todavia no cargo.
+function YYGetRemote(group, name, timeout)
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local folder = remotes and remotes:FindFirstChild(group)
+    local remote = folder and folder:FindFirstChild(name)
+    if remote then return remote end
+    local events = ReplicatedStorage:FindFirstChild("Events")
+    remote = events and events:FindFirstChild(name)
+    if remote then return remote end
+    if timeout and timeout > 0 then
+        local ok, found = pcall(function()
+            return ReplicatedStorage:WaitForChild("Remotes", timeout):WaitForChild(group, timeout):WaitForChild(name, timeout)
+        end)
+        if ok and found then return found end
+    end
+    return nil
+end
+
+if not LocalPlayer then
+    error("ERROR: No local player available")
+    return
+end
+
+-- Precarga de la libreria en segundo plano: se descarga mientras el usuario pasa la key,
+-- asi al terminar ya esta lista. Si la precarga falla, la carga normal (con reintentos) la baja de nuevo.
+local LIBRARY_URL = "https://raw.githubusercontent.com/YinScripts/Yin-UI/refs/heads/main/loader.lua?version=segmentos-20261124"
+-- Kit de ventanas: todo lo visual que arma el script lo crea la librería (YinYang.Kit). Si la librería es vieja
+-- (sin kit), se crea igual que antes con Instance.new, así nada se rompe.
+function YYKit() return _G.YinYang and _G.YinYang.Kit or nil end
+function YYKitMake(class, props, parent)
+    local K = YYKit()
+    if K and K.Make then return K.Make(class, props, parent) end
+    local o = Instance.new(class)
+    for k, v in pairs(props or {}) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+function YYKitAdopt(root)
+    local K = YYKit()
+    if K and K.Adopt and root then pcall(K.Adopt, root) end
+    return root
+end
+function YYKitTag(obj)
+    local K = YYKit()
+    if K and K.Tag and obj then pcall(K.Tag, obj) end
+    return obj
+end
+function YYKitRole(obj, roles)
+    local K = YYKit()
+    if K and K.Role and obj then pcall(K.Role, obj, roles) end
+    return obj
+end
+-- v94 (pedido de Nick): caché local cifrada (carpeta "yyc", nombres sin significado). YYCacheGet(url) devuelve lo
+-- guardado al instante y en segundo plano baja la versión nueva para la próxima vez; si no hay nada guardado, descarga.
+function YYXor(s)
+    local KEY = { 121, 55, 81, 33, 107, 90, 50, 35, 112, 76, 57, 118, 72, 52 }
+    local kl, n = #KEY, #s
+    local bxor = bit32 and bit32.bxor
+    if not bxor then return nil end
+    if type(buffer) == "table" and buffer.fromstring then
+        local b = buffer.fromstring(s)
+        local readu8, writeu8 = buffer.readu8, buffer.writeu8
+        for i = 0, n - 1 do
+            writeu8(b, i, bxor(readu8(b, i), KEY[i % kl + 1]))
+        end
+        return buffer.tostring(b)
+    end
+    local out, byte, char = {}, string.byte, string.char
+    for i = 1, n do out[i] = char(bxor(byte(s, i), KEY[(i - 1) % kl + 1])) end
+    return table.concat(out)
+end
+function YYCacheGet(url, minLen)
+    minLen = minLen or 10
+    local fs = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+    local dirOk = fs and type(makefolder) == "function" and type(isfolder) == "function"
+    local function download()
+        local ok, d = pcall(function() return game:HttpGet(url, true) end)
+        if ok and type(d) == "string" and #d >= minLen then return d end
+        return nil
+    end
+    if not fs then return download() end
+    local h = 5381
+    for i = 1, #url do h = (h * 33 + string.byte(url, i)) % 4294967296 end
+    local path = (dirOk and "yyc/s_" or "yyc_s_") .. string.format("%08x", h) .. ".bin"
+    local function save(data)
+        pcall(function()
+            if dirOk and not isfolder("yyc") then makefolder("yyc") end
+            local enc = YYXor(data)
+            if enc then writefile(path, enc) end
+        end)
+    end
+    local cached = nil
+    pcall(function() if isfile(path) then cached = YYXor(readfile(path)) end end)
+    if type(cached) == "string" and #cached >= minLen then
+        task.spawn(function()
+            local d = download()
+            if d and d ~= cached then save(d) end
+        end)
+        return cached
+    end
+    local d = download()
+    if d then save(d) end
+    return d
+end
+local LibraryPrefetch = { done = false }
+task.spawn(function()
+    local ok, source = pcall(function()
+        return game:HttpGet(LIBRARY_URL)
+    end)
+    if ok and type(source) == "string" and #source > 0 then
+        LibraryPrefetch.source = source
+    end
+    LibraryPrefetch.done = true
+end)
+-- Precarga del logo de la intro (PNG de GitHub): se baja mientras el usuario pasa la key y queda guardado
+YYIntroLogo = { done = false, asset = nil }
+task.spawn(function()
+    pcall(function()
+        if not (writefile and isfile and getcustomasset) then return end
+        local file = "YinYang_IntroLogo.png"
+        if not isfile(file) then
+            local data = game:HttpGet("https://raw.githubusercontent.com/YinScripts/Yin-Librer-a/main/BackgroundEraser_20260805_212848510.png")
+            if type(data) ~= "string" or #data < 1000 then return end
+            writefile(file, data)
+        end
+        YYIntroLogo.asset = getcustomasset(file)
+    end)
+    YYIntroLogo.done = true
+end)
+
+-- ============================================================================
+-- UNLOCK ALL  (emotes + cosmeticos + personajes + auras)  -- SOLO VISUAL / LOCAL
+-- Fusion de YY_EmoteUnlockVisual_TEST + YY_CosmeticUnlockVisual_TEST_v2.
+-- No hace nada hasta que se activa el toggle "Unlock All" (pestana Extra).
+--   * Menu: el selector del inventario muestra todo como desbloqueado; al elegir
+--     algo que no tienes NO se manda nada al servidor (queda solo en local).
+--   * Rueda de emotes: el emote visual se ve y se reproduce solo en tu cliente.
+--   * Partida: al armarse TU personaje se cambia la lista Cosmetics solo en tu
+--     cliente (se aplica al aparecer/reaparecer, no a uno ya armado).
+--   * Personaje: ventajas (Perk), animaciones de arrastre (CarryAnimation) y
+--     etiquetas de nombre (Nametag) tambien aparecen desbloqueadas en el menu.
+--     En partida, ventajas y etiqueta se cambian solo en tu cliente cuando el
+--     servidor actualiza esos datos de tu personaje (DataRegistry.SetTerm).
+--     La animacion de arrastre queda SOLO en el menu: el cliente no lee ese dato.
+--   * Skins de herramientas (modificador de tools): todas aparecen en el menu; al elegir una que no
+--     tienes queda solo en local; en partida, cuando tu herramienta lee ToolSkins (DataRegistry.Get)
+--     se le da la skin elegida, solo en tu cliente. Los colocables (trampolin, teleport, barrera,
+--     speed pad, mina) los crea el servidor con el atributo "Skin": al dibujarlos en tu pantalla
+--     (DeployableService.Build) se les pone la skin elegida si el dueño ("Owner") sos vos.
+--   * Emote slots 7-12 (paquete pago "MoreEmotes"): el menu muestra los 12 y la rueda los usa.
+--     El servidor no deja equipar ahi sin el paquete, asi que son VISUALES: al usarlos se manda
+--     un emote real de tus slots 1-6 y tu cliente muestra el elegido.
+--   * Boombox: el slot aparece aunque no tengas el paquete y las 4 boombox figuran como tuyas.
+--     En partida el servidor manda Boombox = 0 (o la tuya real): en tu cliente se cambia por la
+--     elegida y el juego la dibuja con su propio SetupBoombox. SetBoombox(id) acepta tambien las
+--     skins UGC de Relics (tag "RelicsUGCSkin" con atributo ID).
+--   * Apagar el toggle restaura todo.
+-- API: getgenv().YY_UnlockAll = { Enable, Disable, IsEnabled, Status, SetType,
+--      Log, FakeEmotes, FakeCosmetics, FakeSkins, LastBuild,
+--      GetBoomboxSkins, GetBoombox, SetBoombox, Snapshot, ApplySnapshot, RandomLook }
+-- ============================================================================
+do
+local GENV = (type(getgenv) == "function" and getgenv()) or _G
+if GENV.YY_UnlockAll and GENV.YY_UnlockAll.Disable then
+    pcall(GENV.YY_UnlockAll.Disable)
+end
+
+GENV.YY_UnlockAll = (function()
+    local M = {}
+
+    local Players = game:GetService("Players")
+    local RS = game:GetService("ReplicatedStorage")
+    local StarterGui = game:GetService("StarterGui")
+    local LP = Players.LocalPlayer
+
+    ------------------------------------------------------------------ log
+    local PREFIX = "[YY-UnlockAll]"
+    local LOG = {}
+    local function log(...)
+        local parts = {}
+        for i = 1, select("#", ...) do
+            parts[i] = tostring((select(i, ...)))
+        end
+        local line = PREFIX .. " " .. table.concat(parts, " ")
+        LOG[#LOG + 1] = line
+        if #LOG > 200 then
+            table.remove(LOG, 1)
+        end
+        print(line)
+    end
+
+    ------------------------------------------------------------------ carga de modulos
+    local function path(root, ...)
+        local cur = root
+        for _, name in ipairs({ ... }) do
+            if not cur then
+                return nil
+            end
+            cur = cur:WaitForChild(name, 10)
+        end
+        return cur
+    end
+
+    local function req(label, ...)
+        local names = { ... }
+        local ok, res = pcall(function()
+            local inst = path(RS, table.unpack(names))
+            if not inst then
+                error("no se encontro la ruta")
+            end
+            return require(inst)
+        end)
+        if not ok then
+            log("FALLO cargando", label, "->", tostring(res))
+            return nil
+        end
+        return res
+    end
+
+    ------------------------------------------------------------------ estado
+    local active = false -- parches aplicados
+    local gen = 0 -- invalida un Enable en curso cuando se llama Disable/Enable de nuevo
+    local patches = {}
+    local patchResults = {}
+
+    local fakeE = {} -- emotes:    [indiceSlot 1..12] = idEmoteVisual
+    local fakeC = {} -- cosmeticos: [nombreSlot]      = idItemVisual (p.ej. "CosmeticSlot_1")
+    local pending = nil -- ultimo slot pulsado en la rueda { slot, t }
+    local popupInst = nil -- instancia del popup de la rueda
+    local warnedOverlay = false
+    local lastBuild = {} -- diagnostico del ultimo armado de TU personaje
+
+    local emoteOn, cosOn = false, false
+    -- Skins de herramientas y emote slots extra
+    local UA2 = {
+        fakeS = {},          -- skins: [idItem] = idSkin visual
+        SKINS = {},          -- ids de todas las skins (items del Registry con "Original")
+        SKINSET = {},
+        skinOn = false,
+        extraLocked = false, -- true si NO compraste "MoreEmotes" (slots 7-12 bloqueados de verdad)
+        slotsOn = false,
+        warnedNoBase = false,
+    }
+    local fakeS = UA2.fakeS
+
+    -- Modulos del juego (se cargan en Enable)
+    local Registry, Inventory, Loadout, PopupService, EmotePopup, EmoteClass, ItemSvc, RigClass, DataRegClass
+    local PackageMod, SlotsView, ModernWheel, WheelClass
+    local modernSetOriginal, modernInput = nil, {}
+    local EventSvc, ShopsSvc -- fix8: tienda de evento (UserData.Event / UserData.Shops)
+
+    -- Originales para uso interno (nunca pasan por los parches)
+    local origGetOwned, origOwns, origIsEquipped, origGetFromSlot, origSlotTypeForSlot, origSetEquipped
+    local ItemSlotType -- id de item -> tipo de slot (Inventory.GetItemSlotType, se verifica al activar)
+
+    -- Listas
+    local ALL, ALLSET = {}, {} -- emotes
+    -- Valores de EquipInfo.SlotType (Loadout.Config): CosmeticSlot_1/2, CharacterSlot, UnusualSlot,
+    -- PerkSlot_1/2, CarryAnimationSlot, NametagSlot
+    local TYPE_NAMES = { "Cosmetic", "Character", "Unusual", "Perk", "CarryAnimation", "Nametag", "Boombox" }
+    local ENABLED, KNOWN = {}, {}
+    for _, n in ipairs(TYPE_NAMES) do
+        ENABLED[n] = true
+        KNOWN[n] = true
+    end
+    -- En partida solo se cambian estos (el resto son visuales del menu / BuildRig)
+    local INGAME = { Perk = true, Nametag = true, Boombox = true }
+    local function emptyByType()
+        local t = {}
+        for _, n in ipairs(TYPE_NAMES) do
+            t[n] = {}
+        end
+        return t
+    end
+    local BYTYPE = emptyByType()
+    local TYPE_OF = {} -- [id] = tipo
+
+    M.Log = LOG
+    M.FakeEmotes = fakeE
+    M.FakeCosmetics = fakeC
+    M.FakeSkins = fakeS
+    M.LastBuild = lastBuild
+
+    ------------------------------------------------------------------ parches
+    -- useInventory y useLoadout vienen con table.freeze: hay que poder escribirles
+    local function writable(t)
+        local function probe()
+            return pcall(function()
+                t.__yy_probe = nil
+            end)
+        end
+        if probe() then
+            return true
+        end
+        if type(setreadonly) == "function" then
+            pcall(setreadonly, t, false)
+        end
+        if probe() then
+            return true
+        end
+        if type(make_writeable) == "function" then
+            pcall(make_writeable, t)
+        end
+        return probe()
+    end
+
+    local function patch(label, tbl, key, build)
+        local orig = tbl[key]
+        if type(orig) ~= "function" then
+            log("PARCHE NO APLICADO (no existe la funcion):", label)
+            patchResults[#patchResults + 1] = { label = label, ok = false }
+            return false
+        end
+        if not writable(tbl) then
+            log("PARCHE NO APLICADO (tabla de solo lectura, falta setreadonly):", label)
+            patchResults[#patchResults + 1] = { label = label, ok = false }
+            return false
+        end
+        patches[#patches + 1] = { tbl = tbl, key = key, orig = orig }
+        tbl[key] = build(orig)
+        patchResults[#patchResults + 1] = { label = label, ok = true }
+        return true
+    end
+
+    -- Inventory y Loadout exponen las mismas funciones (Equip, Unequip, GetEquipped, IsEquipped):
+    -- se parchean las dos tablas para cubrir lo que llame el menu
+    local function patchBoth(label, key, build)
+        patch("useLoadout." .. label, Loadout, key, build)
+        patch("useInventory." .. label, Inventory, key, build)
+    end
+
+    ------------------------------------------------------------------ auxiliares: emotes
+    local function slotIndex(slot)
+        return tonumber(string.match(tostring(slot), "^EmoteSlot_(%d+)$"))
+    end
+
+    local function realSlotId(idx)
+        local ok, id = pcall(origGetFromSlot, "EmoteSlot_" .. idx)
+        if ok and type(id) == "number" then
+            return id
+        end
+        return 0
+    end
+
+    local function owns(id)
+        local ok, res = pcall(origOwns, id)
+        return ok and res == true
+    end
+
+    local function pickBase()
+        local ok, owned = pcall(origGetOwned, "Emote")
+        if not ok or type(owned) ~= "table" then
+            return nil
+        end
+        local list = table.clone(owned)
+        table.sort(list)
+        for _, id in ipairs(list) do
+            if not origIsEquipped(id) then
+                return id
+            end
+        end
+        return nil
+    end
+
+    -- slots 7-12 bloqueados de verdad (sin "MoreEmotes"): son visuales
+    local function isExtraSlot(idx)
+        return UA2.slotsOn and UA2.extraLocked and type(idx) == "number" and idx > 6
+    end
+
+    -- v86 (pedido de Nick): los emotes visuales de los slots 7-12 (segunda rueda) se guardan en un archivo y se
+    -- vuelven a poner al activar Unlock All de nuevo (solo si los slots 7-12 siguen siendo visuales).
+    local EXTRA_FILE = "YinYang_UnlockSlots7a12.json"
+    local function saveExtra()
+        pcall(function()
+            if type(writefile) ~= "function" then return end
+            local out = {}
+            for idx = 7, 12 do
+                if type(fakeE[idx]) == "number" then out[tostring(idx)] = fakeE[idx] end
+            end
+            writefile(EXTRA_FILE, game:GetService("HttpService"):JSONEncode(out))
+        end)
+    end
+    local function loadExtra()
+        local n = 0
+        pcall(function()
+            if not (type(isfile) == "function" and isfile(EXTRA_FILE)) then return end
+            local data = game:GetService("HttpService"):JSONDecode(readfile(EXTRA_FILE))
+            if type(data) ~= "table" then return end
+            for k, id in pairs(data) do
+                local idx = tonumber(k)
+                if idx and idx >= 7 and idx <= 12 and type(id) == "number" and ALLSET[id] then
+                    fakeE[idx] = id
+                    n = n + 1
+                end
+            end
+        end)
+        return n
+    end
+
+    -- emote real equipado en los slots 1-6 (es el que se manda al servidor al usar un slot 7-12)
+    local function baseEmoteId()
+        for i = 1, 6 do
+            local id = realSlotId(i)
+            if id ~= 0 then
+                return id
+            end
+        end
+        return nil
+    end
+
+    -- Lista de la rueda: en los slots 7-12 con visual se pone el emote base (asi la rueda los muestra
+    -- y se pueden activar); los que quedaron vacios se limpian.
+    local function augmentEmotes(list)
+        if type(list) ~= "table" or not (UA2.slotsOn and UA2.extraLocked) then
+            return list
+        end
+        local out = table.clone(list)
+        local base = baseEmoteId()
+        for idx = 7, 12 do
+            if fakeE[idx] and base then
+                out[idx] = base
+            elseif realSlotId(idx) == 0 then
+                out[idx] = nil
+            end
+        end
+        if not base and next(fakeE) ~= nil and not UA2.warnedNoBase then
+            UA2.warnedNoBase = true
+            log("Para usar los slots 7-12 necesitas al menos un emote real equipado en los slots 1-6")
+        end
+        return out
+    end
+
+    -- rueda de emotes
+    local function getPopup()
+        if popupInst and popupInst.Frame then
+            return popupInst
+        end
+        if PopupService and type(PopupService.GetPopup) == "function" then
+            local ok, p = pcall(PopupService.GetPopup, PopupService, "Emote")
+            if ok and p then
+                popupInst = p
+                return p
+            end
+        end
+        return nil
+    end
+
+    local function wheelSlotFrame(popup, idx)
+        local wheel = popup.Frame:FindFirstChild(idx <= 6 and "Wheel" or "Wheel2")
+        return wheel and wheel:FindFirstChild("Emote" .. ((idx - 1) % 6 + 1))
+    end
+
+    local function applyOverlay(popup)
+        if not popup or not popup.Frame or type(popup.Emotes) ~= "table" then
+            return
+        end
+        for idx, fid in pairs(fakeE) do
+            if popup.Emotes[idx] then
+                local ok, err = pcall(function()
+                    local sf = wheelSlotFrame(popup, idx)
+                    local item = ItemSvc:GetItemFromID(fid)
+                    ItemSvc:ClearViewport(sf.ViewportFrame)
+                    ItemSvc:CreateViewport(item, sf.ViewportFrame)
+                    sf.TextLabel.Text = ItemSvc:GetName(item)
+                end)
+                if not ok and not warnedOverlay then
+                    warnedOverlay = true
+                    log("Aviso: no se pudo dibujar el visual en la rueda ->", tostring(err))
+                end
+            end
+        end
+    end
+
+    local function visibleEmotes(list)
+        local out = type(list) == "table" and table.clone(list) or {}
+        for idx, fid in pairs(fakeE) do out[idx] = fid end
+        return out
+    end
+
+    local function refreshWheel()
+        if ModernWheel and type(ModernWheel.Set) == "function" then
+            local list = {}
+            for i = 1, 12 do
+                local id = realSlotId(i)
+                if id ~= 0 then list[i] = id end
+            end
+            pcall(ModernWheel.Set, list)
+        end
+        local p = getPopup()
+        if not p or type(p.Emotes) ~= "table" then
+            return
+        end
+        pcall(origSetEquipped, p, augmentEmotes(p.Emotes)) -- redibuja lo real (+ base en slots 7-12)
+        applyOverlay(p) -- y encima el visual
+    end
+
+    -- reproduccion local
+    local function isLocalEmote(self)
+        local char = self.Character
+        local lc = LP.Character
+        if not char or not lc then
+            return false
+        end
+        if char == lc then
+            return true
+        end
+        local a, b = char:GetAttribute("Tag"), lc:GetAttribute("Tag")
+        return a ~= nil and a == b
+    end
+
+    -- Devuelve el id visual que corresponde al emote real que acaba de activarse
+    local function resolveFake(self)
+        local mod = self.EmoteModule
+        local modId = mod and mod:GetAttribute("ID")
+        if not modId then
+            return nil
+        end
+        if pending and tick() - pending.t < 5 then
+            local fid = fakeE[pending.slot]
+            if fid and (realSlotId(pending.slot) == modId or pending.base == modId) then
+                pending = nil
+                return fid
+            end
+        end
+        for idx = 1, 12 do
+            local fid = fakeE[idx]
+            if fid and realSlotId(idx) == modId then
+                return fid
+            end
+        end
+        return nil
+    end
+
+    local function swapTo(fid)
+        if type(firesignal) ~= "function" then
+            log("Tu ejecutor no tiene firesignal: no se puede cambiar el emote local")
+            return
+        end
+        local char = LP.Character
+        local tag = char and char:GetAttribute("Tag")
+        if not tag then
+            log("No se encontro el Tag del personaje; no se cambia el emote")
+            return
+        end
+        local ok, err = pcall(function()
+            local tagBuf = buffer.create(2)
+            buffer.writeu16(tagBuf, 0, tag)
+            firesignal(YYGetRemote("Registry", "UpdateCharacterDataRegistry").OnClientEvent, {
+                buffer.fromstring("\24\1"),
+                fid,
+                tagBuf,
+            })
+        end)
+        if not ok then
+            log("Fallo el cambio local de emote ->", tostring(err))
+        end
+    end
+
+    ------------------------------------------------------------------ auxiliares: cosmeticos
+    local function slotType(slot)
+        if type(slot) ~= "string" or type(origSlotTypeForSlot) ~= "function" then
+            return nil
+        end
+        local ok, st = pcall(origSlotTypeForSlot, slot)
+        if ok and KNOWN[st] then
+            return st
+        end
+        return nil
+    end
+
+    ------------------------------------------------------------------ menu nuevo (Client.UI.Menu.Pages.Inventory)
+    -- El inventario nuevo mira Inventory.Owns / UserOwnsPackage.Peek y se redibuja con Inventory.ObserveLoadout
+    -- (ya no existe Loadout.Changed ni Inventory.Changed). La tienda (Pages.Shop, UserData.Shops) usa las mismas
+    -- funciones: si quien llama es de la tienda se devuelve lo real, para que puedas seguir comprando.
+    UA2.uiSubs = {}
+    local function fromShop()
+        local info = debug and debug.info
+        if type(info) ~= "function" then
+            return false
+        end
+        local src = info(3, "s") -- 1 = esta funcion, 2 = el parche, 3 = quien llamo al parche
+        return type(src) == "string" and string.find(src, "Shop", 1, true) ~= nil
+    end
+    local function unlockedId(id)
+        if type(id) ~= "number" then
+            return false
+        end
+        if emoteOn and ALLSET[id] then
+            return true
+        end
+        local st = TYPE_OF[id]
+        if cosOn and st and ENABLED[st] then
+            return true
+        end
+        return UA2.skinOn and UA2.SKINSET[id] == true
+    end
+    function UA2.notifyUI()
+        for token in pairs(UA2.uiSubs) do
+            task.spawn(token.cb)
+        end
+    end
+
+    ------------------------------------------------------------------ recoleccion de listas
+    local function collectEmoteIds()
+        local raw, seen = {}, {}
+        local items = RS:FindFirstChild("Items")
+        local function walk(parent)
+            for _, child in ipairs(parent:GetChildren()) do
+                if child:IsA("Folder") then
+                    if child.Name == "Emotes" then
+                        for _, e in ipairs(child:GetChildren()) do
+                            if e:IsA("ModuleScript") then
+                                local id = e:GetAttribute("ID")
+                                if type(id) == "number" and not seen[id] then
+                                    seen[id] = true
+                                    raw[#raw + 1] = id
+                                end
+                            end
+                        end
+                    else
+                        walk(child)
+                    end
+                end
+            end
+        end
+        if items then
+            walk(items)
+        end
+
+        -- Solo ids que el juego reconoce como slot "Emote" y que existen en el Registry
+        local filtered = {}
+        for _, id in ipairs(raw) do
+            local okSlot, st = pcall(ItemSlotType, id)
+            local okReg, entry = pcall(Registry.GetById, id)
+            if okSlot and st == "Emote" and okReg and entry and entry.Module then
+                filtered[#filtered + 1] = id
+            end
+        end
+        if #filtered == 0 and #raw > 0 then
+            log("Aviso: el filtro por slot 'Emote' dejo 0; se usa la lista sin filtrar (", #raw, ")")
+            filtered = raw
+        end
+        table.sort(filtered)
+        return filtered, #raw
+    end
+
+    -- Devuelve (porTipo, tipoDe, totalRegistry) o nil si Registry.GetAll falla
+    local function collectCosmetics()
+        local okAll, all = pcall(Registry.GetAll)

@@ -1,0 +1,628 @@
+    if EmoteCarouselHeightUpdating then return end
+    if not page or not page.Parent then return end
+
+    EmoteCarouselHeightUpdating = true
+    task.defer(function()
+        if page and page.Parent then
+            local layout = page:FindFirstChildOfClass("UIListLayout")
+            if layout then
+                local contentHeight = layout.AbsoluteContentSize.Y + 8
+                local h = math.max(430, contentHeight)
+                if page.Size.Y.Offset ~= h then
+                    page.Size = UDim2.new(1, 0, 0, h)
+                end
+                if EmoteActivePage == page and EmoteCarousel and EmoteCarousel.Parent
+                    and EmoteCarousel.Size.Y.Offset ~= h then
+                    EmoteCarousel.Size = UDim2.new(1, 0, 0, h)
+                end
+            end
+        end
+        EmoteCarouselHeightUpdating = false
+    end)
+end
+
+local function makeEmoteCarouselPage(name)
+    local viewport = ensureEmoteCarousel()
+    local page = YYKitMake("Frame")
+    page.Name = name or "EmoteCarouselContent"
+    page.Size = UDim2.new(1, 0, 0, 430)
+    page.Position = UDim2.new(1, 0, 0, 0)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ZIndex = 9
+    page.ClipsDescendants = false
+    page.Parent = viewport
+
+    local pageLayout = YYKitMake("UIListLayout")
+    pageLayout.Padding = UDim.new(0, 6)
+    pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    pageLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+    pageLayout.Parent = page
+
+    pageLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        updateEmoteCarouselHeight(page)
+    end)
+
+    task.defer(function()
+        updateEmoteCarouselHeight(page)
+    end)
+
+    return page
+end
+
+local function clearMobileEmoteSelection()
+    EmoteState.emoteIdx = nil
+    cleanupActiveEmote()
+    if EmoteMobileGridController and EmoteMobileGridController.SetSelected then
+        pcall(function() EmoteMobileGridController.SetSelected(nil) end)
+    end
+end
+
+local function clearEmotePages()
+    for _, page in pairs(EmotePages) do
+        if page and page.Parent then
+            pcall(function() page:Destroy() end)
+        end
+    end
+    EmotePages.PC = nil
+    EmotePages.Mobile = nil
+    EmoteMobileGridController = nil
+    EmoteActivePage = nil
+    EmoteCarouselHeightUpdating = false
+end
+
+getgenv().YYBuildPCEmoteChanger = function()
+    EmoteState.enabled = false
+    local page = EmotePages.PC
+    if page and page.Parent then
+        return page
+    end
+
+    page = makeEmoteCarouselPage("PCEmoteCarouselContent")
+    EmotePages.PC = page
+    TabEmote:SetContentContainer(page)
+
+    AllDesign.Header(
+        page,
+        "CAMBIADOR VISUAL DE EMOTES", "VISUAL EMOTE CHANGER",
+        "Escribe el nombre del emote actual y el emote visual que quieres usar.",
+        "Enter the current emote name and the visual emote you want to use.",
+        "Emote"
+    )
+
+    local targetEmoteName = ""
+    local sourceEmoteName = ""
+    local statusLabel
+
+    function trimName(value)
+        value = tostring(value or "")
+        return value:gsub("^%s+", ""):gsub("%s+$", "")
+    end
+
+    function setStatus(text, color)
+        AllDesign.SetStatus(statusLabel, text, color)
+    end
+
+    function createNameBox(titleSpanish, titleEnglish, placeholderSpanish, placeholderEnglish, setter)
+        local input = AllDesign.Field(page, titleSpanish, titleEnglish, placeholderSpanish, placeholderEnglish)
+        input.Name = "PCEmoteNameInput"
+        input:GetPropertyChangedSignal("Text"):Connect(function()
+            setter(trimName(input.Text))
+        end)
+        return input
+    end
+
+    createNameBox("EMOTE ACTUAL / TARGET", "CURRENT EMOTE / TARGET", "Ejemplo: Popular", "Example: Popular", function(value) targetEmoteName = value end)
+    local sourceEmoteInput = createNameBox("EMOTE VISUAL / SOURCE", "VISUAL EMOTE / SOURCE", "Ejemplo: Broom of Doom", "Example: Broom of Doom", function(value) sourceEmoteName = value end)
+
+    local EMOTE_LIST_NAMES = {
+        "MaracaTime", "Bhop", "GamingTime", "StealthyBox", "TouchGrass", "HeliosChariot",
+        "DogParty", "FreshFlop", "CatParty", "TurtleHobble", "DuckyMarch", "Sleepybara",
+        "HoveringCrystal", "FlyingFish", "OiiaOiia", "Caffeinated", "Frolic", "Bumblebee",
+        "MarchShowcase", "Tank", "Rocket", "QueensAppearance", "RegalWalk", "WingedRoyalSit",
+        "BananaDance", "HitTheJackpot", "CuddleBearSit", "CrabRave", "NeptunesThrone", "MountedSeahorse",
+        "DynastyDrumming", "FireworkBlast", "ClassicJeep", "RainingTacos", "SkateboardStroll", "TurkeyJockey",
+        "WinterOf85", "RockinStride", "Broom", "WindupDance", "SnowmobileCruise", "CampfireDoze",
+        "FlyingSleigh", "GhoulishGalleon", "DeadBoneStride", "CyberBroom", "Xylobone", "GhastlyGrimoire",
+        "AngelicWings", "HarpRecital", "BobointheBox", "IceFishing", "RudolphMount", "SledDrifting",
+        "SnowmanConstruction", "SantaMech", "WinterRide", "WindUpPose", "AvariceLounge", "SerenePerch",
+        "BeachChairLounge", "LemonadeStand", "RowBoat", "PoolTime", "SummerDays", "CasualSurfing",
+        "ManyFans", "CuerdasDelAlma", "GraveRider", "ScorchedEarth", "SpiritedAway", "HeadlessHorseman",
+        "CozyChair", "FrostDrake", "SkiSpree", "WinterMelody", "RockingHorse", "SnowAngel",
+        "AprilShower", "GoldRitual", "DreamyCloud", "ValentineComputer", "CoccoonRebirth", "LadybugFlight",
+        "LotusSwing", "MegaflyJet", "SnailMail", "HoneyPool", "SummerLowrider", "AstralMantaRay",
+        "FrutigerFloatie", "LeapingDolphin", "AquaticDaydreamer", "SubmarineRide", "EncapsulatedBubble",
+        "APose", "BoogieDown", "BringItAround", "Catjam", "CompanyMan", "Fazbore",
+        "FlashingLights", "Kickback", "LineDance", "LunarParty", "Mashle", "Moonwalk",
+        "Nizmoo", "ParkerPride", "PawsClaws", "Popipopi", "Robot", "RushinAround",
+        "SeeTinh", "SeriousMarch", "Smile", "SpookyTime", "StarPower", "TPose",
+        "Banger", "GalacticBound", "Outlaw", "Writhing", "Popular", "SightlessDance",
+        "Addendum", "Aerobics", "Beg", "BoldMarch", "Breakdown", "BumperKart",
+        "California", "Caramelldansen", "Carlton", "Catdown", "Clap", "ClubDance",
+        "Conga", "Crabby", "CrouchDance", "Distraction", "Epicaricacy", "Facepalm",
+        "Flexing", "Freestyle", "Gmod", "GoofyStride", "Gyrating", "Heaventaker",
+        "Hired", "Infectious", "LittleJiggy", "Nostalgia", "PBJT", "PonPon",
+        "Rambunctious", "RussianDance", "Sit", "Sleep", "Smug", "Stride",
+        "SwagWalk", "TexasStyle", "ZenSerenity", "FrightFunk", "PumpItUp", "Reanimated",
+        "Thriller", "WerewolfHowl", "ChristmasBoogie", "Marching", "Nutcracker", "HeadlessBaller",
+        "ZombieStride", "IrishJig", "ToyTrainRide", "MariachiBand", "AuspiciousWell", "ClamClamor",
+        "ClassicDance", "ClassicStride", "FastFoodDelight", "PotionMash", "AstroSlide", "ShellHermit",
+        "Boneless", "CatDance", "Gangnam", "Griddy", "LDance", "Macarena",
+        "RockefellerStreet", "ShubaDance", "SolarBike", "SolarConqueror", "SolarSlayer", "Twist",
+        "Wess", "M3GANDance", "RobotM3GAN",
+    }
+
+    local emoteListPanel
+    local emoteListScroll
+
+    AllDesign.Button(page, "List of emotes", "List of emotes", function()
+        if not emoteListPanel or not emoteListPanel.Parent then return end
+        emoteListPanel.Visible = not emoteListPanel.Visible
+        if emoteListPanel.Visible and emoteListScroll then
+            emoteListScroll.CanvasPosition = Vector2.new(0, 0)
+        end
+    end, false)
+
+    emoteListPanel = AllDesign.Card(page, "PCEmoteListPanel", 220, 0.7)
+    emoteListPanel.Visible = false
+
+    emoteListScroll = YYKitMake("ScrollingFrame")
+    emoteListScroll.Name = "PCEmoteListScroll"
+    emoteListScroll.Parent = emoteListPanel
+    emoteListScroll.Position = UDim2.new(0, 4, 0, 4)
+    emoteListScroll.Size = UDim2.new(1, -8, 1, -8)
+    emoteListScroll.BackgroundTransparency = 1
+    emoteListScroll.BorderSizePixel = 0
+    emoteListScroll.ScrollBarThickness = 4
+    emoteListScroll.ScrollBarImageColor3 = GetAvatarPalette().Accent
+    emoteListPanel:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+        emoteListScroll.ScrollBarImageColor3 = GetAvatarPalette().Accent
+    end)
+    emoteListScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    emoteListScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    emoteListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    emoteListScroll.ZIndex = 11
+    local emoteListLayout = YYKitMake("UIListLayout")
+    emoteListLayout.Padding = UDim.new(0, 2)
+    emoteListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    emoteListLayout.Parent = emoteListScroll
+
+    local emoteRowPalette = GetAvatarPalette()
+    for idx, emoteListName in ipairs(EMOTE_LIST_NAMES) do
+        local row = YYKitMake("TextButton")
+        row.Name = "EmoteListItem_" .. emoteListName
+        row.Parent = emoteListScroll
+        row.LayoutOrder = idx
+        row.Size = UDim2.new(1, -8, 0, 30)
+        row.BackgroundColor3 = emoteRowPalette.Accent
+        row.BackgroundTransparency = 1
+        row.BorderSizePixel = 0
+        row.AutoButtonColor = false
+        row.Font = Enum.Font.GothamMedium
+        row.Text = emoteListName
+        row.TextColor3 = emoteRowPalette.Text
+        row.TextSize = 13
+        row.TextXAlignment = Enum.TextXAlignment.Left
+        row.ZIndex = 12
+        row:SetAttribute("ThemeRole", "Accent")
+        row:SetAttribute("ThemeTextRole", "Text")
+        local rowPadding = YYKitMake("UIPadding")
+        rowPadding.PaddingLeft = UDim.new(0, 12)
+        rowPadding.Parent = row
+        local rowCorner = YYKitMake("UICorner")
+        rowCorner.CornerRadius = UDim.new(0, 8)
+        rowCorner.Parent = row
+        row.MouseEnter:Connect(function() row.BackgroundTransparency = 0.78 end)
+        row.MouseLeave:Connect(function() row.BackgroundTransparency = 1 end)
+        row.MouseButton1Click:Connect(function()
+            sourceEmoteName = emoteListName
+            sourceEmoteInput.Text = emoteListName
+            emoteListPanel.Visible = false
+            applyVisualEmote()
+        end)
+    end
+    -- Primero en Items.Registry, como Unlock All: el ModuleScript del emote (categoría "Emotes"), con el nombre exacto
+    -- o sin espacios ni mayúsculas. Antes se buscaba el primer objeto con ese nombre en TODO ReplicatedStorage y
+    -- podía agarrar otra cosa que se llamara igual (por ejemplo "Robot", "Tank" o "Sit"). Si no está, se usa esa búsqueda.
+    local emoteIndex = nil
+    local function emoteKey(text) return string.lower((tostring(text or ""):gsub("%s+", ""))) end
+    local function findEmoteInRegistry(name)
+        if emoteIndex == nil then
+            emoteIndex = false
+            pcall(function()
+                local registry = require(game:GetService("ReplicatedStorage"):WaitForChild("Items", 10):WaitForChild("Registry", 10))
+                local index, n = { exact = {}, loose = {} }, 0
+                for _, entry in pairs(registry.GetAll()) do
+                    n = n + 1
+                    if n % 200 == 0 then task.wait() end
+                    local module = entry.Module
+                    if module and type(entry.Categories) == "table" and table.find(entry.Categories, "Emotes") then
+                        if index.exact[module.Name] == nil then index.exact[module.Name] = module end
+                        local key = emoteKey(module.Name)
+                        if index.loose[key] == nil then index.loose[key] = module end
+                    end
+                end
+                emoteIndex = index
+            end)
+        end
+        if not emoteIndex then return nil end
+        return emoteIndex.exact[name] or emoteIndex.loose[emoteKey(name)]
+    end
+    function findEmoteFolder(name)
+        local rep = game:GetService("ReplicatedStorage")
+        local cleanName = trimName(name)
+        if cleanName == "" then return nil end
+        local fromRegistry = findEmoteInRegistry(cleanName)
+        if fromRegistry then return fromRegistry end
+        local folder = rep:FindFirstChild(cleanName, true)
+        if folder then return folder end
+        local compactName = cleanName:gsub("%s+", "")
+        if compactName ~= cleanName then
+            folder = rep:FindFirstChild(compactName, true)
+        end
+        return folder
+    end
+
+    function applyVisualEmote()
+        local targetName = trimName(targetEmoteName)
+        local sourceName = trimName(sourceEmoteName)
+        if targetName == "" or sourceName == "" then
+            setStatus("Faltan los dos nombres de emote.", Color3.fromRGB(255, 185, 115))
+            return
+        end
+        local targetFolder = findEmoteFolder(targetName)
+        local sourceFolder = findEmoteFolder(sourceName)
+        if not targetFolder then
+            setStatus("No se encontró el emote actual: " .. targetName, Color3.fromRGB(255, 125, 125))
+            return
+        end
+        if not sourceFolder then
+            setStatus("No se encontró el emote visual: " .. sourceName, Color3.fromRGB(255, 125, 125))
+            return
+        end
+        if targetFolder == sourceFolder then
+            setStatus("El emote actual y el visual deben ser diferentes.", Color3.fromRGB(255, 185, 115))
+            return
+        end
+        local clones = {}
+        for _, item in ipairs(sourceFolder:GetChildren()) do
+            local ok, clonedItem = pcall(function() return item:Clone() end)
+            if not ok or not clonedItem then
+                for _, pending in ipairs(clones) do pcall(function() pending:Destroy() end) end
+                setStatus("No se pudo preparar el emote visual.", Color3.fromRGB(255, 125, 125))
+                return
+            end
+            table.insert(clones, clonedItem)
+        end
+        for _, item in ipairs(targetFolder:GetChildren()) do pcall(function() item:Destroy() end) end
+        for _, clonedItem in ipairs(clones) do clonedItem.Parent = targetFolder end
+        pcall(function()
+            if targetFolder:IsA("ModuleScript") and sourceFolder:IsA("ModuleScript") then
+                local rawSound, soundFrom = getEmoteSoundRaw(sourceFolder.Name, sourceFolder)
+                if rawSound ~= nil and setEmoteSoundRaw(targetFolder, rawSound) then
+                    print("🔊 PC VISUAL EMOTE sonido (" .. tostring(soundFrom) .. "): " .. targetName .. " ← " .. sourceName)
+                end
+            end
+        end)
+        setStatus("Aplicado: " .. targetName .. " → " .. sourceName, Color3.fromRGB(150, 255, 190))
+        print("✅ PC VISUAL EMOTE: " .. targetName .. " → " .. sourceName)
+    end
+
+    AllDesign.Button(page, "APLICAR EMOTE VISUAL", "APPLY VISUAL EMOTE", applyVisualEmote, true)
+    statusLabel = AllDesign.Status(page, "Listo para aplicar un cambio visual.", "Ready to apply a visual change.")
+    TabEmote:ResetContentContainer()
+
+    -- Orden de la página según el orden de creación (mismo ajuste que la pestaña All, por la mezcla de elementos)
+    for index, child in ipairs(page:GetChildren()) do
+        if child:IsA("GuiObject") then
+            child.LayoutOrder = index
+        end
+    end
+    UI.PCEmoteChanger = true
+    updateEmoteCarouselHeight(page)
+    return page
+end
+
+getgenv().YYIsPCEmotePlatform = function()
+    local detector = UI and UI.DetectPlatformType
+    if type(detector) == "function" then
+        local ok, result = pcall(detector)
+        if ok then return result == "PC" end
+    end
+    local isPC = false
+    pcall(function()
+        local userInputService = game:GetService("UserInputService")
+        local preferredInput = userInputService.PreferredInput
+        if preferredInput == Enum.PreferredInput.KeyboardAndMouse then
+            isPC = true
+            return
+        elseif preferredInput == Enum.PreferredInput.Touch then
+            return
+        end
+        local hasKeyboard = userInputService.KeyboardEnabled
+        local hasMouse = userInputService.MouseEnabled
+        local hasTouch = userInputService.TouchEnabled
+        if hasKeyboard and hasMouse and not hasTouch then
+            isPC = true
+            return
+        end
+        local camera = workspace.CurrentCamera
+        local viewportWidth = camera and camera.ViewportSize.X or 0
+        isPC = viewportWidth >= 1080
+    end)
+    return isPC
+end
+
+getgenv().YYBuildMobileEmoteChanger = function()
+    EmoteState.enabled = true
+    local page = EmotePages.Mobile
+    if page and page.Parent then
+        return page
+    end
+
+    page = makeEmoteCarouselPage("MobileEmoteCarouselContent")
+    EmotePages.Mobile = page
+    TabEmote:SetContentContainer(page)
+    trackEmoteInstance(TabEmote:CreateLabel("Emotes", "Emotes", 16))
+    EmoteMobileGridController = TabEmote:CreateImageGrid(nil, nil, EmoteGridItems, function(item, index, isSelected)
+        if isSelected then
+            EmoteState.emoteIdx = emoteIndexByKey[item.emoteKey]
+        else
+            EmoteState.emoteIdx = nil
+            cleanupActiveEmote()
+        end
+    end, true)
+    TabEmote:ResetContentContainer()
+    updateEmoteCarouselHeight(page)
+    return page
+end
+
+local emoteContentMode = nil
+
+local function setEmoteContentMode(mode, direction)
+    if EmoteCarouselAnimating then return end
+    local newPage = EmotePages[mode]
+    if not newPage or not newPage.Parent then return end
+
+    local oldPage = EmoteActivePage
+    if oldPage == newPage and emoteContentMode == mode then
+        return
+    end
+
+    emoteContentMode = mode
+    EmoteState.enabled = mode == "Mobile"
+    if mode == "PC" then
+        clearMobileEmoteSelection()
+    end
+
+    updateEmoteCarouselHeight(newPage)
+    if not oldPage or not oldPage.Parent then
+        newPage.Position = UDim2.new(0, 0, 0, 0)
+        EmoteActivePage = newPage
+        return
+    end
+
+    local incomingStart = direction and direction > 0 and 1 or -1
+    local outgoingEnd = direction and direction > 0 and -1 or 1
+    newPage.Position = UDim2.new(incomingStart, 0, 0, 0)
+    EmoteCarouselAnimating = true
+
+    KeyTweenService:Create(oldPage, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Position = UDim2.new(outgoingEnd, 0, 0, 0)
+    }):Play()
+
+    local tween = KeyTweenService:Create(newPage, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Position = UDim2.new(0, 0, 0, 0)
+    })
+    tween:Play()
+    EmoteActivePage = newPage
+    tween.Completed:Connect(function()
+        EmoteCarouselAnimating = false
+    end)
+end
+
+clearEmotePages()
+local initialPC = getgenv().YYIsPCEmotePlatform()
+getgenv().YYBuildPCEmoteChanger()
+getgenv().YYBuildMobileEmoteChanger()
+setEmoteContentMode(initialPC and "PC" or "Mobile")
+
+UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch
+        and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    if UserInputService:GetFocusedTextBox() then return end
+    local page = TabEmote.Page
+    if not page.Visible then return end
+    local pos = input.Position
+    local ap, as = page.AbsolutePosition, page.AbsoluteSize
+    if pos.X < ap.X or pos.X > ap.X + as.X or pos.Y < ap.Y or pos.Y > ap.Y + as.Y then return end
+    EmoteCarouselSwipe.input = input
+    EmoteCarouselSwipe.start = input.Position
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input ~= EmoteCarouselSwipe.input or not EmoteCarouselSwipe.start then return end
+    local delta = input.Position - EmoteCarouselSwipe.start
+    EmoteCarouselSwipe.input = nil
+    EmoteCarouselSwipe.start = nil
+    if math.abs(delta.X) < EmoteCarouselSwipe.threshold
+        or math.abs(delta.X) <= math.abs(delta.Y) * 1.20
+        or UserInputService:GetFocusedTextBox() then return end
+
+    local direction = delta.X < 0 and 1 or -1
+    local nextMode = delta.X < 0 and "PC" or "Mobile"
+    setEmoteContentMode(nextMode, direction)
+end)
+
+end
+
+setupEmoteCarousel()
+
+print("✓ EMOTE: Tab completed")
+
+print("\n✓ OK: INTERFACE FULLY CONFIGURED")
+
+print("\nLoading movement functions...")
+
+function applyTeleportWalk()
+    if not Config.EnableTeleportWalk and not Config.EnableTrimpTeleport then return end
+    
+    local char = LocalPlayer.Character
+    if not char or not char.PrimaryPart then return end
+    
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
+    
+    if hum.MoveDirection.Magnitude > 0 then
+        pcall(function()
+            char:TranslateBy(hum.MoveDirection * Config.TeleportMovementSpeed * 0.1)
+        end)
+    end
+end
+
+function applyEnhancedJump()
+    if not Config.EnableEnhancedJump then return end
+    
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("Humanoid") then return end
+    
+    local hum = char.Humanoid
+    if hum.Health <= 0 then return end
+    
+    if hum:GetState() ~= Enum.HumanoidStateType.Jumping then
+        pcall(function()
+            hum.JumpPower = Config.JumpHeight
+            hum.UseJumpPower = true
+        end)
+    end
+end
+
+function applyAutoJump()
+    if not Config.AutoJump then return end
+
+    local now = tick()
+    if now < autoJumpNextTime then return end
+
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
+
+    -- v97 (un jugador: "el auto salto no funciona"): Evade salta con su propio sistema (Movement:AttemptJump, que
+    -- mira DataRegistry "Grounded"; dump 24/11). Antes esto solo saltaba si el Humanoid estaba en estado Running y
+    -- forzaba Jumping a mano, sin la altura de salto del juego. Ahora usa el salto del juego cuando estás en el piso;
+    -- si no se puede cargar (p. ej. Solara), queda la forma vieja.
+    local mv, grounded = nil, nil
+    pcall(function()
+        if YYAutoJumpCS == nil then
+            -- en Solara no se cargan módulos del juego (ver bug de velocidad 0): queda la forma vieja
+            local solara = false
+            pcall(function() solara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil end)
+            YYAutoJumpCS = false -- si el require falla, no se reintenta en cada frame
+            if not solara then YYAutoJumpCS = require(ReplicatedStorage.Services.Asset.CharacterService) or false end
+        end
+        local cd = YYAutoJumpCS and YYAutoJumpCS:GetCharacterFromPlayer(LocalPlayer)
+        mv = cd and cd.Movement
+        if mv and mv.DataRegistry then grounded = mv.DataRegistry:Get("Grounded") end
+    end)
+    local jumpsPerSecond = math.clamp(tonumber(Config.AutoJumpSpeed) or 1.5, 0.5, 8)
+    -- v98: corriendo normal se usa la forma de siempre (con el salto de la v97 un jugador notó los saltos más
+    -- débiles con Front Jump); el salto del juego queda solo para cuando la forma vieja no puede (ej. haciendo emote)
+    if hum:GetState() ~= Enum.HumanoidStateType.Running and type(mv) == "table" and type(mv.AttemptJump) == "function" then
+        if grounded == true then
+            if pcall(mv.AttemptJump, mv) then
+                autoJumpNextTime = now + (1 / jumpsPerSecond)
+            end
+        end
+        return
+    end
+
+    if hum:GetState() == Enum.HumanoidStateType.Running then
+        pcall(function()
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+            autoJumpNextTime = now + (1 / jumpsPerSecond)
+        end)
+    else
+        autoJumpNextTime = math.min(autoJumpNextTime, now)
+    end
+end
+
+local crouchToggleFn  = nil
+local crouchResolving = false
+
+local function resolveCrouchToggleAsync()
+    if crouchToggleFn or crouchResolving then return end
+    crouchResolving = true
+
+    task.spawn(function()
+        local ok, btn = pcall(function()
+            return LocalPlayer.PlayerGui
+                :WaitForChild("Game",        5)
+                :WaitForChild("HUD",         5)
+                :WaitForChild("Mobile",      5)
+                :WaitForChild("Right",       5)
+                :WaitForChild("Mobile",      5)
+                :WaitForChild("CrouchButton",5)
+        end)
+
+        if ok and btn then
+            local conns = getconnections(btn.Activated)
+            if not conns or #conns == 0 then
+                conns = getconnections(btn.MouseButton1Click)
+            end
+
+            if conns and #conns > 0 and conns[1].Function then
+                crouchToggleFn = conns[1].Function
+                print("✓ Auto Crouch: CrouchButton resuelto correctamente")
+            else
+                warn("[AutoCrouch] sin conexiones accesibles en CrouchButton")
+            end
+        else
+            warn("[AutoCrouch] CrouchButton no encontrado")
+        end
+
+        crouchResolving = false
+    end)
+end
+
+function applyAutoCrouch()
+    if not Config.AutoCrouch then return end
+
+    local dara = getgenv().YY_DaraMovement
+    -- v98 (pedido de un jugador): "Agachar sin pausa (360)" se saltea la pausa que corta el agachado al saltar
+    if not Config.AutoCrouchNoPause and dara and type(dara.ShouldPauseCrouch) == "function" then
+        local ok, paused = pcall(dara.ShouldPauseCrouch)
+        if ok and paused then return end
+    end
+
+    if not crouchToggleFn then
+        resolveCrouchToggleAsync()
+        return
+    end
+
+    local now = tick()
+    if now < autoCrouchNextTime then return end
+
+    local ok = pcall(crouchToggleFn)
+    if ok then
+        local togglesPerSecond = math.clamp(tonumber(Config.AutoCrouchSpeed) or 1.5, 0.5, 100)
+        autoCrouchNextTime = now + (1 / togglesPerSecond)
+    end
+end
+
+-- Saltos en Capas (Dara Hub): Jump Cap enviado por ModifyMovement (reemplaza el escaneo con getgc de MoveStats)
+do -- bloque de locales: libera 6 variables locales del script principal
+local LAYER_JUMPS_DEFAULT_CAP = 1    -- dara: defaultMovementValues.JumpCap
+local layerJumpsActive = false
+local layerJumpsWarned = false
+local layerJumpsRespawnToken = 0
+
+-- dara: MovementValueSet (el Tag del personaje se lee en cada llamada para no quedar viejo tras respawn)
+local function layerJumpsSend(value)
+    if not firesignal then return false end
+    local character = LocalPlayer.Character
+    local tag = character and character:GetAttribute("Tag")
+    if not tag then return false end
+    return (pcall(function()
+        firesignal(YYGetRemote("Character", "CharacterTask").OnClientEvent, tag, "ModifyMovement", { "JumpCap", value })

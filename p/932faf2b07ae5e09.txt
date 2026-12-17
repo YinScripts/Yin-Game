@@ -1,0 +1,542 @@
+        if r and r:IsA("BasePart") then return r end
+        local best, vol = nil, -1
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BasePart") then
+                local v = d.Size.X * d.Size.Y * d.Size.Z
+                if v > vol then best, vol = d, v end
+            end
+        end
+        return best
+    end
+    -- el juego guarda los Motor6D en una carpeta "Joints" al cachear el rig: se devuelven a su lugar
+    local function restoreJoints(model)
+        local joints = model:FindFirstChild("Joints")
+        if not joints then return end
+        for _, j in ipairs(joints:GetChildren()) do
+            if j:IsA("Motor6D") and j.Part0 and j.Part1 and j.Part1:IsDescendantOf(model) then j.Parent = j.Part1 end
+        end
+        joints:Destroy()
+    end
+    local function sanitize(model)
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BaseScript") then
+                d:Destroy()
+            elseif d:IsA("Sound") then
+                d.Playing = false
+                d.Volume = 0
+            elseif d:IsA("BasePart") then
+                d.CanCollide, d.CanTouch, d.CanQuery, d.Massless = false, false, false, true
+            end
+        end
+    end
+    -- con animación: solo la raíz anclada (un Motor6D no mueve piezas ancladas); sin animación: todo anclado
+    local function anchorMode(e, animating)
+        local model = e.model
+        if not animating then
+            for _, d in ipairs(model:GetDescendants()) do
+                if d:IsA("BasePart") then d.Anchored = true end
+            end
+            return
+        end
+        local root = getRoot(model)
+        if not root then return end
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BasePart") then d.Anchored = false end
+        end
+        root.Anchored = true
+        local connected = {}
+        local ok, parts = pcall(function() return root:GetConnectedParts(true) end)
+        if ok and parts then for _, p in ipairs(parts) do connected[p] = true end end
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BasePart") and d ~= root and not connected[d] then d.Anchored = true end
+        end
+    end
+    local function categorize(name)
+        local n = name:lower()
+        if n:find("sprint", 1, true) or n:find("run", 1, true) then return "Run" end
+        if n:find("walk", 1, true) or n:find("move", 1, true) then return "Walk" end
+        if n:find("idle", 1, true) or n == "default" then return "Idle" end
+        return nil
+    end
+    local function stopAnims(e)
+        for _, t in pairs(e.anims) do pcall(function() t:Stop(0) end) end
+        e.anims, e.track = {}, nil
+    end
+    local function setupAnim(e)
+        stopAnims(e)
+        local ctl = e.model:FindFirstChildOfClass("Humanoid") or e.model:FindFirstChildOfClass("AnimationController")
+        if not ctl then return false end
+        local animator = ctl:FindFirstChildOfClass("Animator") or Instance.new("Animator", ctl)
+        local found = {}
+        for _, d in ipairs(e.model:GetDescendants()) do
+            if d:IsA("Animation") and d.AnimationId ~= "" then
+                local cat = categorize(d.Name)
+                if cat and not found[cat] then found[cat] = d end
+            end
+        end
+        local any = false
+        for cat, anim in pairs(found) do
+            local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
+            if ok and track then
+                track.Looped = true
+                e.anims[cat] = track
+                any = true
+            end
+        end
+        return any
+    end
+    local function updateAnim(e, speed)
+        if not e.animOn then return end
+        local a = e.anims
+        local want = speed <= 0.2 and "Idle" or (speed <= 24 and "Walk" or "Run")
+        local track = a[want] or (want == "Run" and a.Walk) or (want == "Walk" and (a.Run or a.Idle)) or a.Idle or a.Walk or a.Run
+        if not track then return end
+        if e.track ~= track then
+            if e.track then pcall(function() e.track:Stop(0.3) end) end
+            pcall(function() track:Play(0.3) end)
+            e.track = track
+        end
+        if want ~= "Idle" then pcall(function() track:AdjustSpeed(math.clamp(speed / 16, 0.6, 2.5)) end) end
+    end
+    local function setAnimOn(e, on)
+        if on then
+            restoreJoints(e.model)
+            anchorMode(e, true)
+            e.animOn = setupAnim(e)
+            if not e.animOn then anchorMode(e, false) else updateAnim(e, 0) end
+        else
+            stopAnims(e)
+            e.animOn = false
+            anchorMode(e, false)
+        end
+    end
+    -- sonidos: ids del ModuleScript "Voicelines" de cada bot (Idle en bucle, Attack al alcanzarte)
+    local voiceCache = {}
+    local function loadVoices(name)
+        if voiceCache[name] then return voiceCache[name] end
+        local result = { idle = nil, attack = {} }
+        local npc = NPCS:FindFirstChild(name)
+        local mod = npc and npc:FindFirstChild("Voicelines", true)
+        if mod and mod:IsA("ModuleScript") then
+            local ok, data = pcall(require, mod)
+            if ok and type(data) == "table" then
+                if type(data.Idle) == "number" and data.Idle > 0 then result.idle = data.Idle end
+                if type(data.Attack) == "table" then
+                    for _, id in ipairs(data.Attack) do
+                        if type(id) == "number" and id > 0 then result.attack[#result.attack + 1] = id end
+                    end
+                end
+            end
+        end
+        voiceCache[name] = result
+        return result
+    end
+    local function newSound(parent, id, looped)
+        local s = Instance.new("Sound")
+        s.SoundId = "rbxassetid://" .. id
+        s.Volume = 0.6
+        s.Looped = looped
+        s.RollOffMaxDistance = 120
+        s.Parent = parent
+        return s
+    end
+    local function setupSound(e)
+        local voices = loadVoices(e.name)
+        local root = e.model.Parent and getRoot(e.model)
+        if not root then return end
+        e.voices = voices
+        if voices.idle then
+            e.idleSound = newSound(root, voices.idle, true)
+            if B.Sound then e.idleSound:Play() end
+        end
+    end
+    local function playVoice(e)
+        local v = e.voices
+        if not (B.Sound and v and #v.attack > 0) then return end
+        local now = os.clock()
+        if now - (e.lastVoice or 0) < 1.3 then return end
+        local root = getRoot(e.model)
+        if not root then return end
+        e.lastVoice = now
+        local s = newSound(root, v.attack[math.random(#v.attack)], false)
+        s.Ended:Connect(function() s:Destroy() end)
+        Debris:AddItem(s, 30)
+        s:Play()
+    end
+    local function applySoundState()
+        for _, e in ipairs(B.Spawned) do
+            local s = e.idleSound
+            if s and s.Parent then if B.Sound then s:Play() else s:Stop() end end
+        end
+    end
+
+    local function spawnBot(name, cf)
+        local npc = NPCS and NPCS:FindFirstChild(name)
+        local template = npc and getTemplate(npc)
+        if not template then log("Sin modelo:", name) return nil end
+        local ok, model = pcall(function() return template:Clone() end)
+        if not ok or not model then log("No se pudo clonar", name) return nil end
+        model.Name = name
+        restoreJoints(model)
+        sanitize(model)
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if hum then
+            pcall(function()
+                hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                hum.EvaluateStateMachine = false
+                hum.PlatformStand = true
+            end)
+        end
+        model.Parent = container
+        local e = { model = model, name = name, ai = B.AI, speed = B.Speed, animOn = false, anims = {}, lastHit = 0,
+            footOffset = 0, radius = 2, height = 5, dir = nil, nextSteer = 0, stuckT = 0, lastPos = nil,
+            path = nil, pathIdx = 0, nextPath = 0, vel = Vector3.zero }
+        anchorMode(e, false)
+        if B.Scale ~= 1 and B.Scale > 0 then pcall(function() model:ScaleTo(B.Scale) end) end
+        local pos = cf.Position
+        pcall(function() model:PivotTo(CFrame.new(pos) * cf.Rotation) end)
+        local okBB, bbCF, bbSize = pcall(function() return model:GetBoundingBox() end)
+        if okBB and bbCF then
+            local bottom = bbCF.Position.Y - bbSize.Y / 2
+            pcall(function() model:PivotTo(model:GetPivot() + Vector3.new(0, pos.Y - bottom, 0)) end)
+            e.height = bbSize.Y
+            e.radius = math.max(bbSize.X, bbSize.Z) / 2
+        end
+        e.footOffset = model:GetPivot().Position.Y - pos.Y
+        B.Spawned[#B.Spawned + 1] = e
+        task.spawn(setupSound, e)
+        if B.Anim then setAnimOn(e, true) end
+        log("Invocado:", name)
+        if B.Refresh then B.Refresh() end
+        return e
+    end
+    local function removeEntry(e)
+        stopAnims(e)
+        pcall(function() e.model:Destroy() end)
+        for i, x in ipairs(B.Spawned) do
+            if x == e then table.remove(B.Spawned, i) break end
+        end
+        if B.Refresh then B.Refresh() end
+    end
+    local function clearAll()
+        for _, e in ipairs(B.Spawned) do
+            stopAnims(e)
+            pcall(function() e.model:Destroy() end)
+        end
+        table.clear(B.Spawned)
+        if B.Refresh then B.Refresh() end
+        log("Bots quitados")
+    end
+    local function spawnInFront(name)
+        local hrp, cam = getHRP(), workspace.CurrentCamera
+        if not (hrp and cam) then log("No hay personaje") return end
+        local look = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+        look = look.Magnitude > 0.01 and look.Unit or hrp.CFrame.LookVector
+        local target = groundPos(hrp.Position + look * 14)
+        spawnBot(name, CFrame.lookAt(target, Vector3.new(hrp.Position.X, target.Y, hrp.Position.Z)))
+    end
+    local function spawnAround(name)
+        local hrp = getHRP()
+        if not hrp then log("No hay personaje") return end
+        local a = math.random() * math.pi * 2
+        local target = groundPos(hrp.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * 40)
+        spawnBot(name, CFrame.lookAt(target, Vector3.new(hrp.Position.X, target.Y, hrp.Position.Z)))
+    end
+
+    -- daño visual: flash rojo + sacudida (y "Matar" experimental: Health = 0 en tu personaje, sin verificar)
+    local function onVisualHit(e)
+        B.Hits = B.Hits + 1
+        B.ShakeUntil = os.clock() + 0.3
+        if B.Flash then
+            B.Flash.BackgroundTransparency = 0.55
+            TweenService:Create(B.Flash, TweenInfo.new(0.5), { BackgroundTransparency = 1 }):Play()
+        end
+        if B.Refresh then B.Refresh(true) end
+        if B.Kill then
+            B.KillHits = B.KillHits + 1
+            if B.KillHits > 2 then
+                B.KillHits = 0
+                local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum then pcall(function() hum.Health = 0 end) end
+                log("Matar: Health = 0 (experimental)")
+            end
+        end
+    end
+
+    -- persecución: sensores en 16 direcciones; si se traba 1 s, pide una ruta de Pathfinding y la sigue
+    local function computePath(e, from, to)
+        e.nextPath = os.clock() + 1.5
+        task.spawn(function()
+            local path = PathfindingService:CreatePath({ AgentRadius = math.clamp(e.radius, 1.5, 6), AgentHeight = math.clamp(e.height, 4, 20), AgentCanJump = false })
+            local ok = pcall(function() path:ComputeAsync(from, to) end)
+            if ok and path.Status == Enum.PathStatus.Success then
+                e.path, e.pathIdx = path:GetWaypoints(), 2
+            end
+        end)
+    end
+    local function moveAI(e, dt, hrp)
+        local pivot = e.model:GetPivot()
+        local p = pivot.Position
+        local feet = Vector3.new(p.X, p.Y - e.footOffset, p.Z)
+        local target = hrp.Position
+        -- siguiendo una ruta: el objetivo es el próximo punto
+        if e.path and e.path[e.pathIdx] then
+            local wp = e.path[e.pathIdx].Position
+            if (Vector3.new(wp.X - feet.X, 0, wp.Z - feet.Z)).Magnitude < 3 then e.pathIdx = e.pathIdx + 1 end
+            if e.path[e.pathIdx] then target = e.path[e.pathIdx].Position else e.path = nil end
+        end
+        local flat = Vector3.new(target.X - p.X, 0, target.Z - p.Z)
+        local distToPlayer = Vector3.new(hrp.Position.X - p.X, 0, hrp.Position.Z - p.Z).Magnitude
+        local stopDist = 2 + e.radius * 0.5
+        local curSpeed, np = 0, p
+        local face = flat.Magnitude > 0.01 and flat.Unit or pivot.LookVector
+        if distToPlayer > stopDist and e.speed > 0 and flat.Magnitude > 0.01 then
+            local want = flat.Unit
+            if os.clock() >= e.nextSteer then
+                e.nextSteer = os.clock() + 0.08
+                local origin = Vector3.new(p.X, feet.Y + math.min(e.height * 0.6, 4), p.Z)
+                e.dir = YYContextSteer(origin, want, rayParams(), math.max(6, e.speed * 0.45 + e.radius), e.dir, math.min(e.height * 0.45, 2.5))
+            end
+            local use = e.dir or want
+            local step = math.min(e.speed * dt, distToPlayer - stopDist)
+            np = p + use * step
+            curSpeed = e.speed
+            face = use
+            -- atasco: casi no avanza aunque quiere -> ruta
+            e.stuckT = ((e.lastPos and (p - e.lastPos).Magnitude < e.speed * dt * 0.3) and (e.stuckT + dt)) or 0
+            if e.stuckT > 1 and os.clock() > e.nextPath then computePath(e, feet, hrp.Position) e.stuckT = 0 end
+        end
+        e.lastPos = p
+        -- pegado al suelo
+        local hit = workspace:Raycast(Vector3.new(np.X, p.Y + 6, np.Z), Vector3.new(0, -80, 0), rayParams())
+        local y = np.Y
+        if hit then y = p.Y + (hit.Position.Y + e.footOffset - p.Y) * math.min(1, dt * 15) end
+        local newPos = Vector3.new(np.X, y, np.Z)
+        e.vel = (newPos - p) / math.max(dt, 1 / 240)
+        local look = CFrame.lookAt(newPos, newPos + Vector3.new(face.X, 0, face.Z))
+        pcall(function() e.model:PivotTo((CFrame.new(newPos) * pivot.Rotation):Lerp(look, math.min(1, dt * 10))) end)
+        updateAnim(e, curSpeed)
+        local dy = math.abs(hrp.Position.Y - p.Y)
+        if distToPlayer <= B.Range + e.radius and dy <= e.height + 5 then
+            playVoice(e)
+            if B.Damage and os.clock() - e.lastHit >= 0.6 then
+                e.lastHit = os.clock()
+                onVisualHit(e)
+            end
+        end
+    end
+
+    local function buildEngine()
+        if B.Built then return true end
+        NPCS = ReplicatedStorage:FindFirstChild("NPCs")
+        if not NPCS then warn("[Bots] No existe ReplicatedStorage.NPCs") return false end
+        container = Instance.new("Folder")
+        container.Name = "YY_BotSpawnVisual"
+        container.Parent = workspace
+        for _, npc in ipairs(NPCS:GetChildren()) do
+            if getTemplate(npc) then BOTS[#BOTS + 1] = npc.Name end
+        end
+        table.sort(BOTS, function(a, b) return a:lower() < b:lower() end)
+        B.Conns[#B.Conns + 1] = RunService.Heartbeat:Connect(function(dt)
+            local hrp = getHRP()
+            for i = #B.Spawned, 1, -1 do
+                local e = B.Spawned[i]
+                if not e.model or not e.model.Parent then
+                    stopAnims(e)
+                    table.remove(B.Spawned, i)
+                    if B.Refresh then B.Refresh() end
+                elseif e.ai and hrp then
+                    local ok = pcall(moveAI, e, dt, hrp)
+                    if not ok then e.ai = false end
+                else
+                    e.vel = Vector3.zero
+                    updateAnim(e, 0)
+                end
+            end
+        end)
+        B.Conns[#B.Conns + 1] = RunService.RenderStepped:Connect(function()
+            if os.clock() < B.ShakeUntil then
+                local cam = workspace.CurrentCamera
+                if cam then cam.CFrame = cam.CFrame * CFrame.Angles((math.random() - 0.5) * 0.03, (math.random() - 0.5) * 0.03, (math.random() - 0.5) * 0.02) end
+            end
+        end)
+        B.Conns[#B.Conns + 1] = UserInputService.InputBegan:Connect(function(input, processed)
+            if processed or not B.Armed or not B.Selected then return end
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            local loc = input.UserInputType == Enum.UserInputType.Touch and Vector2.new(input.Position.X, input.Position.Y) or UserInputService:GetMouseLocation()
+            local ray = input.UserInputType == Enum.UserInputType.Touch and cam:ScreenPointToRay(loc.X, loc.Y) or cam:ViewportPointToRay(loc.X, loc.Y)
+            local hit = workspace:Raycast(ray.Origin, ray.Direction * 2000, rayParams())
+            if not hit then return end
+            local hrp = getHRP()
+            local cf = hrp and CFrame.lookAt(hit.Position, Vector3.new(hrp.Position.X, hit.Position.Y, hrp.Position.Z)) or CFrame.new(hit.Position)
+            spawnBot(B.Selected, cf)
+        end)
+        B.Built = true
+        log(#BOTS .. " bots disponibles")
+        return true
+    end
+
+    -- ---------- ventana ----------
+    local function buildWindow()
+        -- la ventana la da la librería (YinYang.Kit.Window); acá solo se dice qué mostrar y qué hace cada botón
+        local K = YYKit()
+        if not (K and K.Window) then error("la librería UI no tiene el kit de ventanas (actualizala)") end
+        local W
+        W = K.Window({ Name = "YYBotSpawn", DisplayOrder = 95, IgnoreGuiInset = true, Width = 300, Height = 430,
+            Position = UDim2.new(1, -320, 0.5, -215), Title = scriptText("BOTS VISUALES", "VISUAL BOTS"), Count = true, Minimize = true,
+            Scroll = true, Flash = true, Radius = 16,
+            OnClose = function()
+                if B.Toggle and B.Toggle.SetValue then B.Toggle.SetValue(false) else W.Gui.Enabled = false end
+                return true
+            end })
+        B.Flash = W.Flash
+        B.Window = W.Frame
+        -- buscador + lista de bots
+        local search = W:Search(scriptText("Buscar bot...", "Search bot..."))
+        local grid = W:Grid({ Height = 120 })
+        local selLabel = W:Text(scriptText("Elegí un bot", "Pick a bot"))
+        local function refreshList()
+            local q = search.Text:lower()
+            local items = {}
+            for _, name in ipairs(BOTS) do
+                if q == "" or name:lower():find(q, 1, true) then items[#items + 1] = { Key = name, Text = name } end
+            end
+            grid:Set(items, B.Selected, function(name)
+                B.Selected = name
+                selLabel.Text = scriptText("Elegido: ", "Picked: ") .. name
+                refreshList()
+            end)
+        end
+        search:GetPropertyChangedSignal("Text"):Connect(refreshList)
+        local function needSel()
+            if not B.Selected then selLabel.Text = scriptText("Primero elegí un bot", "Pick a bot first") return false end
+            return true
+        end
+        W:Section(scriptText("INVOCAR", "SPAWN"))
+        local clickBtn
+        clickBtn = W:Buttons({
+            { Text = scriptText("Al frente", "In front"), Width = 1 / 3, Accent = true, OnClick = function() if needSel() then spawnInFront(B.Selected) end end },
+            { Text = scriptText("Alrededor", "Around"), Width = 1 / 3, OnClick = function() if needSel() then spawnAround(B.Selected) end end },
+            { Text = scriptText("Clic: no", "Click: off"), Width = 1 / 3, OnClick = function()
+                B.Armed = not B.Armed
+                clickBtn[3]:SetText(B.Armed and scriptText("Clic: sí", "Click: on") or scriptText("Clic: no", "Click: off"))
+                clickBtn[3]:SetOn(B.Armed)
+            end },
+        })
+        -- opciones (encendido/apagado)
+        W:Section(scriptText("OPCIONES", "OPTIONS"))
+        local function toggles(defs)
+            local row
+            local list = {}
+            for i, d in ipairs(defs) do
+                list[i] = { Text = scriptText(d[1], d[2]), Width = 1 / 3, Dim = d[3] ~= nil, OnClick = function()
+                    if d.Click then d.Click() return end
+                    B[d[3]] = not B[d[3]]
+                    row[i]:SetOn(B[d[3]] == true)
+                    if d.After then d.After() end
+                end }
+            end
+            row = W:Buttons(list)
+            for i, d in ipairs(defs) do if d[3] then row[i]:SetOn(B[d[3]] == true) end end
+            return row
+        end
+        toggles({ { "Persigue", "Chase", "AI" }, { "Anima", "Animate", "Anim" }, { "Sonido", "Sound", "Sound", After = applySoundState } })
+        local r3
+        r3 = toggles({ { "Daño visual", "Visual hit", "Damage" },
+            { "Matar (exp.)", "Kill (exp.)", "Kill", After = function()
+                B.KillHits = 0
+                if B.Kill and not B.Damage then B.Damage = true r3[1]:SetOn(true) end
+            end },
+            { "Quitar todo", "Clear all", nil, Click = clearAll } })
+        -- valores con - / +
+        local function stepper(es, en, key, step, minV, maxV, fmt)
+            local st
+            local function paint() st:SetValue(string.format(fmt or "%d", B[key])) end
+            st = W:Stepper(scriptText(es, en),
+                function() B[key] = math.clamp(B[key] - step, minV, maxV) paint() end,
+                function() B[key] = math.clamp(B[key] + step, minV, maxV) paint() end)
+            paint()
+        end
+        stepper("Velocidad", "Speed", "Speed", 4, 0, 200)
+        stepper("Escala", "Scale", "Scale", 0.25, 0.25, 6, "%.2f")
+        stepper("Alcance", "Reach", "Range", 1, 1, 40)
+        -- invocados
+        W:Section(scriptText("EN PANTALLA", "ON SCREEN"))
+        local inv = W:List()
+        local info = W:Text("", { Dim = true, Wrap = true, Height = 30, Size = 11 })
+        B.SetInfo = function(line) info.Text = line end
+        B.Refresh = function(onlyCount)
+            W:SetCount(tostring(#B.Spawned))
+            if onlyCount then
+                info.Text = scriptText("Golpes visuales: ", "Visual hits: ") .. B.Hits
+                return
+            end
+            inv:Clear()
+            for i, e in ipairs(B.Spawned) do
+                local ai, an
+                local buttons = inv:Add(e.name, {
+                    { Text = "X", Width = 26, OnClick = function() removeEntry(e) end },
+                    { Text = "", Width = 54, OnClick = function() e.ai = not e.ai ai:SetText(e.ai and scriptText("Sigue", "Chase") or scriptText("Quieto", "Still")) ai:SetOn(e.ai) end },
+                    { Text = "", Width = 46, OnClick = function() setAnimOn(e, not e.animOn) an:SetText(e.animOn and "Anim" or scriptText("Fijo", "Static")) end },
+                }, i)
+                ai, an = buttons[2], buttons[3]
+                ai:SetText(e.ai and scriptText("Sigue", "Chase") or scriptText("Quieto", "Still"))
+                ai:SetOn(e.ai)
+                an:SetText(e.animOn and "Anim" or scriptText("Fijo", "Static"))
+            end
+        end
+        refreshList()
+        B.Refresh()
+        B.SetInfo(scriptText(#BOTS .. " bots disponibles · solo visibles para vos", #BOTS .. " bots available · only visible to you"))
+        B.Gui = W.Gui
+    end
+
+    -- API para Yin IA y la consola (bots visuales como amenaza de práctica)
+    GENV.YY_BotSpawn = {
+        Spawn = function(name, cf)
+            if not buildEngine() then return nil end
+            local hrp = getHRP()
+            return spawnBot(name, cf or (hrp and CFrame.new(groundPos(hrp.Position + hrp.CFrame.LookVector * 14))) or CFrame.new())
+        end,
+        List = function() buildEngine() return BOTS end,
+        Entries = function() return B.Spawned end,
+        Clear = clearAll,
+        Log = B.Log,
+    }
+
+    YYPlace(TabExtra, 6.45)
+    B.Toggle = TabExtra:CreateFloatingToggle("Bots visuales", "Visual bots", false, function(enabled)
+        if enabled then
+            if not buildEngine() then
+                task.defer(function() if B.Toggle and B.Toggle.SetValue then B.Toggle.SetValue(false) end end)
+                return
+            end
+            if not B.Gui then
+                local ok, err = pcall(buildWindow)
+                if not ok then warn("[Bots] ventana: " .. tostring(err)) return end
+            end
+            B.Gui.Enabled = true
+        elseif B.Gui then
+            B.Gui.Enabled = false -- los bots siguen en pantalla; se quitan con "Quitar todo"
+        end
+    end)
+end
+pcall(setupBotSpawn)
+
+-- ===== YIN IA (v43): juega sola mientras estás AFK =====
+-- Cómo se mueve (verificado en el código de Evade):
+--   * "MoveDirection" sale de PlayerModule.ControlModule:GetMoveVector() y se pasa al mundo con "LookCFrame" =
+--     CameraService:GetCFrame(). La IA reemplaza SOLO ese GetMoveVector mientras está activa: Evade mueve al
+--     personaje con su propia física (aceleración, sprint, slide, trimp, animaciones), como si apretaras las teclas.
+--   * La cámara de Evade NO lee workspace.CurrentCamera: BaseCamera.GetCameraLookVector usa CameraService:GetCFrame()
+--     (CameraService.CameraCFrame). Por eso en v42 la cámara "se trababa": se giraba la cámara de Roblox y el juego la
+--     pisaba en el frame siguiente. Ahora se gira CameraService.CameraCFrame (y la cámara visible) y el giro queda.
+--   * En el aire Evade ignora "adelante" y solo usa el costado (MoveDirection.X): la IA mantiene la tecla hacia donde
+--     quiere ir y gira la cámara, que es el air-strafe real. (v42 empujaba de costado aunque estuviera en el piso si
+--     no detectaba el suelo: eso la hacía girar en círculos.)
+--   * Piso: atributo "Grounded" del personaje (lo usa el propio juego), si no DataRegistry, si no un rayo.
+--   * Salta con Movement:AttemptJump(). Revive con Events.Interact "Revive" (igual que Aura revivir). Bots = AI == true.
+-- Cerebro: huir > revivir > imitar a un jugador (opcional) > explorar. Sensores con ancho de personaje (Spherecast),
+-- detector de vueltas en círculo y rutas con Pathfinding suavizadas. (v45: sin toggles extra: todo activo; sin registro.)

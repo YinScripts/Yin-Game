@@ -1,0 +1,528 @@
+            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+            ElasticBehavior = Enum.ElasticBehavior.Never,
+        }, main)
+        padding(body, 10, 8, 10, 10)
+        vlist(body, 8)
+        local bodyBox = newBox(body)
+
+        local function lockScroll(locked)
+            pcall(function() body.ScrollingEnabled = not locked end)
+        end
+
+        local minimized = false
+        minBtn.Button.Activated:Connect(function()
+            minimized = not minimized
+            body.Visible = not minimized
+            minBtn:SetIcon(minimized and ICON.maximize or ICON.minus)
+            tween(main, 0.18, { Size = minimized and UDim2.new(0, 300, 0, 52) or FULL })
+        end)
+
+        -- tarjeta con titulo, icono y texto auxiliar a la derecha
+        local function section(titleEs, titleEn, iconId, hintEs, hintEn)
+            local card = new("Frame", {
+                LayoutOrder = nextIn(bodyBox), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0,
+                BackgroundColor3 = Theme.White, BackgroundTransparency = 0.95,
+            }, body)
+            corner(card, 12)
+            stroke(card, Theme.White, 0.9, 1)
+            padding(card, 10, 9, 10, 10)
+            vlist(card, 8)
+            local box = newBox(card)
+            local head = new("Frame", { LayoutOrder = nextIn(box), Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1 }, card)
+            icon(head, iconId, 14, Theme.Accent, { Position = UDim2.new(0, 7, 0.5, 0) })
+            tr(text(head, { Position = UDim2.fromOffset(22, 0), Size = UDim2.new(0.6, -22, 1, 0), Font = Enum.Font.GothamBold,
+                TextSize = 11, TextColor3 = Theme.Dim }), titleEs, titleEn)
+            if hintEs then
+                tr(text(head, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.new(0.4, 0, 1, 0),
+                    TextSize = 10, TextColor3 = Theme.Dim, TextXAlignment = Enum.TextXAlignment.Right }), hintEs, hintEn)
+            end
+            return box
+        end
+
+        -- ---------- estado ----------
+        local statusCard = new("Frame", {
+            LayoutOrder = nextIn(bodyBox), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.9,
+        }, body)
+        corner(statusCard, 12)
+        stroke(statusCard, Theme.Accent, 0.65, 1)
+        padding(statusCard, 10, 9, 10, 9)
+        icon(statusCard, ICON.info, 14, Theme.Accent, { AnchorPoint = Vector2.new(0, 0), Position = UDim2.fromOffset(0, 1) })
+        local statusLabel = text(statusCard, {
+            Position = UDim2.fromOffset(22, 0), Size = UDim2.new(1, -22, 0, 14), AutomaticSize = Enum.AutomaticSize.Y, TextSize = 11,
+            TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, Text = "Activa Seleccionar y toca un objeto del mapa",
+        })
+        local stEs, stEn = "Activa Seleccionar y toca un objeto del mapa", "Turn on Select and tap an object on the map"
+        Hooks.status = function(es, en)
+            stEs, stEn = es, en or es
+            pcall(function() statusLabel.Text = scriptText(stEs, stEn) end)
+        end
+        Relabel[#Relabel + 1] = function() statusLabel.Text = scriptText(stEs, stEn) end
+        Hooks.status(stEs, stEn)
+
+        -- ---------- objeto ----------
+        local function setPicking(on)
+            State.Picking = (on == true)
+            Ctl.Pick:SetOn(State.Picking)
+            Ctl.Pick:SetText(State.Picking and "Toca un objeto..." or "Seleccionar", State.Picking and "Tap an object..." or "Select")
+            if State.Picking then say("Toca un objeto del mapa...", "Tap an object on the map...") end
+        end
+        Hooks.pickOff = function() setPicking(false) end
+
+        local function removeSelected()
+            local e = State.Selected
+            if not e then say("No hay ninguna hitbox seleccionada", "No hitbox selected") return end
+            local name = e.Name
+            markDirty(e)
+            removeEntry(e, false)
+            say("Quitada: " .. name, "Removed: " .. name)
+        end
+        local function removeAll()
+            local n = #State.Entries
+            markDirty()
+            for i = #State.Entries, 1, -1 do
+                removeEntry(State.Entries[i], false)
+            end
+            State.Pending = {}
+            say("Quitadas " .. n .. " hitbox", "Removed " .. n .. " hitboxes")
+        end
+        local objBox = section("OBJETO", "OBJECT", ICON.pointer)
+        Ctl.Pick = buttonRow(objBox, {
+            { Es = "Seleccionar", En = "Select", Icon = ICON.pointer, Width = 1, OnClick = function() setPicking(not State.Picking) end },
+        }, 34)[1]
+        buttonRow(objBox, {
+            { Es = "Quitar", En = "Remove", Icon = ICON.trash, Width = 0.4, TextSize = 11, Style = "danger", OnClick = removeSelected },
+            { Es = "Quitar todas", En = "Remove all", Width = 0.6, TextSize = 11, Style = "dim", OnClick = removeAll },
+        }, 30)
+
+        -- ---------- slider propio ----------
+        -- cont = caja (newBox), o = {Text, Min, Max, Value, Step, Fmt, Rainbow, OnChange, LockScroll}
+        local function makeSlider(cont, o)
+            local row = new("Frame", { LayoutOrder = nextIn(cont), Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1 }, cont.Frame)
+            tr(text(row, { Size = UDim2.new(0.6, 0, 0, 14), TextSize = 11, TextColor3 = Theme.Dim }), o.Es, o.En)
+            local pill = new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, -1), Size = UDim2.fromOffset(52, 16),
+                BorderSizePixel = 0, BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45 }, row)
+            corner(pill, 8)
+            stroke(pill, Theme.White, 0.88, 1)
+            local valueLabel = text(pill, { Size = UDim2.fromScale(1, 1), Font = Enum.Font.GothamBold, TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Center, Text = "" })
+            local track
+            if o.Rainbow then
+                track = new("Frame", { Position = UDim2.fromOffset(0, 23), Size = UDim2.new(1, 0, 0, 7), BorderSizePixel = 0,
+                    BackgroundColor3 = Theme.White }, row)
+            else
+                track = new("Frame", { Position = UDim2.fromOffset(0, 23), Size = UDim2.new(1, 0, 0, 7), BorderSizePixel = 0,
+                    BackgroundColor3 = Theme.White, BackgroundTransparency = 0.88 }, row)
+            end
+            corner(track, 99)
+            local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, BackgroundColor3 = Theme.Accent }, track)
+            corner(fill, 99)
+            new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(40, 110, 215), Theme.Accent) }, fill)
+            if o.Rainbow then
+                fill.Visible = false
+                new("UIGradient", { Color = RAINBOW }, track)
+            end
+            local knob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+                Size = UDim2.fromOffset(16, 16), BorderSizePixel = 0, BackgroundColor3 = Theme.White }, track)
+            corner(knob, 99)
+            stroke(knob, Theme.Accent, 0.05, 2)
+            -- zona de toque grande (el riel solo mide 7 px)
+            local hit = new("TextButton", { Position = UDim2.fromOffset(0, 13), Size = UDim2.new(1, 0, 0, 27), BackgroundTransparency = 1,
+                Text = "", AutoButtonColor = false }, row)
+
+            local S = { Value = o.Value }
+            local function paint(v)
+                local pct = math.clamp((v - o.Min) / math.max(o.Max - o.Min, 0.0001), 0, 1)
+                fill.Size = UDim2.fromScale(pct, 1)
+                knob.Position = UDim2.new(pct, 0, 0.5, 0)
+                valueLabel.Text = string.format(o.Fmt or "%.2f", v)
+            end
+            function S.Set(v)
+                S.Value = math.clamp(v, o.Min, o.Max)
+                paint(S.Value)
+            end
+            function S.Get() return S.Value end
+            S.Set(o.Value)
+
+            local sliding, activeInput = false, nil
+            local function fromX(x)
+                local w = math.max(track.AbsoluteSize.X, 1)
+                local pct = math.clamp((x - track.AbsolutePosition.X) / w, 0, 1)
+                local v = o.Min + (o.Max - o.Min) * pct
+                if o.Step then v = round(v, o.Step) end
+                return math.clamp(v, o.Min, o.Max)
+            end
+            local function apply(x)
+                local v = fromX(x)
+                if v ~= S.Value then
+                    S.Set(v)
+                    if o.OnChange then o.OnChange(v) end
+                end
+            end
+            local function isPress(input)
+                return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+            end
+            hit.InputBegan:Connect(function(input)
+                if isPress(input) then
+                    sliding, activeInput = true, input
+                    if o.LockScroll then o.LockScroll(true) end
+                    apply(input.Position.X)
+                end
+            end)
+            keep(UserInputService.InputChanged:Connect(function(input)
+                if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input == activeInput) then
+                    apply(input.Position.X)
+                end
+            end))
+            keep(UserInputService.InputEnded:Connect(function(input)
+                if sliding and input == activeInput then
+                    sliding, activeInput = false, nil
+                    if o.LockScroll then o.LockScroll(false) end
+                end
+            end))
+            return S
+        end
+
+        -- ---------- tamano ----------
+        local sizeBox = section("TAMAÑO", "SIZE", ICON.scaling, "veces el objeto", "times the object")
+        local function needSel()
+            if State.Selected then return State.Selected end
+            say("Primero toca un objeto para editarlo", "First tap an object to edit it")
+            return nil
+        end
+        local function multSlider(axis, labelEs, labelEn)
+            return makeSlider(sizeBox, { Es = labelEs, En = labelEn, Min = MULT_MIN, Max = MULT_MAX, Value = 1, Step = 0.1, Fmt = "x%.1f",
+                LockScroll = lockScroll, OnChange = function(v)
+                    local e = needSel()
+                    if not e then return end
+                    local m = e.Mult
+                    e.Mult = Vector3.new(axis == "X" and v or m.X, axis == "Y" and v or m.Y, axis == "Z" and v or m.Z)
+                    applyEntry(e)
+                    markDirty(e)
+                    if Hooks.onRowText then Hooks.onRowText(e) end
+                end })
+        end
+        Ctl.Mx = multSlider("X", "Ancho  X", "Width  X")
+        Ctl.My = multSlider("Y", "Alto  Y", "Height  Y")
+        Ctl.Mz = multSlider("Z", "Largo  Z", "Length  Z")
+        local function setAll(v)
+            local e = needSel()
+            if not e then return end
+            e.Mult = Vector3.new(v, v, v)
+            applyEntry(e)
+            markDirty(e)
+            Ctl.Mx.Set(v)
+            Ctl.My.Set(v)
+            Ctl.Mz.Set(v)
+            if Hooks.onRowText then Hooks.onRowText(e) end
+        end
+        Ctl.All = makeSlider(sizeBox, { Es = "Todos los ejes", En = "All axes", Min = MULT_MIN, Max = MULT_MAX, Value = 1, Step = 0.1, Fmt = "x%.1f",
+            LockScroll = lockScroll, OnChange = setAll })
+        local quick = {}
+        for i, v in ipairs({ 1, 2, 3, 5, 10 }) do
+            quick[i] = { Text = "x" .. v, Width = 0.2, TextSize = 11, OnClick = function()
+                if State.Selected then Ctl.All.Set(v) end
+                setAll(v)
+            end }
+        end
+        buttonRow(sizeBox, quick, 28, 5)
+
+        -- ---------- aspecto ----------
+        local colorBox = section("ASPECTO", "APPEARANCE", ICON.palette)
+        local preview = new("Frame", { LayoutOrder = nextIn(colorBox), Size = UDim2.new(1, 0, 0, 16), BorderSizePixel = 0,
+            BackgroundColor3 = DEFAULT_COLOR }, colorBox.Frame)
+        corner(preview, 8)
+        stroke(preview, Theme.White, 0.75, 1)
+        local presetRow = new("Frame", { LayoutOrder = nextIn(colorBox), Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1 }, colorBox.Frame)
+        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, 4) }, presetRow)
+
+        local function syncColorControls(c)
+            local h, s, v = c:ToHSV()
+            Ctl.H.Set(h)
+            Ctl.S.Set(s)
+            Ctl.V.Set(v)
+            preview.BackgroundColor3 = c
+        end
+        local rows = {}
+        local function paintRowDot(e)
+            local r = rows[e]
+            if r and r.Dot then pcall(function() r.Dot.BackgroundColor3 = e.Color end) end
+        end
+        local function colorFromSliders()
+            local e = needSel()
+            if not e then return end
+            e.Color = Color3.fromHSV(Ctl.H.Get(), Ctl.S.Get(), Ctl.V.Get())
+            preview.BackgroundColor3 = e.Color
+            applyEntry(e)
+            markDirty(e)
+            paintRowDot(e)
+        end
+        local h0, s0, v0 = DEFAULT_COLOR:ToHSV()
+        Ctl.H = makeSlider(colorBox, { Es = "Tono", En = "Hue", Min = 0, Max = 1, Value = h0, Step = 0.005, Fmt = "%.2f", Rainbow = true,
+            LockScroll = lockScroll, OnChange = colorFromSliders })
+        Ctl.S = makeSlider(colorBox, { Es = "Saturación", En = "Saturation", Min = 0, Max = 1, Value = s0, Step = 0.01, Fmt = "%.2f",
+            LockScroll = lockScroll, OnChange = colorFromSliders })
+        Ctl.V = makeSlider(colorBox, { Es = "Brillo", En = "Brightness", Min = 0, Max = 1, Value = v0, Step = 0.01, Fmt = "%.2f",
+            LockScroll = lockScroll, OnChange = colorFromSliders })
+        for i, c in ipairs(PRESET_COLORS) do
+            local b = new("TextButton", { LayoutOrder = i, Size = UDim2.new(1 / #PRESET_COLORS, -4 * (#PRESET_COLORS - 1) / #PRESET_COLORS, 1, 0),
+                BackgroundColor3 = c, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, presetRow)
+            corner(b, 8)
+            stroke(b, Theme.White, 0.7, 1)
+            b.Activated:Connect(function()
+                local e = needSel()
+                if not e then return end
+                e.Color = c
+                applyEntry(e)
+                markDirty(e)
+                syncColorControls(c)
+                paintRowDot(e)
+            end)
+        end
+        Ctl.T = makeSlider(colorBox, { Es = "Transparencia", En = "Transparency", Min = 0, Max = 1, Value = DEFAULT_TRANSPARENCY, Step = 0.05, Fmt = "%.2f",
+            LockScroll = lockScroll, OnChange = function(v)
+                local e = needSel()
+                if not e then return end
+                e.Transp = v
+                applyEntry(e)
+                markDirty(e)
+            end })
+        local function paintCollide(on)
+            Ctl.Collide:SetOn(on)
+            Ctl.Collide:SetText(on and "Colisión: sí (se puede pisar)" or "Colisión: no (se atraviesa)",
+                on and "Collision: yes (can be stepped on)" or "Collision: no (pass through)")
+            Ctl.Collide:SetIcon(on and ICON.shieldOn or ICON.shieldOff)
+        end
+        Ctl.Collide = buttonRow(colorBox, {
+            { Text = "", Icon = ICON.shieldOn, Width = 1, OnClick = function()
+                local e = needSel()
+                if not e then return end
+                e.Collide = not e.Collide
+                applyEntry(e)
+                markDirty(e)
+                paintCollide(e.Collide)
+            end },
+        }, 32)[1]
+        paintCollide(true)
+
+        -- ---------- guardar / cargar ----------
+        local saveBox = section("GUARDAR", "SAVE", ICON.save, "por mapa", "per map")
+        buttonRow(saveBox, {
+            { Es = "Guardar", En = "Save", Icon = ICON.save, Width = 0.5, Style = "accent", OnClick = doSave },
+            { Es = "Cargar", En = "Load", Icon = ICON.load, Width = 0.5, OnClick = doLoad },
+        }, 32)
+
+        -- ---------- lista ----------
+        local listBox = section("HITBOX ACTIVAS", "ACTIVE HITBOXES", ICON.layers)
+        local listFrame = new("Frame", { LayoutOrder = nextIn(listBox), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1 }, listBox.Frame)
+        vlist(listFrame, 5)
+        local function rowText(e, index)
+            return string.format("%d. %s", index, e.Name)
+        end
+        local function multText(e)
+            return string.format("x%.1f   x%.1f   x%.1f", e.Mult.X, e.Mult.Y, e.Mult.Z)
+        end
+        Hooks.onHighlight = function()
+            for e, r in pairs(rows) do
+                local sel = (e == State.Selected)
+                pcall(function()
+                    tween(r.Frame, 0.12, { BackgroundColor3 = sel and Theme.Accent or Theme.White, BackgroundTransparency = sel and 0.8 or 0.94 })
+                    tween(r.Stroke, 0.12, { Color = sel and Theme.Accent or Theme.White, Transparency = sel and 0.4 or 0.9 })
+                end)
+            end
+        end
+        Hooks.onRowText = function(e)
+            local r = rows[e]
+            if r then
+                pcall(function()
+                    r.Name.Text = rowText(e, table.find(State.Entries, e) or 0)
+                    r.Mult.Text = multText(e)
+                end)
+            end
+        end
+        Hooks.onSwatch = function() end
+        Hooks.onListChanged = function()
+            for _, ch in ipairs(listFrame:GetChildren()) do
+                if not ch:IsA("UIListLayout") then ch:Destroy() end
+            end
+            rows = {}
+            if #State.Entries == 0 then
+                text(listFrame, { LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 24), TextSize = 11, TextColor3 = Theme.Dim,
+                    TextXAlignment = Enum.TextXAlignment.Center, Text = scriptText("Todavía no hay hitbox", "No hitboxes yet") })
+            end
+            for index, e in ipairs(State.Entries) do
+                local rf = new("Frame", { LayoutOrder = index, Size = UDim2.new(1, 0, 0, 40), BorderSizePixel = 0,
+                    BackgroundColor3 = Theme.White, BackgroundTransparency = 0.94 }, listFrame)
+                corner(rf, 10)
+                local rs = stroke(rf, Theme.White, 0.9, 1)
+                local dot = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0), Size = UDim2.fromOffset(10, 10),
+                    BorderSizePixel = 0, BackgroundColor3 = e.Color }, rf)
+                corner(dot, 99)
+                stroke(dot, Theme.White, 0.6, 1)
+                local nameL = text(rf, { Position = UDim2.fromOffset(26, 5), Size = UDim2.new(1, -112, 0, 15), Font = Enum.Font.GothamMedium,
+                    TextSize = 12, Text = rowText(e, index), TextTruncate = Enum.TextTruncate.AtEnd })
+                local multL = text(rf, { Position = UDim2.fromOffset(26, 21), Size = UDim2.new(1, -112, 0, 13), TextSize = 10,
+                    TextColor3 = Theme.Dim, Text = multText(e) })
+                local btnRow = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), Size = UDim2.fromOffset(66, 28),
+                    BackgroundTransparency = 1 }, rf)
+                new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder,
+                    Padding = UDim.new(0, 6), HorizontalAlignment = Enum.HorizontalAlignment.Right }, btnRow)
+                makeButton(btnRow, { LayoutOrder = 1, Icon = ICON.pencil, IconSize = 14, Size = UDim2.fromOffset(28, 28), Radius = 8,
+                    OnClick = function() selectEntry(e) end })
+                makeButton(btnRow, { LayoutOrder = 2, Icon = ICON.close, IconSize = 14, Size = UDim2.fromOffset(28, 28), Radius = 8,
+                    Style = "danger", OnClick = function()
+                        local name = e.Name
+                        markDirty(e)
+                        removeEntry(e, false)
+                        say("Quitada: " .. name, "Removed: " .. name)
+                    end })
+                rows[e] = { Frame = rf, Stroke = rs, Name = nameL, Mult = multL, Dot = dot }
+            end
+            pcall(function() countLabel.Text = tostring(#State.Entries) end)
+            Hooks.onHighlight()
+        end
+        Hooks.onListChanged()
+        -- la lista vacia lleva un texto traducible: se reconstruye si cambia el idioma
+        Relabel[#Relabel + 1] = function()
+            if #State.Entries == 0 and Hooks.onListChanged then Hooks.onListChanged() end
+        end
+
+        -- ---------- salir ----------
+        local exitHolder = new("Frame", { LayoutOrder = nextIn(bodyBox), Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1 }, body)
+        makeButton(exitHolder, { Es = "Salir del estudio (quita todo)", En = "Exit studio (removes all)", Icon = ICON.power, Size = UDim2.new(1, 0, 1, 0), TextSize = 11,
+            Style = "danger", OnClick = function()
+                if _G.YinYangHitbox and _G.YinYangHitbox.Destroy then _G.YinYangHitbox.Destroy() end
+                if onExit then pcall(onExit) end
+            end })
+
+        -- ---------- sincronizar controles con la hitbox elegida ----------
+        Hooks.onSelect = function(e)
+            if not e then
+                pcall(function() setSub("Ninguna seleccionada", "None selected") end)
+                say("Activa Seleccionar y toca un objeto del mapa", "Turn on Select and tap an object on the map")
+            else
+                pcall(function() setSub(e.Name .. "  ·  " .. e.Class) end)
+                say("Editando: " .. e.Name, "Editing: " .. e.Name)
+                Ctl.Mx.Set(e.Mult.X)
+                Ctl.My.Set(e.Mult.Y)
+                Ctl.Mz.Set(e.Mult.Z)
+                syncColorControls(e.Color)
+                Ctl.T.Set(e.Transp)
+                paintCollide(e.Collide)
+            end
+            Hooks.onHighlight()
+        end
+
+        local W = {}
+        function W:Destroy()
+            for _, c in ipairs(conns) do
+                pcall(function() c:Disconnect() end)
+            end
+            conns = {}
+            pcall(function() gui:Destroy() end)
+        end
+        function W:SetVisible(on)
+            gui.Enabled = (on == true)
+        end
+        return W
+    end
+
+    -- ==================== DESTRUIR ====================
+    local Window = nil
+    local function destroyAll()
+        if State.Dirty then pcall(autoSave) end
+        State.Alive = false
+        State.Picking = false
+        for _, c in ipairs(State.Conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        State.Conns = {}
+        for i = #State.Entries, 1, -1 do
+            local e = State.Entries[i]
+            if e.Part then pcall(function() e.Part:Destroy() end) end
+        end
+        State.Entries = {}
+        State.Pending = {}
+        State.PartToEntry = {}
+        if State.Folder then pcall(function() State.Folder:Destroy() end) end
+        if Window then pcall(function() Window:Destroy() end) end
+        Hooks = {}
+        _G.YinYangHitbox = nil
+    end
+    _G.YinYangHitbox = { Destroy = destroyAll, State = State }
+
+    -- ==================== ARRANQUE ====================
+    local function start()
+        Window = Build()
+    end
+
+    local ok, err = pcall(start)
+    if not ok then
+        warn("[Hitbox] Error al iniciar: " .. tostring(err))
+        if Hooks.gui then pcall(function() Hooks.gui:Destroy() end) end
+        destroyAll()
+        return nil
+    end
+
+    -- ==================== CONTROL PARA EL TOGGLE ====================
+    -- Ocultar la ventana NO apaga nada: las hitbox, el seguimiento y la cola de pendientes siguen funcionando.
+    return {
+        IsAlive = function() return State.Alive end,
+        Show = function()
+            applyLang()
+            if Window and Window.SetVisible then Window:SetVisible(true) end
+        end,
+        Hide = function()
+            -- el modo Seleccionar captura los toques del mundo: se apaga al cerrar la ventana para no elegir objetos sin querer
+            if State.Picking and Hooks.pickOff then Hooks.pickOff() end
+            if Window and Window.SetVisible then Window:SetVisible(false) end
+        end,
+        Destroy = destroyAll,
+    }
+end
+
+function setupHitboxStudioSection()
+    local H = nil
+    local toggle = nil
+    -- "Salir" ya destruyó todo: el toggle vuelve a apagado
+    local function onExit()
+        H = nil
+        if toggle and toggle.SetValue then pcall(toggle.SetValue, false) end
+    end
+    YYPlace(TabExtra, 0.50)
+    toggle = TabExtra:CreateToggle("Hitbox studio", "Hitbox studio", false, function(enabled)
+        if enabled then
+            if H and H.IsAlive() then
+                H.Show()
+                return
+            end
+            local ok, res = pcall(YYHitboxStudioCreate, onExit)
+            if ok and res then
+                H = res
+            else
+                warn("[Hitbox] No se pudo abrir el estudio" .. (ok and "" or (": " .. tostring(res))))
+                if toggle and toggle.SetValue then pcall(toggle.SetValue, false) end
+            end
+        elseif H and H.IsAlive() then
+            H.Hide()
+        end
+    end)
+    TabExtra:CreateDivider()
+
+    -- Arranque oculto: el estudio se crea al ejecutar el script (con la ventana cerrada) para que las hitbox guardadas
+    -- se carguen solas; el toggle solo muestra u oculta la ventana.
+    local okStart, resStart = pcall(YYHitboxStudioCreate, onExit)
+    if okStart and resStart then
+        H = resStart
+        H.Hide()
+    else
+        warn("[Hitbox] No se pudo iniciar el estudio oculto" .. (okStart and "" or (": " .. tostring(resStart))))
+    end
+end
+pcall(setupHitboxStudioSection)
+
+-- ===== v81 (pedido de Nick): MOVER BOTONES (celular) · pestaña Extra =====
+-- Botón (no toggle) que abre un modo editor: se ocultan la UI y el ícono flotante (ScreenGui de la librería) y
+-- arriba aparecen Guardar / Cancelar / Salir. Cada botón del juego se arrastra con el dedo.

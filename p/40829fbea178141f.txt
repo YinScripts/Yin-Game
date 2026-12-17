@@ -1,0 +1,596 @@
+            pcall(function()
+                local entry = Registry.GetById(id)
+                local ok, info = pcall(require, entry.Module)
+                name = (ok and type(info) == "table" and info.AppearanceInfo and info.AppearanceInfo.Name) or entry.Module.Name
+            end)
+            seen[id] = true
+            out[#out + 1] = { id = id, name = name, ugc = false }
+        end
+        pcall(function()
+            for _, tagged in ipairs(game:GetService("CollectionService"):GetTagged("RelicsUGCSkin")) do
+                local id = tagged:GetAttribute("ID")
+                if type(id) == "number" and not seen[id] then
+                    seen[id] = true
+                    local display = tagged:GetAttribute("DisplayName")
+                    out[#out + 1] = { id = id, name = type(display) == "string" and display or tagged.Name, ugc = true }
+                end
+            end
+        end)
+        return out
+    end
+
+    function M.GetBoombox()
+        return fakeC.BoomboxSlot
+    end
+
+    -- id = nil quita la visual (vuelve la real). Se ve en partida al aparecer/reaparecer.
+    function M.SetBoombox(id)
+        if not active then
+            log("Activa Unlock All primero")
+            return false
+        end
+        fakeC.BoomboxSlot = type(id) == "number" and id or nil
+        log("Boombox visual ->", tostring(fakeC.BoomboxSlot))
+        pcall(function() Loadout.Changed:Fire() end)
+        return true
+    end
+
+    ------------------------------------------------------------------ perfiles (para la pestaña de looks)
+    -- Foto de todo lo visual elegido (se puede guardar en JSON: claves texto, valores numero)
+    -- v87: para "Emote rápido": id que hay que mandar al servidor para el slot idx cuando ese slot tiene un emote
+    -- visual (Unlock All). Deja armado "pending" para que tu cliente muestre el visual, igual que la rueda.
+    function M.EmoteForSlot(idx)
+        if not active or type(idx) ~= "number" then return nil end
+        if not fakeE[idx] then return nil end
+        local base = realSlotId(idx)
+        if base == 0 then base = baseEmoteId() end
+        if not base then return nil end
+        pending = { slot = idx, t = tick(), base = base }
+        return base
+    end
+
+    function M.Snapshot()
+        local snap = { emotes = {}, cosmetics = {}, skins = {} }
+        for idx, fid in pairs(fakeE) do snap.emotes[tostring(idx)] = fid end
+        for slot, fid in pairs(fakeC) do snap.cosmetics[slot] = fid end
+        for item, sid in pairs(fakeS) do snap.skins[tostring(item)] = sid end
+        return snap
+    end
+
+    -- Aplica una foto: solo ids que existen en las listas actuales (si el juego borro algo, se salta)
+    function M.ApplySnapshot(snap)
+        if not active or type(snap) ~= "table" then
+            return false
+        end
+        table.clear(fakeE)
+        table.clear(fakeC)
+        table.clear(fakeS)
+        local skipped = 0
+        for idx, fid in pairs(snap.emotes or {}) do
+            local n = tonumber(idx)
+            if not (n and n >= 1 and n <= 12 and ALLSET[fid]) or (n > 6 and UA2.extraLocked and not UA2.slotsOn) then
+                skipped += 1
+            elseif n <= 6 and realSlotId(n) == 0 then
+                -- slot real vacio: igual que elegirlo a mano (TryEquip parcheado pone un emote tuyo de base,
+                -- sin base el visual no se podria usar). Pausa corta para que el servidor confirme cada uno.
+                local okE = pcall(Loadout.Equip, "EmoteSlot_" .. n, fid)
+                if not okE then skipped += 1 end
+                task.wait(0.3)
+            else
+                fakeE[n] = fid
+            end
+        end
+        for slot, fid in pairs(snap.cosmetics or {}) do
+            local st = slotType(slot)
+            local isUgcBoombox = slot == "BoomboxSlot" and type(fid) == "number" and ENABLED.Boombox
+            if (st and TYPE_OF[fid] == st) or isUgcBoombox then fakeC[slot] = fid else skipped += 1 end
+        end
+        for item, sid in pairs(snap.skins or {}) do
+            local n = tonumber(item)
+            if n and UA2.SKINSET[sid] then fakeS[n] = sid else skipped += 1 end
+        end
+        refreshWheel()
+        pcall(function() Loadout.Changed:Fire() end)
+        pcall(function() Inventory.Changed:Fire() end)
+        log("Perfil aplicado", skipped > 0 and ("(" .. skipped .. " items ya no existen)") or "")
+        return true, skipped
+    end
+
+    -- Listas para el look aleatorio
+    function M.Pools()
+        return { emotes = ALL, bytype = BYTYPE, skins = UA2.SKINS }
+    end
+
+    -- Look sorpresa: arma una foto al azar con lo que esta activo (no toca ventajas: cambian lo que ves en partida)
+    function M.RandomLook()
+        if not active then
+            log("Activa Unlock All primero")
+            return nil
+        end
+        local function pick(list)
+            if type(list) == "table" and #list > 0 then
+                return list[math.random(1, #list)]
+            end
+            return nil
+        end
+        local snap = { emotes = {}, cosmetics = {}, skins = {} }
+        if emoteOn and #ALL > 0 then
+            local maxSlot = (UA2.extraLocked and not UA2.slotsOn) and 6 or 12
+            local pool = table.clone(ALL)
+            for idx = 1, maxSlot do
+                if #pool == 0 then
+                    break
+                end
+                local k = math.random(1, #pool)
+                snap.emotes[tostring(idx)] = pool[k]
+                pool[k] = pool[#pool]
+                pool[#pool] = nil
+            end
+        end
+        if cosOn then
+            local used = {}
+            for _, slot in ipairs({ "CosmeticSlot_1", "CosmeticSlot_2", "CharacterSlot", "UnusualSlot", "CarryAnimationSlot", "NametagSlot" }) do
+                local st = slotType(slot)
+                if st and ENABLED[st] then
+                    for _ = 1, 4 do
+                        local id = pick(BYTYPE[st])
+                        if id and not used[id] then
+                            used[id] = true
+                            snap.cosmetics[slot] = id
+                            break
+                        end
+                    end
+                end
+            end
+            if ENABLED.Boombox then
+                local b = pick(M.GetBoomboxSkins())
+                if b then
+                    snap.cosmetics.BoomboxSlot = b.id
+                end
+            end
+        end
+        if UA2.skinOn and #UA2.SKINS > 0 then
+            if not UA2.skinItem then
+                -- skin -> herramienta (Original.Value tiene el atributo ID, igual que Views.Inventory.Views.Select)
+                local map = {}
+                for _, sid in ipairs(UA2.SKINS) do
+                    local ok, item = pcall(function()
+                        return Registry.GetById(sid).Module.Original.Value:GetAttribute("ID")
+                    end)
+                    if ok and type(item) == "number" then
+                        map[item] = map[item] or {}
+                        table.insert(map[item], sid)
+                    end
+                end
+                UA2.skinItem = map
+            end
+            for item, list in pairs(UA2.skinItem) do
+                snap.skins[tostring(item)] = pick(list)
+            end
+        end
+        return snap
+    end
+
+    -- Activa/desactiva el cambio EN PARTIDA de "Perk" o "Nametag" (el menu no se afecta)
+    function M.SetInGame(name, state)
+        if INGAME[name] == nil then
+            log("Solo se puede para Perk, Nametag o Boombox")
+            return
+        end
+        INGAME[name] = state and true or false
+        log("En partida:", name, INGAME[name] and "activado" or "desactivado", "(aplica en la proxima actualizacion del servidor)")
+    end
+
+    return M
+end)()
+end
+
+
+local KEY_PORTAL_URL = "https://yinyangkeysystemnick.up.railway.app/"
+local KEY_VALIDATE_URL = KEY_PORTAL_URL .. "api/validate?key="
+local KEY_CACHE_FILE = "SAE_EvadeBeta_Key.txt"
+local KeyHttpService = game:GetService("HttpService")
+local KeyTweenService = game:GetService("TweenService")
+
+local KeyVisualTheme = {
+    Background = Color3.fromRGB(7, 7, 7),
+    Surface = Color3.fromRGB(20, 20, 20),
+    Header = Color3.fromRGB(12, 12, 12),
+    Text = Color3.fromRGB(248, 248, 248),
+    TextDim = Color3.fromRGB(165, 165, 165),
+    Accent = Color3.fromRGB(255, 255, 255),
+    Borders = {Color3.fromRGB(80, 80, 80), Color3.fromRGB(255, 255, 255), Color3.fromRGB(128, 128, 128), Color3.fromRGB(232, 232, 232)},
+}
+
+-- v70: la ventana de la key usa los colores (y el fondo) del tema que eligió el usuario. Como la key se muestra antes
+-- de cargar la librería, el script guarda la paleta del tema activo en Yin_Yang_KeyTheme.json (al iniciar y al
+-- cambiar de tema) y acá se lee. Si no existe el archivo (primera vez), queda el estilo blanco y negro de siempre.
+pcall(function()
+    if not (isfile and readfile and isfile("Yin_Yang_KeyTheme.json")) then return end
+    local data = game:GetService("HttpService"):JSONDecode(readfile("Yin_Yang_KeyTheme.json"))
+    if type(data) ~= "table" or type(data.colors) ~= "table" then return end
+    local function c(name)
+        local v = data.colors[name]
+        if type(v) == "table" and #v == 3 then return Color3.fromRGB(v[1], v[2], v[3]) end
+        return nil
+    end
+    local T = KeyVisualTheme
+    T.Background = c("Background") or T.Background
+    T.Surface = c("Secondary") or T.Surface
+    T.Header = c("Background") or T.Header
+    T.Text = c("Text") or T.Text
+    T.TextDim = c("TextDim") or T.TextDim
+    T.Accent = c("Accent") or T.Accent
+    T.Borders = {
+        c("Stroke") or T.Borders[1],
+        c("BorderLight") or c("Accent") or T.Borders[2],
+        c("AccentOff") or c("Stroke") or T.Borders[3],
+        c("BorderLight2") or c("Text") or T.Borders[4],
+    }
+    if type(data.image) == "string" and data.image ~= "" then T.BgImage = data.image end
+end)
+do
+    -- texto legible sobre el color de acento (botón principal)
+    local a = KeyVisualTheme.Accent
+    local lum = 0.299 * a.R + 0.587 * a.G + 0.114 * a.B
+    KeyVisualTheme.AccentText = lum > 0.6 and Color3.fromRGB(12, 12, 12) or Color3.fromRGB(250, 250, 250)
+end
+
+local KeyLanguage = "en"
+local KeyLanguageTranslations = {
+    en = {
+        brand_sub = "EVADE BETA • 24H KEY", title = "KEY SYSTEM", subtitle = "Personal 24-hour access",
+        check = "CHECK KEY", link = "GET LINK", secure = "Secure server verification", checking = "…  CHECKING",
+        revalidating = "REVALIDATING SAVED KEY", contacting = "CONTACTING SERVER", accepted = "KEY ACCEPTED",
+        loading = "LOADING BETA", access_granted = "ACCESS GRANTED", invalid_format = "INVALID FORMAT",
+        server_unavailable = "SERVER UNAVAILABLE", invalid_response = "INVALID RESPONSE", invalid_expired = "INVALID OR EXPIRED KEY",
+        saved_removed = "SAVED KEY REMOVED", link_copied = "LINK COPIED", portal = "PORTAL",
+        no_file_support = "YOUR EXECUTOR HAS NO FILE SUPPORT",
+        step1 = "Get the link", step2 = "Complete the portal", step3 = "Paste your key",
+    },
+    es = {
+        brand_sub = "Nick • CLAVE 24H", title = "SISTEMA DE CLAVE", subtitle = "Acceso personal de 24 horas",
+        check = "VERIFICAR CLAVE", link = "OBTENER ENLACE", secure = "Verificación segura del servidor", checking = "…  VERIFICANDO",
+        revalidating = "REVALIDANDO CLAVE GUARDADA", contacting = "CONTACTANDO AL SERVIDOR", accepted = "CLAVE ACEPTADA",
+        loading = "CARGANDO BETA", access_granted = "ACCESO CONCEDIDO", invalid_format = "FORMATO INVÁLIDO",
+        server_unavailable = "SERVIDOR NO DISPONIBLE", invalid_response = "RESPUESTA INVÁLIDA", invalid_expired = "CLAVE INVÁLIDA O EXPIRADA",
+        saved_removed = "CLAVE GUARDADA ELIMINADA", link_copied = "ENLACE COPIADO", portal = "PORTAL",
+        no_file_support = "TU EXECUTOR NO TIENE SOPORTE DE ARCHIVOS",
+        step1 = "Obtené el enlace", step2 = "Completá el portal", step3 = "Pegá tu clave",
+    },
+    pt = {
+        brand_sub = "Yin Yang • CHAVE 24H", title = "SISTEMA DE CHAVE", subtitle = "Acesso pessoal de 24 horas",
+        check = "VERIFICAR CHAVE", link = "OBTER LINK", secure = "Verificação segura do servidor", checking = "…  VERIFICANDO",
+        revalidating = "REVALIDANDO CHAVE SALVA", contacting = "CONTATANDO O SERVIDOR", accepted = "CHAVE ACEITA",
+        loading = "CARREGANDO BETA", access_granted = "ACESSO CONCEDIDO", invalid_format = "FORMATO INVÁLIDO",
+        server_unavailable = "SERVIDOR INDISPONÍVEL", invalid_response = "RESPOSTA INVÁLIDA", invalid_expired = "CHAVE INVÁLIDA OU EXPIRADA",
+        saved_removed = "CHAVE SALVA REMOVIDA", link_copied = "LINK COPIADO", portal = "PORTAL",
+        no_file_support = "SEU EXECUTOR NÃO TEM SUPORTE A ARQUIVOS",
+        step1 = "Pegue o link", step2 = "Complete o portal", step3 = "Cole sua chave",
+    },
+    fr = {
+        brand_sub = "Yin Yang • CLÉ 24H", title = "SYSTÈME DE CLÉ", subtitle = "Accès personnel de 24 heures",
+        check = "VÉRIFIER LA CLÉ", link = "OBTENIR LE LIEN", secure = "Vérification sécurisée du serveur", checking = "…  VÉRIFICATION",
+        revalidating = "REVALIDATION DE LA CLÉ ENREGISTRÉE", contacting = "CONTACT DU SERVEUR", accepted = "CLÉ ACCEPTÉE",
+        loading = "CHARGEMENT DE LA BETA", access_granted = "ACCÈS ACCORDÉ", invalid_format = "FORMAT INVALIDE",
+        server_unavailable = "SERVEUR INDISPONIBLE", invalid_response = "RÉPONSE INVALIDE", invalid_expired = "CLÉ INVALIDE OU EXPIRÉE",
+        saved_removed = "CLÉ ENREGISTRÉE SUPPRIMÉE", link_copied = "LIEN COPIÉ", portal = "PORTAIL",
+        no_file_support = "VOTRE EXECUTOR NE PREND PAS EN CHARGE LES FICHIERS",
+    },
+    de = {
+        brand_sub = "Yin Yang • 24H SCHLÜSSEL", title = "SCHLÜSSELSYSTEM", subtitle = "Persönlicher 24-Stunden-Zugang",
+        check = "SCHLÜSSEL PRÜFEN", link = "LINK ERHALTEN", secure = "Sichere Serverüberprüfung", checking = "…  WIRD GEPRÜFT",
+        revalidating = "GESPEICHERTEN SCHLÜSSEL PRÜFEN", contacting = "SERVER WIRD KONTAKTIERT", accepted = "SCHLÜSSEL AKZEPTIERT",
+        loading = "BETA WIRD GELADEN", access_granted = "ZUGRIFF GEWÄHRT", invalid_format = "UNGÜLTIGES FORMAT",
+        server_unavailable = "SERVER NICHT VERFÜGBAR", invalid_response = "UNGÜLTIGE ANTWORT", invalid_expired = "UNGÜLTIGER ODER ABGELAUFENER SCHLÜSSEL",
+        saved_removed = "GESPEICHERTER SCHLÜSSEL ENTFERNT", link_copied = "LINK KOPIERT", portal = "PORTAL",
+        no_file_support = "DEIN EXECUTOR UNTERSTÜTZT KEINE DATEIEN",
+    },
+    it = {
+        brand_sub = "Yin Yang • CHIAVE 24H", title = "SISTEMA CHIAVE", subtitle = "Accesso personale di 24 ore",
+        check = "VERIFICA CHIAVE", link = "OTTIENI LINK", secure = "Verifica sicura del server", checking = "…  VERIFICA",
+        revalidating = "RIVERIFICA CHIAVE SALVATA", contacting = "CONTATTO CON IL SERVER", accepted = "CHIAVE ACCETTATA",
+        loading = "CARICAMENTO BETA", access_granted = "ACCESSO CONSENTITO", invalid_format = "FORMATO NON VALIDO",
+        server_unavailable = "SERVER NON DISPONIBILE", invalid_response = "RISPOSTA NON VALIDA", invalid_expired = "CHIAVE NON VALIDA O SCADUTA",
+        saved_removed = "CHIAVE SALVATA RIMOSSA", link_copied = "LINK COPIATO", portal = "PORTALE",
+        no_file_support = "IL TUO EXECUTOR NON SUPPORTA I FILE",
+    },
+    ru = {
+        brand_sub = "Yin Yang• КЛЮЧ НА 24 Ч", title = "СИСТЕМА КЛЮЧА", subtitle = "Персональный доступ на 24 часа",
+        check = "ПРОВЕРИТЬ КЛЮЧ", link = "ПОЛУЧИТЬ ССЫЛКУ", secure = "Безопасная проверка сервера", checking = "…  ПРОВЕРКА",
+        revalidating = "ПОВТОРНАЯ ПРОВЕРКА СОХРАНЁННОГО КЛЮЧА", contacting = "СВЯЗЬ С СЕРВЕРОМ", accepted = "КЛЮЧ ПРИНЯТ",
+        loading = "ЗАГРУЗКА БЕТА", access_granted = "ДОСТУП РАЗРЕШЁН", invalid_format = "НЕВЕРНЫЙ ФОРМАТ",
+        server_unavailable = "СЕРВЕР НЕДОСТУПЕН", invalid_response = "НЕВЕРНЫЙ ОТВЕТ", invalid_expired = "КЛЮЧ НЕДЕЙСТВИТЕЛЕН ИЛИ ИСТЁК",
+        saved_removed = "СОХРАНЁННЫЙ КЛЮЧ УДАЛЁН", link_copied = "ССЫЛКА СКОПИРОВАНА", portal = "ПОРТАЛ",
+        no_file_support = "ВАШ EXECUTOR НЕ ПОДДЕРЖИВАЕТ ФАЙЛЫ",
+    },
+    ja = {
+        brand_sub = "Yin Yang• 24時間キー", title = "キーシステム", subtitle = "24時間の個人アクセス",
+        check = "キーを確認", link = "リンクを取得", secure = "安全なサーバー検証", checking = "…  確認中",
+        revalidating = "保存されたキーを再確認中", contacting = "サーバーに接続中", accepted = "キーが承認されました",
+        loading = "ベータを読み込み中", access_granted = "アクセスが許可されました", invalid_format = "形式が無効です",
+        server_unavailable = "サーバーを利用できません", invalid_response = "無効な応答です", invalid_expired = "無効または期限切れのキー",
+        saved_removed = "保存されたキーを削除しました", link_copied = "リンクをコピーしました", portal = "ポータル",
+        no_file_support = "お使いのExecutorはファイルに対応していません",
+    },
+    ko = {
+        brand_sub = "Yin Yang • 24시간 키", title = "키 시스템", subtitle = "24시간 개인 액세스",
+        check = "키 확인", link = "링크 받기", secure = "안전한 서버 확인", checking = "…  확인 중",
+        revalidating = "저장된 키 재확인 중", contacting = "서버에 연결 중", accepted = "키 승인됨",
+        loading = "베타 로드 중", access_granted = "접근 허용됨", invalid_format = "잘못된 형식",
+        server_unavailable = "서버를 사용할 수 없음", invalid_response = "잘못된 응답", invalid_expired = "유효하지 않거나 만료된 키",
+        saved_removed = "저장된 키 삭제됨", link_copied = "링크 복사됨", portal = "포털",
+        no_file_support = "사용 중인 Executor는 파일을 지원하지 않습니다",
+    },
+    zh = {
+        brand_sub = "Yin Yang • 24小时密钥", title = "密钥系统", subtitle = "24小时个人访问",
+        check = "验证密钥", link = "获取链接", secure = "安全服务器验证", checking = "…  验证中",
+        revalidating = "重新验证已保存的密钥", contacting = "正在连接服务器", accepted = "密钥已通过",
+        loading = "正在加载测试版", access_granted = "已获得访问权限", invalid_format = "格式无效",
+        server_unavailable = "服务器不可用", invalid_response = "响应无效", invalid_expired = "密钥无效或已过期",
+        saved_removed = "已删除保存的密钥", link_copied = "链接已复制", portal = "门户",
+        no_file_support = "你的Executor不支持文件",
+    },
+}
+
+local function getKeyLanguage(localeId)
+    local savedMode = nil
+    pcall(function()
+        if isfile and readfile and isfile("Yin_Yang_Lang.txt") then
+            savedMode = string.lower((string.gsub(readfile("Yin_Yang_Lang.txt"), "%s+", "")))
+        end
+    end)
+    if savedMode == "es" or savedMode == "en" then
+        return savedMode
+    end
+
+    local language = string.lower(tostring(localeId or "en")):match("^(%a+)") or "en"
+    return KeyLanguageTranslations[language] and language or "en"
+end
+
+local function keyText(key)
+    local languageTable = KeyLanguageTranslations[KeyLanguage] or KeyLanguageTranslations.en
+    return languageTable[key] or KeyLanguageTranslations.en[key] or key
+end
+
+function getKeyVisualTheme()
+    return KeyVisualTheme
+end
+
+function addYinSweep(strokeObject, borderColors, duration)
+    local gradient = Instance.new("UIGradient")
+    gradient.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, borderColors[1]),
+        ColorSequenceKeypoint.new(0.34, borderColors[2]),
+        ColorSequenceKeypoint.new(0.67, borderColors[3]),
+        ColorSequenceKeypoint.new(1, borderColors[4]),
+    })
+    gradient.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.36),
+        NumberSequenceKeypoint.new(0.5, 0),
+        NumberSequenceKeypoint.new(1, 0.36),
+    })
+    gradient.Offset = Vector2.new(-1.5, 0)
+    gradient.Parent = strokeObject
+
+    KeyTweenService:Create(
+        gradient,
+        TweenInfo.new(duration or 1.8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false),
+        {Offset = Vector2.new(1.5, 0)}
+    ):Play()
+
+    KeyTweenService:Create(
+        strokeObject,
+        TweenInfo.new((duration or 1.8) + 0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+        {Transparency = 0.02}
+    ):Play()
+end
+
+function normalizeAccessKey(value)
+    return tostring(value or ""):gsub("%s+", ""):upper()
+end
+
+function isAccessKeyFormat(value)
+    return value:match("^YINYANG%-%w%w%w%-%w%w%w%-%w%w%w%-%w%w%w%-%w%w%w$") ~= nil
+end
+
+function hasKeyCacheSupport()
+    return type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function" and type(delfile) == "function"
+end
+
+function loadCachedKey()
+    if not hasKeyCacheSupport() then
+        return nil
+    end
+
+    local ok, cached = pcall(function()
+        if isfile(KEY_CACHE_FILE) then
+            return normalizeAccessKey(readfile(KEY_CACHE_FILE))
+        end
+    end)
+
+    if ok and isAccessKeyFormat(cached or "") then
+        return cached
+    end
+
+    return nil
+end
+
+function saveCachedKey(key)
+    if hasKeyCacheSupport() then
+        pcall(writefile, KEY_CACHE_FILE, normalizeAccessKey(key))
+    end
+end
+
+function clearCachedKey()
+    if hasKeyCacheSupport() then
+        pcall(function()
+            if isfile(KEY_CACHE_FILE) then
+                delfile(KEY_CACHE_FILE)
+            end
+        end)
+    end
+end
+
+function validateAccessKey(value)
+    local key = normalizeAccessKey(value)
+    if not isAccessKeyFormat(key) then
+        return false, "INVALID FORMAT"
+    end
+
+    local requestFunction = (syn and syn.request) or http_request or request or (fluxus and fluxus.request)
+    local ok, responseBody = pcall(function()
+        if requestFunction then
+            local response = requestFunction({
+                Url = KEY_VALIDATE_URL .. KeyHttpService:UrlEncode(key),
+                Method = "GET",
+            })
+
+            if not response or tonumber(response.StatusCode) ~= 200 then
+                error("HTTP validation failed")
+            end
+            return response.Body
+        end
+
+        return game:HttpGet(KEY_VALIDATE_URL .. KeyHttpService:UrlEncode(key))
+    end)
+
+    if not ok or type(responseBody) ~= "string" then
+        return false, "SERVER UNAVAILABLE"
+    end
+
+    local decodedOk, data = pcall(function()
+        return KeyHttpService:JSONDecode(responseBody)
+    end)
+
+    if not decodedOk or type(data) ~= "table" then
+        return false, "INVALID RESPONSE"
+    end
+
+    if data.valid == true then
+        return true, "KEY ACCEPTED"
+    end
+
+    return false, "INVALID OR EXPIRED KEY"
+end
+
+-- Kit visual compartido por la ventana de la key y la de comunidad
+YinKeyUI = YinKeyUI or {}
+
+function YinKeyUI.new(className, props, parent)
+    local obj = Instance.new(className)
+    for k, v in pairs(props or {}) do
+        obj[k] = v
+    end
+    if parent then obj.Parent = parent end
+    return obj
+end
+
+function YinKeyUI.corner(obj, radius)
+    return YinKeyUI.new("UICorner", {CornerRadius = UDim.new(0, radius)}, obj)
+end
+
+function YinKeyUI.tween(obj, t, props, style, dir)
+    local tw = KeyTweenService:Create(obj, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props)
+    tw:Play()
+    return tw
+end
+
+-- Borde con una luz que gira alrededor (1 solo tween nativo)
+function YinKeyUI.ring(obj, thickness, colors, seconds)
+    local s = YinKeyUI.new("UIStroke", {
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Color = Color3.new(1, 1, 1),
+        Thickness = thickness or 1.4,
+        LineJoinMode = Enum.LineJoinMode.Round,
+    }, obj)
+    local g = YinKeyUI.new("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, colors[1]),
+            ColorSequenceKeypoint.new(0.36, colors[1]),
+            ColorSequenceKeypoint.new(0.47, colors[3]),
+            ColorSequenceKeypoint.new(0.5, colors[2]),
+            ColorSequenceKeypoint.new(0.53, colors[3]),
+            ColorSequenceKeypoint.new(0.64, colors[1]),
+            ColorSequenceKeypoint.new(1, colors[1]),
+        }),
+    }, s)
+    local spin = KeyTweenService:Create(g, TweenInfo.new(seconds or 4.5, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false), {Rotation = 360})
+    spin:Play()
+    return s, spin
+end
+
+-- Hover y pulsacion con escala (PC y movil)
+function YinKeyUI.pressable(button)
+    local scale = YinKeyUI.new("UIScale", {Scale = 1}, button)
+    button.MouseEnter:Connect(function() YinKeyUI.tween(scale, 0.15, {Scale = 1.02}) end)
+    button.MouseLeave:Connect(function() YinKeyUI.tween(scale, 0.2, {Scale = 1}) end)
+    button.MouseButton1Down:Connect(function() YinKeyUI.tween(scale, 0.08, {Scale = 0.96}) end)
+    button.MouseButton1Up:Connect(function() YinKeyUI.tween(scale, 0.3, {Scale = 1}, Enum.EasingStyle.Back) end)
+    return scale
+end
+
+function YinKeyUI.guiParent()
+    local parent
+    pcall(function()
+        parent = game:GetService("CoreGui")
+    end)
+    return parent or LocalPlayer:WaitForChild("PlayerGui")
+end
+
+YinKeyUI.OK = Color3.fromRGB(95, 222, 145)
+YinKeyUI.ERR = Color3.fromRGB(255, 98, 98)
+YinKeyUI.WORK = Color3.fromRGB(235, 235, 235)
+
+function createKeySystemUI()
+    local T = getKeyVisualTheme()
+    local K = YinKeyUI
+    local parent = K.guiParent()
+
+    local existing = parent:FindFirstChild("SAEKeySystem")
+    if existing then
+        existing:Destroy()
+    end
+
+    local gui = K.new("ScreenGui", {
+        Name = "SAEKeySystem",
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        DisplayOrder = 999999,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    }, parent)
+
+    local shade = K.new("Frame", {
+        Name = "Shade",
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 1,
+    }, gui)
+    K.new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.1),
+            NumberSequenceKeypoint.new(1, 0.45),
+        }),
+    }, shade)
+
+    local panel = K.new("Frame", {
+        Name = "KeyPanel",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = T.Background,
+        BorderSizePixel = 0,
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(0.9, 0, 0, 384),
+        ZIndex = 2,
+    }, shade)
+    K.new("UISizeConstraint", {MaxSize = Vector2.new(440, 384), MinSize = Vector2.new(300, 384)}, panel)
+    K.corner(panel, 20)
+    local panelScale = K.new("UIScale", {Scale = 0.9}, panel)
+    local _, ringSpin = K.ring(panel, 1.5, {T.Borders[1], T.Borders[2], T.Borders[4]}, 4.5)
+
+    local art = K.new("ImageLabel", {
+        Name = "BackgroundImage",
+        BackgroundTransparency = 1,
+        Image = T.BgImage or "rbxassetid://139826687551366",

@@ -1,0 +1,474 @@
+            FX.Save(); Ed.Refresh()
+        end)
+        Ed.Opts.Speed.Track.Visible = false
+
+        -- botones de abajo
+        local function bottom(es, en, x, role, textRole)
+            return button(panel, es, en, role, textRole, {
+                Size = UDim2.new(1 / 3, -12, 0, 36), Position = UDim2.new(x[1], x[2], 1, -46), ZIndex = 253,
+            })
+        end
+        local searchBtn = bottom("Buscar", "Search", { 0, 14 }, "Secondary", "Text")
+        local resetBtn = bottom("Original", "Original", { 1 / 3, 6 }, "AccentOff", "Text")
+        local doneBtn = bottom("Listo", "Done", { 2 / 3, -2 }, "Accent", "AccentText")
+        searchBtn.Activated:Connect(function()
+            FX.WatchModels(); FX.Dirty = true; FX.Scan(); FX.ApplyAll(); Ed.Refresh()
+        end)
+        resetBtn.Activated:Connect(function()
+            FX.Colors = {}; FX.Rainbow = false
+            FX.RestoreAll(); FX.Save(); Ed.Refresh()
+        end)
+        doneBtn.Activated:Connect(function() overlay.Visible = false end)
+        close.Activated:Connect(function() overlay.Visible = false end)
+        Ed.Overlay = overlay
+    end
+
+    -- tarjetas de partes (se rearman al buscar)
+    local function rebuildGrid()
+        for _, c in ipairs(Ed.Grid:GetChildren()) do
+            if c:IsA("GuiObject") then c:Destroy() end
+        end
+        Ed.Cards = {}
+        for i, g in ipairs(FX.Order) do
+            local card = new("TextButton", {
+                BackgroundColor3 = pal().Secondary, BackgroundTransparency = 0.4, BorderSizePixel = 0,
+                AutoButtonColor = false, Text = "", LayoutOrder = i, ZIndex = 253,
+            }, Ed.Grid)
+            themed(card, "Secondary")
+            corner(card, 12)
+            local st = themed(new("UIStroke", { Color = pal().Accent, Thickness = 1.5, Transparency = 1 }, card), "Accent")
+            local dot = new("Frame", { Size = UDim2.fromOffset(30, 30), Position = UDim2.new(0.5, -15, 0, 10), BorderSizePixel = 0, ZIndex = 254 }, card)
+            corner(dot, 999)
+            new("UIStroke", { Color = WHITE, Thickness = 2, Transparency = 0.5 }, dot)
+            local name = textLabel(card, g.Name, g.Name, 11, Enum.Font.GothamBold, "Text", {
+                Size = UDim2.new(1, -10, 0, 16), Position = UDim2.fromOffset(5, 46), ZIndex = 254,
+                TextXAlignment = Enum.TextXAlignment.Center,
+            })
+            name:SetAttribute("TextSpanish", g.Name)
+            name:SetAttribute("TextEnglish", g.Name)
+            local k = FX.KIND[g.Class]
+            local n = #g.Items
+            textLabel(card, k[1] .. (n > 1 and (" ×" .. n) or ""), k[2] .. (n > 1 and (" ×" .. n) or ""), 9, Enum.Font.GothamMedium, "TextDim", {
+                Size = UDim2.new(1, -10, 0, 14), Position = UDim2.fromOffset(5, 64), ZIndex = 254,
+                TextXAlignment = Enum.TextXAlignment.Center,
+            })
+            card.Activated:Connect(function() Ed.OpenPicker(g) end)
+            Ed.Cards[g.Key] = { Dot = dot, Stroke = st, Group = g }
+        end
+        Ed.Empty.Visible = #FX.Order == 0
+    end
+
+    function Ed.Refresh()
+        if not Ed.Built then return end
+        local particles, trails, lights = 0, 0, 0
+        for _, g in ipairs(FX.Order) do
+            local n = #g.Items
+            if g.Class == "ParticleEmitter" then particles = particles + n
+            elseif g.Class == "Trail" or g.Class == "Beam" then trails = trails + n
+            else lights = lights + n end
+        end
+        setBilingual(Ed.Count,
+            #FX.Order == 0 and "Sin efecto" or ("%d partes · %d texturas"):format(#FX.Order, particles + trails + lights),
+            #FX.Order == 0 and "No effect" or ("%d parts · %d textures"):format(#FX.Order, particles + trails + lights))
+        setBilingual(Ed.CountSub,
+            ("%d partículas · %d estelas/rayos · %d luces"):format(particles, trails, lights),
+            ("%d particles · %d trails/beams · %d lights"):format(particles, trails, lights))
+        Ed.AllDot.BackgroundColor3 = FX.Rainbow and Color3.fromHSV(FX.Hue, 1, 1) or FX.Colors["*"] or (FX.Order[1] and FX.OriginalColor(FX.Order[1])) or WHITE
+        for _, c in pairs(Ed.Cards or {}) do
+            c.Dot.BackgroundColor3 = FX.Shown(c.Group)
+            c.Stroke.Transparency = FX.Colors[c.Group.Key] and 0 or 1
+        end
+        Ed.Opts.Rainbow.Set(FX.Rainbow)
+        Ed.Opts.Solid.Set(FX.Mode == "Solid")
+        Ed.Opts.Movement.Set(FX.Movement)
+        local names = { [0.5] = { "Lenta", "Slow" }, [1] = { "Normal", "Normal" }, [2] = { "Rápida", "Fast" }, [3] = { "Turbo", "Turbo" } }
+        local sp = names[FX.Speed] or { tostring(FX.Speed), tostring(FX.Speed) }
+        setBilingual(Ed.Opts.Speed.Sub, sp[1] .. " · tocá para cambiar", sp[2] .. " · tap to change")
+    end
+    FX.OnScan = function()
+        if Ed.Built then rebuildGrid(); Ed.Refresh() end
+    end
+    FX.OnRainbow = function()
+        if Ed.Built and Ed.Overlay.Visible then
+            Ed.AllDot.BackgroundColor3 = Color3.fromHSV(FX.Hue, 1, 1)
+            for _, c in pairs(Ed.Cards or {}) do c.Dot.BackgroundColor3 = Color3.fromHSV(FX.Hue, 1, 1) end
+        end
+    end
+
+    -- ================= ventana del selector de color =================
+    local function buildPicker()
+        local overlay = new("Frame", {
+            Name = "EffectColorPicker", Active = true, Size = UDim2.new(1, 0, 1, 0),
+            BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.28, BorderSizePixel = 0,
+            Visible = false, ZIndex = 280,
+        }, mainFrame)
+        local panel = themed(new("Frame", {
+            Size = UDim2.new(0.9, 0, 0.9, 0), Position = UDim2.new(0.5, 0, 0.5, 0), AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundColor3 = pal().Background, BorderSizePixel = 0, Active = true, ZIndex = 281,
+        }, overlay), "Background")
+        corner(panel, 12)
+        themed(new("UIStroke", { Color = pal().Stroke, Thickness = 1.4, Transparency = 0.2 }, panel), "Stroke")
+        Pk.Title = textLabel(panel, "Selector de color", "Color picker", 15, Enum.Font.GothamBold, "Text", {
+            Size = UDim2.new(1, -60, 0, 26), Position = UDim2.fromOffset(14, 8), ZIndex = 282,
+        })
+        textLabel(panel, "Tocá el área para elegir saturación y brillo · se ve en vivo", "Tap the area to choose saturation and brightness · live preview",
+            9, Enum.Font.GothamMedium, "TextDim", { Size = UDim2.new(1, -60, 0, 14), Position = UDim2.fromOffset(14, 33), ZIndex = 282 })
+        local close = button(panel, "×", "×", "Secondary", "Text", {
+            Size = UDim2.fromOffset(30, 30), Position = UDim2.new(1, -40, 0, 9), TextSize = 21, ZIndex = 283,
+        })
+
+        local TOP = 56
+        local area = new("Frame", {
+            Size = UDim2.new(0.5, -14, 1, -(TOP + 92)), Position = UDim2.fromOffset(14, TOP),
+            BackgroundColor3 = Color3.fromHSV(0, 1, 1), BorderSizePixel = 0, Active = true, ZIndex = 282,
+        }, panel)
+        corner(area, 8)
+        local whiteLayer = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 283 }, area)
+        corner(whiteLayer, 8)
+        new("UIGradient", { Color = ColorSequence.new(WHITE), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }) }, whiteLayer)
+        local blackLayer = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 284 }, whiteLayer)
+        corner(blackLayer, 8)
+        new("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.new(0, 0, 0)), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }, blackLayer)
+        local svHandle = new("Frame", { Size = UDim2.fromOffset(17, 17), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.fromRGB(8, 8, 8), BorderSizePixel = 0, ZIndex = 286 }, area)
+        corner(svHandle, 20)
+        new("UIStroke", { Color = WHITE, Thickness = 2 }, svHandle)
+
+        local hueBar = new("Frame", {
+            Size = UDim2.new(0, 16, 1, -(TOP + 92)), Position = UDim2.new(0.5, 8, 0, TOP),
+            BackgroundColor3 = Color3.fromRGB(255, 0, 0), BorderSizePixel = 0, Active = true, ZIndex = 282,
+        }, panel)
+        corner(hueBar, 8)
+        new("UIGradient", { Rotation = 90, Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)), ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+            ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)), ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
+            ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)), ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+            ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0)),
+        }) }, hueBar)
+        local hueHandle = new("Frame", { Size = UDim2.new(1, 8, 0, 5), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 286 }, hueBar)
+        corner(hueHandle, 4)
+
+        local column = new("Frame", {
+            Size = UDim2.new(0.5, -50, 1, -(TOP + 92)), Position = UDim2.new(0.5, 36, 0, TOP), BackgroundTransparency = 1, ZIndex = 282,
+        }, panel)
+        new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, column)
+        local swatches = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = 1, ZIndex = 282 }, column)
+        local before = new("Frame", { Size = UDim2.new(0.5, 0, 1, 0), BorderSizePixel = 0, ZIndex = 283 }, swatches)
+        corner(before, 7)
+        local after = new("Frame", { Size = UDim2.new(0.5, 0, 1, 0), Position = UDim2.new(0.5, 0, 0, 0), BorderSizePixel = 0, ZIndex = 283 }, swatches)
+        corner(after, 7)
+        themed(new("UIStroke", { Color = pal().Stroke, Thickness = 1, Transparency = 0.34 }, swatches), "Stroke")
+        local function field(ph, parent, size, order)
+            local f = themed(new("TextBox", {
+                Size = size, BackgroundColor3 = pal().Secondary, BorderSizePixel = 0, Text = "", PlaceholderText = ph,
+                PlaceholderColor3 = pal().TextDim, TextColor3 = pal().Text, TextSize = 11, Font = Enum.Font.Code,
+                ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = order or 0, ZIndex = 283,
+            }, parent), "Secondary", "Text")
+            corner(f, 7)
+            return f
+        end
+        local hexField = field("#RRGGBB · Hex", column, UDim2.new(1, 0, 0, 29), 2)
+        local rgbRow = new("Frame", { Size = UDim2.new(1, 0, 0, 29), BackgroundTransparency = 1, LayoutOrder = 3, ZIndex = 282 }, column)
+        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, rgbRow)
+        local rF = field("R", rgbRow, UDim2.new(1 / 3, -4, 1, 0), 1)
+        local gF = field("G", rgbRow, UDim2.new(1 / 3, -4, 1, 0), 2)
+        local bF = field("B", rgbRow, UDim2.new(1 / 3, -4, 1, 0), 3)
+
+        local PRESETS = {
+            Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 82, 82), Color3.fromRGB(255, 150, 60),
+            Color3.fromRGB(255, 214, 70), Color3.fromRGB(112, 255, 73), Color3.fromRGB(60, 230, 190),
+            Color3.fromRGB(70, 200, 255), Color3.fromRGB(80, 120, 255), Color3.fromRGB(170, 100, 255),
+            Color3.fromRGB(255, 105, 200), Color3.fromRGB(30, 30, 34), Color3.fromRGB(0, 0, 0),
+        }
+        local presetRow = new("Frame", { Size = UDim2.new(1, -28, 0, 24), Position = UDim2.new(0, 14, 1, -84), BackgroundTransparency = 1, ZIndex = 282 }, panel)
+        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, presetRow)
+
+        local function current() return Color3.fromHSV(Pk.H, Pk.S, Pk.V) end
+        local function refresh()
+            local c = current()
+            area.BackgroundColor3 = Color3.fromHSV(Pk.H, 1, 1)
+            after.BackgroundColor3 = c
+            svHandle.Position = UDim2.new(Pk.S, 0, 1 - Pk.V, 0)
+            hueHandle.Position = UDim2.new(0.5, 0, Pk.H, 0)
+            if not hexField:IsFocused() then hexField.Text = "#" .. toHex(c) end
+            if not rF:IsFocused() then rF.Text = tostring(math.floor(c.R * 255 + 0.5)) end
+            if not gF:IsFocused() then gF.Text = tostring(math.floor(c.G * 255 + 0.5)) end
+            if not bF:IsFocused() then bF.Text = tostring(math.floor(c.B * 255 + 0.5)) end
+        end
+        local lastLive = 0
+        local function live(force)
+            local now = os.clock()
+            if not force and now - lastLive < 1 / 30 then return end
+            lastLive = now
+            local key = Pk.Group and Pk.Group.Key or "*"
+            FX.Colors[key] = current()
+            if FX.Rainbow then FX.Rainbow = false; FX.RestoreAll() end
+            FX.ApplyAll()
+            Ed.Refresh()
+        end
+        local function setColor(c, paint)
+            local h, s, v = c:ToHSV()
+            if s > 0.001 then Pk.H = h end
+            Pk.S, Pk.V = s, v
+            refresh()
+            if paint then live(true) end
+        end
+        for i, c in ipairs(PRESETS) do
+            local sw = new("TextButton", { Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(22, 22), BackgroundColor3 = c, BorderSizePixel = 0, LayoutOrder = i, ZIndex = 283 }, presetRow)
+            corner(sw, 999)
+            new("UIStroke", { Color = WHITE, Thickness = 1.5, Transparency = 0.55 }, sw)
+            sw.Activated:Connect(function() setColor(c, true) end)
+        end
+
+        local function bottom(es, en, i, role, textRole)
+            return button(panel, es, en, role, textRole, {
+                Size = UDim2.new(1 / 3, -12, 0, 34), Position = UDim2.new(i / 3, 14 - i * 8, 1, -46), ZIndex = 283,
+            })
+        end
+        local resetBtn = bottom("Original", "Original", 0, "AccentOff", "Text")
+        local cancelBtn = bottom("Cancelar", "Cancel", 1, "Secondary", "Text")
+        local applyBtn = bottom("Aplicar", "Apply", 2, "Accent", "AccentText")
+
+        local function closePicker(keep)
+            local key = Pk.Group and Pk.Group.Key or "*"
+            if not keep then
+                FX.Colors[key] = Pk.Before
+                FX.Rainbow = Pk.WasRainbow
+                FX.RestoreAll()
+                FX.ApplyAll()
+            end
+            FX.Save()
+            Pk.Drag = nil
+            overlay.Visible = false
+            Ed.Refresh()
+        end
+
+        function Ed.OpenPicker(g)
+            Pk.Group = g
+            local key = g and g.Key or "*"
+            Pk.Before = FX.Colors[key]
+            Pk.WasRainbow = FX.Rainbow
+            if g then
+                setBilingual(Pk.Title, "Color · " .. g.Name, "Color · " .. g.Name)
+            else
+                setBilingual(Pk.Title, "Color · Todo el efecto", "Color · Whole effect")
+            end
+            local start = g and FX.Shown(g) or FX.Colors["*"] or (FX.Order[1] and FX.OriginalColor(FX.Order[1])) or WHITE
+            before.BackgroundColor3 = start
+            overlay.Visible = true
+            setColor(start, false)
+        end
+
+        local function updateSV(pos)
+            local size = area.AbsoluteSize
+            if size.X <= 0 or size.Y <= 0 then return end
+            Pk.S = math.clamp((pos.X - area.AbsolutePosition.X) / size.X, 0, 1)
+            Pk.V = math.clamp(1 - (pos.Y - area.AbsolutePosition.Y) / size.Y, 0, 1)
+            refresh(); live(false)
+        end
+        local function updateHue(pos)
+            local size = hueBar.AbsoluteSize
+            if size.Y <= 0 then return end
+            Pk.H = math.clamp((pos.Y - hueBar.AbsolutePosition.Y) / size.Y, 0, 0.999)
+            refresh(); live(false)
+        end
+        area.InputBegan:Connect(function(i) if isPress(i) then Pk.Drag = "SV"; updateSV(i.Position) end end)
+        hueBar.InputBegan:Connect(function(i) if isPress(i) then Pk.Drag = "H"; updateHue(i.Position) end end)
+        UserInputService.InputChanged:Connect(function(i)
+            if not Pk.Drag or not overlay.Visible then return end
+            if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
+                if Pk.Drag == "SV" then updateSV(i.Position) else updateHue(i.Position) end
+            end
+        end)
+        UserInputService.InputEnded:Connect(function(i)
+            if Pk.Drag and isPress(i) then Pk.Drag = nil; live(true) end
+        end)
+        hexField.FocusLost:Connect(function()
+            local c = fromHex(hexField.Text)
+            if c then setColor(c, true) else refresh() end
+        end)
+        local function applyRGB()
+            setColor(Color3.fromRGB(math.clamp(tonumber(rF.Text) or 0, 0, 255), math.clamp(tonumber(gF.Text) or 0, 0, 255), math.clamp(tonumber(bF.Text) or 0, 0, 255)), true)
+        end
+        rF.FocusLost:Connect(applyRGB); gF.FocusLost:Connect(applyRGB); bF.FocusLost:Connect(applyRGB)
+        resetBtn.Activated:Connect(function()
+            local key = Pk.Group and Pk.Group.Key or "*"
+            FX.Colors[key] = nil
+            if key == "*" then FX.Colors = {} end
+            FX.RestoreAll(); FX.ApplyAll(); Ed.Refresh()
+            local g = Pk.Group or FX.Order[1]
+            setColor(g and FX.Shown(g) or WHITE, false)
+        end)
+        cancelBtn.Activated:Connect(function() closePicker(false) end)
+        close.Activated:Connect(function() closePicker(false) end)
+        applyBtn.Activated:Connect(function() closePicker(true) end)
+    end
+
+    function Ed.Open()
+        if not Ed.Built then
+            mainFrame = TabExtra.Page:FindFirstAncestor("Main") or TabExtra.Page.Parent
+            buildEditor()
+            buildPicker()
+            Ed.Built = true
+        end
+        FX.WatchModels()
+        FX.Scan()
+        Ed.Overlay.Visible = true
+        Ed.Refresh()
+    end
+
+    YYSectionHeader(TabExtra, 6.40, "EFECTOS", "EFFECTS")
+    YYPlace(TabExtra, 6.41)
+    TabExtra:CreateLabel("Cambiá el color de tu aura, alas, corona o cualquier efecto equipado. Busca todas sus partes solo y se mantiene en cada ronda. Solo lo ves vos.",
+        "Change the color of your aura, wings, crown or any equipped effect. Finds all its parts by itself and keeps it every round. Only you see it.", 11)
+    TabExtra:CreateButton("Editor de efectos", "Effect Editor", function()
+        local ok, err = pcall(Ed.Open)
+        if not ok then warn("[Editor de efectos] " .. tostring(err)) end
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupEffectEditor)
+
+-- ===== ANTI TARGET (Extra · Partida) =====
+-- v118 (pedido de Nick, idea de un usuario). Cómo decide Evade el golpe (Objects.Game.Tasks:TestRange, leído en
+-- vivo): el servidor mide la distancia entre el bot y TU posición en el servidor; si es muy chica te tumba directo,
+-- si no le pregunta a tu cliente por Remotes.Character.VerifyRange (OnClientInvoke en CharacterService) y con
+-- "false" no hay golpe (hasta 5 desacuerdos en 3 s si el servidor te ve cerca).
+-- Por eso Anti Target hace dos cosas mientras está activo:
+--   1) VerifyRange siempre responde false.
+--   2) Si hay un bot a menos de 80 studs, el servidor te ve 30 studs más allá, del lado opuesto al bot (desync:
+--      en Heartbeat se mueve el root y en RenderStepped vuelve). Sin bots cerca no se toca la posición.
+-- Probado en vivo con YinExec (8 dic, servidor VIP, ronda activa, sin god, Mimic insertado):
+--   control: tumbado a 4.0 s · solo desync: tumbado a 3.3 s · desync + VerifyRange: NO tumbado en 13 s (1 Mimic a
+--   2-18 studs) y en 12 s (2 Mimic a 4-19 studs).
+-- Para que agarrar / revivir / cargar no se bugueen: el remote Character.Interact se demora 3 frames con el desync
+-- en pausa (el servidor te ve en tu lugar real) y queda en pausa mientras revivís, cargás, te cargan o estás caído.
+YYAT = { On = false, Far = Vector3.new(0, 0, 600), OldVR = nil, PauseUntil = 0, ReviveUntil = 0, Passing = false, Real = nil, Root = nil, Conns = {} }
+
+function setupAntiTarget()
+    local AT = YYAT
+    local CS = nil
+
+    local function localRegistry()
+        if not CS then
+            local ok, mod = pcall(function() return require(ReplicatedStorage.Services.Asset.CharacterService) end)
+            if ok and type(mod) == "table" and type(mod.GetLocalCharacter) == "function" then CS = mod end
+        end
+        if not CS then return nil end
+        local ok, c = pcall(function() return CS:GetLocalCharacter() end)
+        if ok and type(c) == "table" and type(c.DataRegistry) == "table" then return c.DataRegistry end
+        return nil
+    end
+
+    local function truthy(v) return v ~= nil and v ~= false and v ~= 0 end
+
+    -- v122 (un usuario: "auto carry no anda bien y cuando alguien revive se siente con delay"): si hay un compañero
+    -- caído a 15 studs o menos, el servidor te ve en tu lugar real ANTES de agarrar/revivir (no recién al tocar).
+    local nearCache, nearAt = false, 0
+    local function nearDowned(pos)
+        if os.clock() - nearAt < 0.1 then return nearCache end
+        nearAt, nearCache = os.clock(), false
+        if not CS then return false end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then
+                local ok, cd = pcall(function() return CS:GetCharacterFromPlayer(p) end)
+                local reg = ok and type(cd) == "table" and cd.DataRegistry
+                local caido = false
+                if reg then pcall(function() caido = truthy(reg:Get("Downed")) or reg:Get("State") == "Downed" end) end
+                local folder = Workspace:FindFirstChild("Players")
+                local m = folder and folder:FindFirstChild(p.Name)
+                if caido and m and m.PrimaryPart and (m.PrimaryPart.Position - pos).Magnitude <= 15 then
+                    nearCache = true
+                    break
+                end
+            end
+        end
+        return nearCache
+    end
+
+    local function paused(pos)
+        local now = os.clock()
+        if now < AT.PauseUntil or now < AT.ReviveUntil then return true end
+        local reg = localRegistry()
+        if not reg then return false end
+        local ok, res = pcall(function()
+            local st = tostring(reg:Get("State"))
+            return st == "Downed" or st == "Carried" or st == "Ragdolling" or st:sub(1, 5) == "Carry" -- v122: CarryIdle/CarryMove/...
+                or truthy(reg:Get("Downed")) or truthy(reg:Get("Carried")) or truthy(reg:Get("Carrying"))
+                or truthy(reg:Get("Ragdolling"))
+        end)
+        if ok and res == true then return true end
+        return pos ~= nil and nearDowned(pos)
+    end
+
+    local function rootPart()
+        local model = Workspace:FindFirstChild("Players")
+        model = model and model:FindFirstChild(LocalPlayer.Name) or LocalPlayer.Character
+        return model and model:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function bots(rootPos)
+        local best, bestPos = math.huge, nil
+        local folder = Workspace:FindFirstChild("Players")
+        if not folder then return best, nil end
+        for _, m in ipairs(folder:GetChildren()) do
+            if m:GetAttribute("AI") then
+                local r = m.PrimaryPart or m:FindFirstChild("HumanoidRootPart")
+                if r then
+                    local d = (r.Position - rootPos).Magnitude
+                    if d < best then best, bestPos = d, r.Position end
+                end
+            end
+        end
+        return best, bestPos
+    end
+
+    -- copia de la función original del juego (CharacterService) por si el executor no tiene getcallbackvalue
+    local function originalVerify(tag, range)
+        local target
+        for _, m in pairs(Workspace.Players:GetChildren()) do
+            if m:GetAttribute("Tag") == tag then target = m end
+        end
+        local ch = LocalPlayer.Character
+        if target == nil or target.PrimaryPart == nil or ch == nil or ch.Parent == nil or ch.PrimaryPart == nil then
+            return true
+        end
+        return (ch.PrimaryPart.Position - target.PrimaryPart.Position).Magnitude <= range
+    end
+
+    local function verifyRemote()
+        local ok, r = pcall(function() return YYGetRemote("Character", "VerifyRange", 5) end)
+        return ok and r or nil
+    end
+
+    local function stop()
+        for _, c in ipairs(AT.Conns) do pcall(function() c:Disconnect() end) end
+        AT.Conns = {}
+        pcall(function() RunService:UnbindFromRenderStep("YYAT_Restore") end)
+        if AT.Real and AT.Root and AT.Root.Parent then pcall(function() AT.Root.CFrame = AT.Real end) end
+        AT.Real, AT.Root = nil, nil
+        local vr = verifyRemote()
+        if vr then pcall(function() vr.OnClientInvoke = AT.OldVR or originalVerify end) end
+    end
+
+    local function start()
+        stop()
+        local vr = verifyRemote()
+        if vr then
+            if not AT.OldVR and type(getcallbackvalue) == "function" then
+                pcall(function() AT.OldVR = getcallbackvalue(vr, "OnClientInvoke") end)
+            end
+            pcall(function() vr.OnClientInvoke = function() return false end end)
+        end
+        -- v120 (pedido de Nick): mientras está activo el servidor te ve SIEMPRE 600 studs lejos (los bots se van para
+        -- allá y no te rodean). Probado en vivo: 18 s sin tumbo; el Mimic se fue al punto falso y cayó al vacío.
+        -- v122 (un usuario: "front jump no anda bien"): la posición falsa se pone con task.defer, o sea DESPUÉS de todo lo
+        -- que corre en Heartbeat (Front Jump, Auto Carry, rayos...), así esos scripts leen tu posición real.
+        -- Probado en vivo: otros Heartbeat y loops con task.wait vieron la posición real 130 de 130 veces, y el bot no te tumbó.
+        table.insert(AT.Conns, RunService.Heartbeat:Connect(function()
+            AT.Real = nil
+            local root = rootPart()
+            if not root then return end
+            if paused(root.Position) then return end
+            task.defer(function()
+                if not AT.On or not root.Parent then return end

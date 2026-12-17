@@ -1,0 +1,757 @@
+        end
+    end
+end
+
+local autoSpawnLoopStarted = false
+local function StartAutoSpawnLoop()
+    if autoSpawnLoopStarted then return end
+    autoSpawnLoopStarted = true
+
+    task.spawn(function()
+        while true do
+            if Config.EnableAutoForceSpawn then
+                pcall(applyAutoSpawn)
+            end
+            task.wait(0.2)
+        end
+    end)
+end
+
+StartAutoSpawnLoop()
+end -- fin del bloque de locales
+
+print("OK AUTO SPAWN: Function loaded successfully")
+
+do -- bloque de locales: libera 8 variables locales del script principal
+local antiBotLastFired = 0
+
+local function antiBotFindGroundY(position, excludeInstance)
+    _rpAntiBot.FilterDescendantsInstances = {excludeInstance}
+    local origin = position + Vector3.new(0, 50, 0)
+    local ok, result = pcall(function()
+        return Workspace:Raycast(origin, Vector3.new(0, -1000, 0), _rpAntiBot)
+    end)
+    if ok and result then
+        return result.Position.Y
+    end
+    return nil
+end
+
+local function antiBotGetOtherPlayers(chars)
+    local list = {}
+    for i = 1, #chars do
+        local v = chars[i]
+        if type(v) == "table" and v.Done and not v.Local and v.PlayerReference and v.PrimaryPart then
+            list[#list + 1] = v
+        end
+    end
+    return list
+end
+
+-- Anti Bot v2: elige el lugar MÁS SEGURO en vez de uno al azar.
+--  · mira a TODOS los bots (no solo el primero) y reacciona al más cercano
+--  · prueba puntos alejándose del bot (hacia atrás y a los costados, 35 a 70 studs) y junto a jugadores vivos
+--    que no estén caídos; descarta los que quedan cerca de cualquier bot
+--  · cada punto necesita piso debajo y lugar para pararse (no te mete dentro de techos o paredes)
+--  · no hace nada si estás caído o te están llevando
+local function antiBotMyState(chars)
+    for i = 1, #chars do
+        local v = chars[i]
+        if type(v) == "table" and v.Local then
+            local ok, state = pcall(function() return v.State and v.State.State end)
+            return ok and state or nil
+        end
+    end
+    return nil
+end
+
+local function antiBotSafeSpot(candidate, char)
+    local groundY = antiBotFindGroundY(candidate, char)
+    if not groundY then return nil end
+    local spot = Vector3.new(candidate.X, groundY + 3, candidate.Z)
+    -- lugar para pararse: nada sólido 5 studs arriba del punto
+    _rpAntiBot.FilterDescendantsInstances = { char }
+    local okUp, hitUp = pcall(function()
+        return Workspace:Raycast(spot, Vector3.new(0, 5, 0), _rpAntiBot)
+    end)
+    if okUp and hitUp then return nil end
+    return spot
+end
+
+local function applyAntiBot()
+    if not Config.EnableAntiBot then return end
+
+    local now = tick()
+    if now - antiBotLastFired < Config.AntiBotCooldown then return end
+
+    local char = LocalPlayer.Character
+    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    local charService = FindCharService()
+    if not charService then return end
+
+    local ok, chars = pcall(function() return charService:GetCharacters() end)
+    if not ok or not chars then return end
+
+    local myState = antiBotMyState(chars)
+    if myState == "Downed" or myState == "Carried" then return end
+
+    local myPos = myRoot.Position
+    local bots = {}
+    local nearest, nearestDist = nil, math.huge
+    for i = 1, #chars do
+        local v = chars[i]
+        if type(v) == "table" and v.Done and v.AI == true and v.PrimaryPart then
+            local okPos, pos = pcall(function() return v.PrimaryPart.Position end)
+            if okPos then
+                bots[#bots + 1] = pos
+                local d = (pos - myPos).Magnitude
+                if d < nearestDist then nearest, nearestDist = pos, d end
+            end
+        end
+    end
+    if not nearest or nearestDist >= Config.AntiBotDistance then return end
+
+    local function botClearance(p)
+        local m = math.huge
+        for _, b in ipairs(bots) do
+            local d = (b - p).Magnitude
+            if d < m then m = d end
+        end
+        return m
+    end
+
+    local candidates = {}
+    -- 1) alejándose del bot: atrás y en abanico a los costados
+    local away = myPos - nearest
+    away = Vector3.new(away.X, 0, away.Z)
+    if away.Magnitude < 0.1 then away = Vector3.new(1, 0, 0) end
+    away = away.Unit
+    for _, angle in ipairs({ 0, 35, -35, 70, -70 }) do
+        local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(away)
+        for _, radius in ipairs({ 45, 70, 35 }) do
+            candidates[#candidates + 1] = myPos + dir * radius
+        end
+    end
+    -- 2) junto a jugadores vivos (no caídos ni llevados)
+    for _, v in ipairs(antiBotGetOtherPlayers(chars)) do
+        local okState, state = pcall(function() return v.State and v.State.State end)
+        if not (okState and (state == "Downed" or state == "Carried")) then
+            local okPos, pos = pcall(function() return v.PrimaryPart.Position end)
+            if okPos then
+                candidates[#candidates + 1] = pos + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
+            end
+        end
+    end
+
+    -- el mejor: el que queda más lejos de cualquier bot (mínimo el doble de la distancia de reacción)
+    local minSafe = math.max(Config.AntiBotDistance * 2, 30)
+    local best, bestScore = nil, -math.huge
+    local checks = 0
+    for _, c in ipairs(candidates) do
+        local clearance = botClearance(c)
+        if clearance >= minSafe and clearance > bestScore then
+            checks = checks + 1
+            local spot = antiBotSafeSpot(c, char)
+            if spot then
+                best, bestScore = spot, clearance
+            end
+            if checks >= 12 then break end -- límite de raycasts por intento (liviano)
+        end
+    end
+    if not best then return end
+
+    pcall(function()
+        local look = (best - nearest) * Vector3.new(1, 0, 1)
+        myRoot.CFrame = look.Magnitude > 0.1 and CFrame.new(best, best + look) or CFrame.new(best)
+    end)
+    antiBotLastFired = now
+    print("✓ [AntiBot] Bot a " .. string.format("%.1f", nearestDist) .. " studs — movido a " .. string.format("%.0f", bestScore) .. " studs del bot más cercano")
+end
+
+local antiBotLoopStarted = false
+local antiBotAccumulator = 0
+local ANTIBOT_REFRESH = 0.25
+local function StartAntiBotLoop()
+    if antiBotLoopStarted then return end
+    antiBotLoopStarted = true
+
+    RunService.Heartbeat:Connect(function(dt)
+        if not Config.EnableAntiBot then return end
+        antiBotAccumulator = antiBotAccumulator + dt
+        if antiBotAccumulator < ANTIBOT_REFRESH then return end
+        antiBotAccumulator = 0
+        pcall(applyAntiBot)
+    end)
+end
+
+StartAntiBotLoop()
+end -- fin del bloque de locales
+
+print("OK ANTI BOT: Function loaded successfully")
+
+do -- bloque de locales: libera 9 variables locales del script principal
+local espDownEntries      = {}
+local espDownAccumulator  = 0
+local espDownConnection   = nil
+local ESP_DOWN_COLOR      = Color3.fromRGB(255, 140, 0)
+local ESP_DOWN_REFRESH    = 0.15
+
+local function espDownClearEntry(tag)
+    local e = espDownEntries[tag]
+    if not e then return end
+    pcall(function() if e.highlight then e.highlight:Destroy() end end)
+    pcall(function() if e.billboard then e.billboard:Destroy() end end)
+    espDownEntries[tag] = nil
+end
+
+local function espDownClearAll()
+    for tag in pairs(espDownEntries) do
+        espDownClearEntry(tag)
+    end
+end
+
+local function espDownCreateEntry(tag, primaryPart, displayName, userId)
+    espDownClearEntry(tag)
+    -- restos de una ejecución anterior del script en la misma parte (si no, se ven 2 tarjetas)
+    for _, old in ipairs(primaryPart:GetChildren()) do
+        if old.Name == "__EspDown_Billboard" or old.Name == "__EspDown_Highlight" then
+            pcall(function() old:Destroy() end)
+        end
+    end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "__EspDown_Highlight"
+    highlight.Adornee = primaryPart.Parent or primaryPart
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.FillColor = ESP_DOWN_COLOR
+    highlight.OutlineColor = ESP_DOWN_COLOR
+    highlight.FillTransparency = 0.5
+    highlight.OutlineTransparency = 0
+    highlight.Enabled = true
+    highlight.Parent = primaryPart
+
+    local cardUI = makeEspCard(primaryPart, nil, userId, displayName or "?", 4)
+    setEspCardTheme(cardUI, "downed")
+    cardUI.sub.Text = scriptText("Necesita ayuda", "Needs help")
+    local billboard = cardUI.billboard
+    billboard.Name = "__EspDown_Billboard"
+    billboard.Enabled = true
+    billboard.Parent = primaryPart
+
+    espDownEntries[tag] = { highlight = highlight, billboard = billboard, label = cardUI.sub, ui = cardUI, part = primaryPart, displayName = displayName or "?" }
+end
+
+-- tema según el estado: caído (rojo/naranja) o alguien lo lleva (negro)
+local function espDownSetCarried(e, carried)
+    if not e or e.carried == carried then return end
+    e.carried = carried
+    setEspCardTheme(e.ui, carried and "carried" or "downed")
+    pcall(function()
+        e.highlight.FillColor = carried and Color3.fromRGB(20, 20, 24) or ESP_DOWN_COLOR
+        e.highlight.OutlineColor = carried and Color3.fromRGB(255, 255, 255) or ESP_DOWN_COLOR
+        e.highlight.FillTransparency = carried and 0.35 or 0.5
+    end)
+end
+
+-- nombre del jugador cuyo personaje tiene ese Tag (el dato "Carried" del caído guarda el Tag de quien lo lleva)
+local function espDownNameFromTag(tag)
+    if tag == nil or tag == 0 or tag == false then return nil end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character and p.Character:GetAttribute("Tag") == tag then
+            return p.DisplayName
+        end
+    end
+    return nil
+end
+
+local function espDownRefresh()
+    if not Config.EnableEspDown then return end
+
+    local charService = FindCharService()
+    if not charService then return end
+
+    local ok, chars = pcall(function() return charService:GetCharacters() end)
+    if not ok or not chars then return end
+
+    local downedNow = {}
+    for i = 1, #chars do
+        local v = chars[i]
+        if type(v) == "table" and v.Done and not v.Local and v.Tag and v.PrimaryPart then
+            local okState, state = pcall(function()
+                return v.State and v.State.State
+            end)
+            -- "Carried" = un caído que alguien está llevando: antes la tarjeta desaparecía, ahora queda en negro
+            if okState and (state == "Downed" or state == "Carried") then
+                downedNow[v.Tag] = v
+            end
+        end
+    end
+
+    for tag in pairs(espDownEntries) do
+        if not downedNow[tag] then
+            espDownClearEntry(tag)
+        end
+    end
+
+    for tag, v in pairs(downedNow) do
+        if not espDownEntries[tag] then
+            local displayName = "?"
+            local userId = nil
+            pcall(function()
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p.Character then
+                        local attr = p.Character:GetAttribute("Tag")
+                        if attr == tag then
+                            displayName = p.DisplayName
+                            userId = p.UserId
+                            break
+                        end
+                    end
+                end
+            end)
+            espDownCreateEntry(tag, v.PrimaryPart, displayName, userId)
+        end
+        local e = espDownEntries[tag]
+        if e and e.label then
+            pcall(function()
+                local carried = v.State.State == "Carried"
+                espDownSetCarried(e, carried)
+                local char = LocalPlayer.Character
+                local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+                local camera = Workspace.CurrentCamera
+                local from = (myRoot and myRoot.Position) or (camera and camera.CFrame.Position)
+                if from and v.PrimaryPart then
+                    local distance = (v.PrimaryPart.Position - from).Magnitude
+                    local dist = math.floor(distance + 0.5)
+                    setEspCardDistance(e.ui, distance)
+                    if carried then
+                        local carrier = nil
+                        pcall(function() carrier = espDownNameFromTag(v.DataRegistry:Get("Carried")) end)
+                        e.label.Text = (carrier and (scriptText("Lo lleva ", "Carried by ") .. carrier) or scriptText("Alguien lo lleva", "Someone has them")) .. " · " .. dist .. " m"
+                    else
+                        e.label.Text = scriptText("Necesita ayuda", "Needs help") .. " · " .. dist .. " m"
+                    end
+                end
+            end)
+        end
+    end
+end
+
+function espDownSetEnabled(state)
+    if state then
+        if not espDownConnection then
+            espDownConnection = RunService.Heartbeat:Connect(function(dt)
+                espDownAccumulator = espDownAccumulator + dt
+                if espDownAccumulator >= ESP_DOWN_REFRESH then
+                    espDownAccumulator = 0
+                    pcall(espDownRefresh)
+                end
+            end)
+        end
+    else
+        if espDownConnection then
+            espDownConnection:Disconnect()
+            espDownConnection = nil
+        end
+        espDownClearAll()
+    end
+end
+end -- fin del bloque de locales
+
+if Config.EnableEspDown then
+    task.defer(function()
+        espDownSetEnabled(true)
+    end)
+end
+
+print("OK ESP DOWN: Function loaded successfully")
+
+do -- bloque de locales: libera 9 variables locales del script principal
+local autoCarryLoopStarted = false
+-- Auto Carry: logica tomada de Dara Hub (Heartbeat/estado Movement + downed/ragdoll + Interact "Carry")
+local carryLastAttempt = 0
+local CarryCharacterService = nil
+
+local carryStates = {
+    Carry = true, CarrySlide = true, CarrySlideAir = true,
+    CarryAir = true, Carried = true, CarryMove = true, CarryIdle = true,
+    CarryCrouchIdle = true, CarryCrouchMove = true,
+}
+
+local function getCarryCharacterService()
+    if CarryCharacterService then return CarryCharacterService end
+    local ok, svc = pcall(function()
+        local services = ReplicatedStorage:FindFirstChild("Services")
+        local asset = services and services:FindFirstChild("Asset")
+        local module = asset and asset:FindFirstChild("CharacterService")
+        return module and require(module) or nil
+    end)
+    if ok and svc then CarryCharacterService = svc end
+    return CarryCharacterService
+end
+
+local function carryIsDowned(player)
+    local char = player.Character
+    if not char then return false end
+    local svc = getCarryCharacterService()
+    if svc then
+        local ok, charData = pcall(function() return svc:GetCharacterFromPlayer(player) end)
+        if ok and charData and charData.DataRegistry and charData.DataRegistry:Get("Downed") then
+            return true
+        end
+    end
+    local folder = Workspace:FindFirstChild("Players")
+    local folderPlr = folder and folder:FindFirstChild(player.Name)
+    if folderPlr then
+        local d = folderPlr:GetAttribute("Downed")
+        if d == true or d == 1 or d == "true" then return true end
+    end
+    if char:GetAttribute("Downed") == true then return true end
+    return false
+end
+
+local function carryIsRagdolled(player)
+    local char = player.Character
+    if not char then return false end
+    if char:FindFirstChild("RagdollConstraints") then return true end
+    local svc = getCarryCharacterService()
+    local charData = svc and svc:GetCharacterFromPlayer(player)
+    if charData and charData.DataRegistry and charData.DataRegistry:Get("Ragdolling") then
+        return true
+    end
+    if char.PrimaryPart and char.PrimaryPart.Anchored then return true end
+    return false
+end
+
+local function applyAutoCarry()
+    if not Config.EnableAutoCarry then return end
+
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local svc = getCarryCharacterService()
+    if not svc then return end
+    local charData = svc:GetCharacterFromPlayer(LocalPlayer)
+    local movement = charData and charData.Movement
+    if not movement then return end
+    -- ya estás cargando (a mano o con el auto): se renueva el bloqueo para no disparar "Carry" encima,
+    -- porque el juego lo toma como soltar
+    if carryStates[movement.State] then
+        carryLastAttempt = tick()
+        YYCarryPendingUntil = nil
+        return
+    end
+
+    local interact = GetInteractRemote()
+    if not interact then return end
+
+    local cooldown = (type(Config.CarryInterval) == "number" and Config.CarryInterval > 0)
+        and Config.CarryInterval or 0.2
+    local now = tick()
+    -- después de disparar, hasta 0.4 s esperando que el juego confirme el agarre (si no, se reintenta)
+    if YYCarryPendingUntil and now < YYCarryPendingUntil then return end
+    if now - carryLastAttempt < cooldown then return end
+
+    local range = (type(Config.CarryRange) == "number" and Config.CarryRange > 0)
+        and Config.CarryRange or 30
+
+    -- el caído más cercano dentro del rango
+    local bestTag, bestDist = nil, range
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other ~= LocalPlayer then
+            local otherChar = other.Character
+            if otherChar and carryIsDowned(other) and not carryIsRagdolled(other) then
+                local otherHRP = otherChar:FindFirstChild("HumanoidRootPart")
+                local targetTag = otherChar:GetAttribute("Tag")
+                if otherHRP and targetTag then
+                    local dist = (hrp.Position - otherHRP.Position).Magnitude
+                    if dist <= bestDist then
+                        bestTag, bestDist = targetTag, dist
+                    end
+                end
+            end
+        end
+    end
+    if bestTag then
+        pcall(function()
+            interact:FireServer("Carry", bestTag)
+        end)
+        carryLastAttempt = now
+        YYCarryPendingUntil = now + 0.4
+    end
+end
+
+local function StartAutoCarryLoop()
+    if autoCarryLoopStarted then return end
+    autoCarryLoopStarted = true
+
+    task.spawn(function()
+        while true do
+            if Config.EnableAutoCarry then
+                pcall(applyAutoCarry)
+            end
+            local interval = (type(Config.CarryInterval) == "number" and Config.CarryInterval > 0)
+                and Config.CarryInterval or 0.2
+            task.wait(interval)
+        end
+    end)
+end
+
+StartAutoCarryLoop()
+end -- fin del bloque de locales
+
+print("OK AUTO CARRY: Function loaded successfully")
+
+do -- bloque de locales: libera 4 variables locales del script principal
+local autoSaveLoopStarted = false
+local autoSaveBusy        = false
+
+local function applyAutoSave()
+    if not Config.EnableAutoSave then return end
+    if autoSaveBusy then return end
+
+    local charService = FindCharService()
+    local interact    = GetInteractRemote()
+    if not charService or not interact then return end
+
+    local char   = LocalPlayer.Character
+    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    local ok, chars = pcall(function() return charService:GetCharacters() end)
+    if not ok or not chars then return end
+
+    for i = 1, #chars do
+        if not Config.EnableAutoSave then return end
+        local v = chars[i]
+
+        if type(v) == "table" and v.Done and not v.Local then
+            local okState, isDowned = pcall(function()
+                return v.State and v.State.State == "Downed"
+            end)
+
+            if okState and isDowned and v.PrimaryPart then
+                autoSaveBusy = true
+
+                local savedTag = v.Tag
+                pcall(function()
+                    local targetPos = v.PrimaryPart.Position
+                    myRoot.CFrame = CFrame.new(targetPos + Vector3.new(0, 2, 0))
+
+                    task.wait(0.1)
+
+                    interact:FireServer("Revive", savedTag, true)
+
+                    local reviveLength = 1.5
+                    pcall(function()
+                        reviveLength = v.DataRegistry:Get("ReviveLength") or 1.5
+                    end)
+
+                    task.wait(reviveLength)
+
+                    local stillOk, stillDowned = pcall(function()
+                        return v.State.State == "Downed" and v.PrimaryPart ~= nil
+                    end)
+
+                    if Config.EnableAutoSave and stillOk and stillDowned then
+                        interact:FireServer("Revive", savedTag)
+                    end
+                end)
+
+                autoSaveBusy = false
+                break
+            end
+        end
+    end
+end
+
+local function StartAutoSaveLoop()
+    if autoSaveLoopStarted then return end
+    autoSaveLoopStarted = true
+
+    task.spawn(function()
+        while true do
+            if Config.EnableAutoSave then
+                pcall(applyAutoSave)
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
+StartAutoSaveLoop()
+end -- fin del bloque de locales
+
+print("OK AUTO SAVE: Function loaded successfully")
+
+do -- bloque de locales: libera 5 variables locales del script principal
+local figure8T            = 0
+local figure8CenterCF     = nil
+local figure8Conn         = nil
+local figure8PrevAnchor   = false
+local figure8PrevWalkSpd  = 16
+
+function StopFigure8Loop()
+    if figure8Conn then
+        figure8Conn:Disconnect()
+        figure8Conn = nil
+    end
+    local char = LocalPlayer.Character
+    if char then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = figure8PrevWalkSpd end
+    end
+    figure8CenterCF = nil
+    print("X Figure-8 Loop STOPPED")
+end
+
+function StartFigure8Loop()
+    StopFigure8Loop()
+
+    local char = LocalPlayer.Character
+    if not char then
+        warn("[Figure-8] No character found")
+        return
+    end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then
+        warn("[Figure-8] HumanoidRootPart or Humanoid not found")
+        return
+    end
+
+    figure8PrevAnchor  = hrp.Anchored
+    figure8PrevWalkSpd = hum.WalkSpeed
+
+    hum.WalkSpeed  = 0
+    figure8T       = 0
+
+    local lookVec = hrp.CFrame.LookVector
+    figure8CenterCF = CFrame.new(hrp.Position)
+        * CFrame.Angles(0, math.atan2(lookVec.X, lookVec.Z), 0)
+
+    print("✓ Figure-8 Loop STARTED at " .. tostring(hrp.Position))
+
+    figure8Conn = RunService.Heartbeat:Connect(function(dt)
+        if not Config.EnableFigure8 then return end
+
+        local char2 = LocalPlayer.Character
+        if not char2 then return end
+        local hrp2 = char2:FindFirstChild("HumanoidRootPart")
+        if not hrp2 then return end
+
+        figure8T = figure8T + Config.Figure8Speed * dt
+
+        local R  = Config.Figure8Radius
+        local t  = figure8T
+
+        local localX =  R       * math.cos(t)
+        local localZ = (R * 0.5)* math.sin(2 * t)
+        local tanX   = -R       * math.sin(t)
+        local tanZ   =  R       * math.cos(2 * t)
+
+        local right   = figure8CenterCF.RightVector
+        local forward = figure8CenterCF.LookVector
+        local origin  = figure8CenterCF.Position
+
+        local worldPos = origin + right * localX + forward * localZ
+        worldPos = Vector3.new(worldPos.X, origin.Y, worldPos.Z)
+
+        local worldTan = right * tanX + forward * tanZ
+        local tanMag   = worldTan.Magnitude
+
+        local newCF
+        if tanMag > 0.01 then
+            newCF = CFrame.new(worldPos, worldPos + worldTan)
+        else
+            newCF = CFrame.new(worldPos, worldPos + forward)
+        end
+
+        hrp2.CFrame = newCF
+        hrp2.AssemblyLinearVelocity  = Vector3.zero
+        hrp2.AssemblyAngularVelocity = Vector3.zero
+    end)
+end
+end -- fin del bloque de locales
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if Config.EnableFigure8 then
+        Config.EnableFigure8 = false
+        StopFigure8Loop()
+        print("[Figure-8] Character respawned — loop deactivated automatically")
+    end
+end)
+
+print("OK FIGURE-8 LOOP: Function loaded successfully")
+
+do -- bloque de locales: libera 5 variables locales del script principal
+local lissajousT            = 0
+local lissajousCenterCF     = nil
+local lissajousConn         = nil
+local lissajousPrevAnchor   = false
+local lissajousPrevWalkSpd  = 16
+
+function StopLissajousLoop()
+    if lissajousConn then
+        lissajousConn:Disconnect()
+        lissajousConn = nil
+    end
+    local char = LocalPlayer.Character
+    if char then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = lissajousPrevWalkSpd end
+    end
+    lissajousCenterCF = nil
+    print("X Lissajous Loop STOPPED")
+end
+
+function StartLissajousLoop()
+    StopLissajousLoop()
+
+    local char = LocalPlayer.Character
+    if not char then
+        warn("[Lissajous] No character found")
+        return
+    end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then
+        warn("[Lissajous] HumanoidRootPart or Humanoid not found")
+        return
+    end
+
+    lissajousPrevAnchor  = hrp.Anchored
+    lissajousPrevWalkSpd = hum.WalkSpeed
+
+    hum.WalkSpeed = 0
+    lissajousT    = 0
+
+    local lookVec = hrp.CFrame.LookVector
+    lissajousCenterCF = CFrame.new(hrp.Position)
+        * CFrame.Angles(0, math.atan2(lookVec.X, lookVec.Z), 0)
+
+    print("✓ Lissajous Loop STARTED at " .. tostring(hrp.Position))
+
+    lissajousConn = RunService.Heartbeat:Connect(function(dt)
+        if not Config.EnableLissajous then return end
+
+        local char2 = LocalPlayer.Character
+        if not char2 then return end
+        local hrp2 = char2:FindFirstChild("HumanoidRootPart")
+        if not hrp2 then return end
+
+        lissajousT = lissajousT + Config.LissajousSpeed * dt
+
+        local R  = Config.LissajousRadius
+        local t  = lissajousT
+        local ph = math.pi / 4
+
+        local localX = R * math.sin(3 * t)
+        local localZ = R * math.sin(2 * t + ph)
+        local tanX   = 3 * R * math.cos(3 * t)
+        local tanZ   = 2 * R * math.cos(2 * t + ph)

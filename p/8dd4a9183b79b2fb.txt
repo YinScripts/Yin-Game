@@ -1,0 +1,524 @@
+function setupYinIA()
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local GENV = (type(getgenv) == "function" and getgenv()) or _G
+    local PathfindingService = game:GetService("PathfindingService")
+    local TweenService = game:GetService("TweenService")
+    local IA = {
+        On = false, Paused = false, Cam = true, Revive = true, Tricks = true, Practice = true, ShowPath = false,
+        Follow = true, FollowDelay = 4, FollowKey = nil, FollowName = "", Trail = {}, FollowSince = 0,
+        Danger = 42, ReviveRange = 120,
+        Mode = "idle", Detail = "", Target = nil, TargetKind = nil, Path = nil, PathIdx = 2, PathFor = nil, Planning = false,
+        PathFails = 0, PathProgressT = 0, LastReplan = 0, BadSpots = {}, Boost = 1.35, Boosting = false, BoostUntil = 0, SavedSpeed = nil,
+        Heading = nil, SteerDir = nil, NextSteer = 0, LowAhead = false, FreeAhead = 99, MoveWorld = nil,
+        WantJump = false, LastJump = 0, Movement = nil, MoveHooked = false, CtlHooked = false, OrigGetMove = nil,
+        CameraService = nil, ManualUntil = 0, Visited = {}, BotHist = {}, Threats = {}, Nearest = nil, NearestDist = math.huge,
+        StuckT = 0, UnstickUntil = 0, UnstickDir = nil, LastFleePlan = 0, ExploreSince = 0, ReviveBusy = false,
+        CamBlocked = false, CamWin = nil, Hud = nil, PathFolder = nil, Toggle = nil, Speed = 0, Grounded = true,
+        Turn = {}, Log = nil,
+    }
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    local function refreshFilter()
+        local ex = {}
+        if LocalPlayer.Character then ex[#ex + 1] = LocalPlayer.Character end
+        local pl = workspace:FindFirstChild("Players")
+        if pl then ex[#ex + 1] = pl end
+        local rigs = workspace:FindFirstChild("Rigs")
+        if rigs then ex[#ex + 1] = rigs end
+        local vb = workspace:FindFirstChild("YY_BotSpawnVisual")
+        if vb then ex[#ex + 1] = vb end
+        if IA.PathFolder then ex[#ex + 1] = IA.PathFolder end
+        rp.FilterDescendantsInstances = ex
+    end
+    local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+    local function myParts()
+        local char = LocalPlayer.Character
+        return char, char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
+    end
+    local function registry(key)
+        local m = IA.Movement
+        if not m or not m.DataRegistry then return nil end
+        local ok, v = pcall(function() return m.DataRegistry:Get(key) end)
+        return ok and v or nil
+    end
+    local function truthy(v) return v ~= nil and v ~= false and v ~= 0 end
+    local function cellKey(pos) return math.floor(pos.X / 32) .. ":" .. math.floor(pos.Z / 32) end
+    local function log(text)
+        if IA.Log then IA.Log(text) end
+    end
+
+    -- ---------- sensores con ancho de personaje ----------
+    local sphereOk = nil
+    local function castWide(origin, dir, len, radius)
+        if sphereOk ~= false then
+            local ok, res = pcall(function() return workspace:Spherecast(origin, radius, dir * len, rp) end)
+            if ok then
+                sphereOk = true
+                return res and res.Distance or nil, res
+            end
+            sphereOk = false
+        end
+        -- sin Spherecast: 3 rayos (centro y bordes del cuerpo)
+        local side = Vector3.new(-dir.Z, 0, dir.X) * radius
+        local bestD, bestR = nil, nil
+        for _, o in ipairs({ origin, origin + side, origin - side }) do
+            local r = workspace:Raycast(o, dir * len, rp)
+            if r and (not bestD or r.Distance < bestD) then bestD, bestR = r.Distance, r end
+        end
+        return bestD, bestR
+    end
+    local DIRS = {}
+    for i = 0, 23 do
+        local a = i / 24 * math.pi * 2
+        DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a))
+    end
+    local function steer(origin, want, len, lastDir)
+        local knee = origin - Vector3.new(0, 1.5, 0)
+        local best, bestScore, lowAhead, freeAhead = nil, -math.huge, false, len
+        for _, d in ipairs(DIRS) do
+            local interest = d:Dot(want)
+            if interest > -0.4 then
+                local dc, rc = castWide(origin, d, len, 1.25)
+                local dk, rk = castWide(knee, d, len, 1.1)
+                -- piso o rampa (normal hacia arriba) no es obstáculo
+                if rc and rc.Normal.Y > 0.6 then dc = nil end
+                if rk and rk.Normal.Y > 0.6 then dk = nil end
+                local chestFree, kneeFree = dc or len, dk or len
+                local free = math.min(chestFree, kneeFree)
+                local jumpable = kneeFree < len * 0.7 and chestFree >= len * 0.95
+                local danger = 1 - free / len
+                if jumpable then danger = danger * 0.3 end
+                if free < 2.2 and not jumpable then danger = 2 end -- pegado a una pared: nunca hacia ahí
+                -- v47: piso adelante (no correr hacia un vacío o una caída grande)
+                local probe = origin + d * math.min(free, 7)
+                if not workspace:Raycast(probe, Vector3.new(0, -22, 0), rp) then danger = math.max(danger, 1.6) end
+                local score = interest - danger * 1.7 + (lastDir and d:Dot(lastDir) * 0.25 or 0)
+                if score > bestScore then best, bestScore = d, score end
+                if interest > 0.98 then freeAhead, lowAhead = free, jumpable end
+            end
+        end
+        return best, lowAhead, freeAhead
+    end
+
+    -- ---------- hooks: entrada (GetMoveVector) y Movement (salto) ----------
+    local function hookControl()
+        if IA.CtlHooked then return true end
+        local ok, ctl = pcall(function()
+            return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule"))
+        end)
+        if not ok or type(ctl) ~= "table" or type(ctl.GetMoveVector) ~= "function" then return false end
+        pcall(function() IA.CameraService = require(ReplicatedStorage.Services.Client.CameraService) end)
+        pcall(function() IA.Interaction = require(ReplicatedStorage.Services.Asset.InteractionService) end)
+        IA.OrigGetMove = ctl.GetMoveVector
+        local okSet = pcall(function()
+            ctl.GetMoveVector = function(self, ...)
+                local real = IA.OrigGetMove(self, ...)
+                if not IA.On or IA.Paused or not IA.MoveWorld then return real end
+                if typeof(real) == "Vector3" and real.Magnitude > 0.1 then
+                    IA.ManualUntil = os.clock() + 1.5 -- tocaste las teclas: control manual
+                end
+                if os.clock() < IA.ManualUntil then return real end
+                local look = (IA.CameraService and IA.CameraService:GetCFrame()) or workspace.CurrentCamera.CFrame
+                return look:VectorToObjectSpace(IA.MoveWorld)
+            end
+        end)
+        IA.CtlHooked = okSet
+        return okSet
+    end
+    local function jumpStep(self)
+        if not IA.On or IA.Paused or os.clock() < IA.ManualUntil then
+            if IA.SwimHeld then self.JumpHeldDown = false IA.SwimHeld = false end
+            return
+        end
+        -- v48: nadar. Verificado: en el agua (término "Swimming") la función Run sube cuando JumpingActive está activo,
+        -- y JumpingActive sale de Movement.JumpHeldDown. Se mantiene apretado mientras nada (sale a la superficie y
+        -- trepa los bordes); al salir del agua se suelta.
+        local okS, swimming = pcall(function() return self.DataRegistry:Get("Swimming") end)
+        if okS and swimming then
+            self.JumpHeldDown = true
+            IA.SwimHeld = true
+        elseif IA.SwimHeld then
+            self.JumpHeldDown = false
+            IA.SwimHeld = false
+        end
+        if IA.WantJump and os.clock() - IA.LastJump > 0.25 then
+            IA.WantJump = false
+            IA.LastJump = os.clock()
+            self:AttemptJump()
+        end
+    end
+    local function hookMovement()
+        if IA.MoveHooked then return true end
+        local ok, Movement = pcall(function() return require(ReplicatedStorage.Objects.Game.Character.Client.Movement) end)
+        if not ok or type(Movement) ~= "table" or type(Movement.Update) ~= "function" then return false end
+        local old = Movement.Update
+        Movement.Update = function(self, ...)
+            old(self, ...)
+            if self.Character and self.Character == LocalPlayer.Character then
+                IA.Movement = self
+                if IA.On then pcall(jumpStep, self) end
+            end
+        end
+        IA.MoveHooked = true
+        return true
+    end
+    local function isGrounded(root)
+        local char = LocalPlayer.Character
+        local attr = char and char:GetAttribute("Grounded")
+        if attr ~= nil then return attr == true end
+        local reg = registry("Grounded")
+        if reg ~= nil then return truthy(reg) end
+        return workspace:Raycast(root.Position, Vector3.new(0, -4, 0), rp) ~= nil
+    end
+
+    -- ---------- percepción ----------
+    local function scan(root)
+        local now = os.clock()
+        local threats, downed, mates = {}, {}, {}
+        local cs = FindCharService and FindCharService()
+        if cs then
+            local ok, chars = pcall(function() return cs:GetCharacters() end)
+            if ok and type(chars) == "table" then
+                for i = 1, #chars do
+                    local v = chars[i]
+                    if type(v) == "table" and v.Done and v.PrimaryPart and v.PrimaryPart.Parent then
+                        local name = (v.Model and v.Model.Name) or "?"
+                        if v.AI == true then
+                            threats[#threats + 1] = { key = v, pos = v.PrimaryPart.Position, name = name }
+                        elseif not v.Local then
+                            local okS, state = pcall(function() return v.State and v.State.State end)
+                            if okS and state == "Downed" and v.Tag then
+                                downed[#downed + 1] = { key = v, pos = v.PrimaryPart.Position, tag = v.Tag, name = name }
+                            elseif okS and state ~= "Downed" and state ~= "Carried" then
+                                mates[#mates + 1] = { key = v, pos = v.PrimaryPart.Position, name = name,
+                                    vy = v.PrimaryPart.AssemblyLinearVelocity.Y }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if IA.Practice and GENV.YY_BotSpawn and GENV.YY_BotSpawn.Entries then
+            local ok, list = pcall(GENV.YY_BotSpawn.Entries)
+            if ok and type(list) == "table" then
+                for _, e in ipairs(list) do
+                    if e.ai and e.model and e.model.Parent then
+                        threats[#threats + 1] = { key = e, pos = e.model:GetPivot().Position, name = e.name }
+                    end
+                end
+            end
+        end
+        local seen = {}
+        IA.Nearest, IA.NearestDist = nil, math.huge
+        for _, t in ipairs(threats) do
+            seen[t.key] = true
+            local h = IA.BotHist[t.key]
+            if h and now - h.t > 0.02 then
+                local vel = (t.pos - h.pos) / (now - h.t)
+                h.vel = h.vel and h.vel:Lerp(vel, 0.5) or vel
+                h.pos, h.t = t.pos, now
+            elseif not h then
+                h = { pos = t.pos, t = now, vel = Vector3.zero }
+                IA.BotHist[t.key] = h
+            end
+            t.vel = flat(h.vel or Vector3.zero)
+            if t.vel.Magnitude > 160 then t.vel = Vector3.zero end
+            t.pred = t.pos + t.vel * 0.7
+            local dNow = flat(t.pos - root.Position).Magnitude
+            t.dist = math.min(flat(t.pred - root.Position).Magnitude, dNow)
+            local toMe = flat(root.Position - t.pos)
+            local closing = toMe.Magnitude > 0.1 and t.vel:Dot(toMe.Unit) or 0
+            t.tti = closing > 1 and dNow / closing or math.huge
+            if t.dist < IA.NearestDist then IA.Nearest, IA.NearestDist = t, t.dist end
+        end
+        for k in pairs(IA.BotHist) do if not seen[k] then IA.BotHist[k] = nil end end
+        IA.Threats = threats
+        return threats, downed, mates
+    end
+    local function groundAt(pos)
+        local hit = workspace:Raycast(pos + Vector3.new(0, 40, 0), Vector3.new(0, -160, 0), rp)
+        if hit and hit.Normal.Y > 0.6 then
+            local head = workspace:Raycast(hit.Position + Vector3.new(0, 0.5, 0), Vector3.new(0, 6, 0), rp)
+            if not head then return hit.Position end
+        end
+        return nil
+    end
+    local function openness(pos)
+        local origin = pos + Vector3.new(0, 3, 0)
+        local open = 0
+        for i = 0, 7 do
+            local a = i / 8 * math.pi * 2
+            if not workspace:Raycast(origin, Vector3.new(math.cos(a), 0, math.sin(a)) * 16, rp) then open = open + 1 end
+        end
+        return open
+    end
+    local function minThreatDist(pos)
+        local m = math.huge
+        for _, t in ipairs(IA.Threats) do
+            m = math.min(m, flat(t.pred - pos).Magnitude, flat(t.pos - pos).Magnitude)
+        end
+        return m
+    end
+
+    -- ---------- v67: datos del mapa para huir mejor ----------
+    -- Map.SafeZones (piezas con material ForceField en la extracción v5100) y pads de velocidad de jugadores
+    -- (Effects.Deployables.SpeedPad, con BoundingBox). Se cachean y se refrescan cada 5 s.
+    local mapCache = { t = 0, safe = {}, pads = {} }
+    local function refreshMapCache()
+        if os.clock() - mapCache.t < 5 then return end
+        mapCache.t = os.clock()
+        local safe, pads = {}, {}
+        pcall(function()
+            local sz = workspace.Map:FindFirstChild("SafeZones")
+            if sz then
+                for _, d in ipairs(sz:GetDescendants()) do
+                    if d:IsA("BasePart") then safe[#safe + 1] = d end
+                end
+            end
+        end)
+        pcall(function()
+            for _, m in ipairs(workspace.Effects.Deployables:GetChildren()) do
+                if string.find(string.lower(m.Name), "speedpad", 1, true) then
+                    local box = m:FindFirstChild("BoundingBox")
+                    if box and box:IsA("BasePart") then pads[#pads + 1] = box.Position end
+                end
+            end
+        end)
+        mapCache.safe, mapCache.pads = safe, pads
+    end
+    local function inSafeZone(pos)
+        for _, p in ipairs(mapCache.safe) do
+            if p.Parent then
+                local rel = p.CFrame:PointToObjectSpace(pos)
+                local h = p.Size / 2
+                if math.abs(rel.X) <= h.X and math.abs(rel.Z) <= h.Z and rel.Y >= -h.Y - 4 and rel.Y <= h.Y + 6 then return true end
+            end
+        end
+        return false
+    end
+    -- distancia (en planta) de un punto al tramo a→b: sirve para no huir PASANDO al lado de un bot
+    local function segDist(p, a, b)
+        local ab, ap = flat(b - a), flat(p - a)
+        local len2 = ab:Dot(ab)
+        local t = len2 > 0 and math.clamp(ap:Dot(ab) / len2, 0, 1) or 0
+        return (ap - ab * t).Magnitude
+    end
+
+    -- ---------- destinos ----------
+    local function pickFlee(root)
+        local away = Vector3.zero
+        for _, t in ipairs(IA.Threats) do
+            local v = flat(root.Position - t.pred)
+            local d = math.max(v.Magnitude, 1)
+            if d < IA.Danger * 2 then away = away + v.Unit * (IA.Danger * 2 - d) end
+        end
+        away = away.Magnitude > 0.01 and away.Unit or flat(root.CFrame.LookVector).Unit
+        local cands = {}
+        for i = 0, 15 do
+            local a = i / 16 * math.pi * 2
+            local d = Vector3.new(math.cos(a), 0, math.sin(a))
+            for _, dist in ipairs({ 32, 60 }) do
+                local g = groundAt(root.Position + d * dist)
+                if g and g.Y > root.Position.Y - 22 and (IA.BadSpots[cellKey(g)] or 0) < os.clock() then
+                    local blocked = workspace:Raycast(root.Position, (g + Vector3.new(0, 3, 0)) - root.Position, rp) ~= nil
+                    cands[#cands + 1] = { pos = g, score = minThreatDist(g) + d:Dot(away) * 22 - (blocked and 18 or 0) + dist * 0.1 }
+                end
+            end
+        end
+        -- v67: también se consideran zonas seguras y speed pads cercanos como destinos
+        refreshMapCache()
+        local extra = {}
+        for _, p in ipairs(mapCache.safe) do
+            if p.Parent and flat(p.Position - root.Position).Magnitude < 120 then extra[#extra + 1] = p.Position end
+            if #extra >= 6 then break end
+        end
+        for _, pp in ipairs(mapCache.pads) do
+            if flat(pp - root.Position).Magnitude < 70 then extra[#extra + 1] = pp end
+        end
+        for _, e in ipairs(extra) do
+            local g = groundAt(e)
+            if g and math.abs(g.Y - root.Position.Y) < 22 and flat(g - root.Position).Magnitude > 4 then
+                local blocked = workspace:Raycast(root.Position, (g + Vector3.new(0, 3, 0)) - root.Position, rp) ~= nil
+                cands[#cands + 1] = { pos = g, score = minThreatDist(g) + flat(g - root.Position).Unit:Dot(away) * 22 - (blocked and 18 or 0) }
+            end
+        end
+        -- v67: ajustes de puntaje: no cruzar al lado de un bot, preferir zona segura y pasar por speed pads
+        for _, c in ipairs(cands) do
+            for _, t in ipairs(IA.Threats) do
+                if segDist(t.pred, root.Position, c.pos) < IA.Danger * 0.6 then
+                    c.score = c.score - 40
+                    break
+                end
+            end
+            if inSafeZone(c.pos) then c.score = c.score + 35 end
+            for _, pp in ipairs(mapCache.pads) do
+                if flat(pp - c.pos).Magnitude < 12 then c.score = c.score + 12 break end
+            end
+        end
+        table.sort(cands, function(a, b) return a.score > b.score end)
+        local best = nil
+        for i = 1, math.min(6, #cands) do
+            local c = cands[i]
+            c.score = c.score + openness(c.pos) * 5
+            if not best or c.score > best.score then best = c end
+        end
+        return best and best.pos or nil
+    end
+    local function pickExplore(root, mates)
+        local now = os.clock()
+        IA.Visited[cellKey(root.Position)] = now
+        local best, bestScore = nil, -math.huge
+        for _ = 1, 18 do
+            local a = math.random() * math.pi * 2
+            local dist = 40 + math.random() * 110
+            local g = groundAt(root.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * dist)
+            if g and math.abs(g.Y - root.Position.Y) < 40 then
+                local seenAt = IA.Visited[cellKey(g)]
+                local novelty = seenAt and math.clamp((now - seenAt) / 60, 0, 1) * 30 or 40
+                local safety = math.min(minThreatDist(g), 150) * 0.3
+                local group = 0
+                for _, m in ipairs(mates) do
+                    if flat(m.pos - g).Magnitude < 60 then group = group + 4 end
+                end
+                local score = novelty + safety + math.min(group, 12) + math.random() * 6
+                if score > bestScore then best, bestScore = g, score end
+            end
+        end
+        return best
+    end
+    local function planPath(root, goal)
+        if IA.Planning then return end
+        IA.Planning = true
+        local from = root.Position
+        task.spawn(function()
+            local path = PathfindingService:CreatePath({ AgentRadius = 2.2, AgentHeight = 5.5, AgentCanJump = true, WaypointSpacing = 6 })
+            local ok = pcall(function() path:ComputeAsync(from, goal) end)
+            if IA.Target == goal then
+                local wps = (ok and path.Status == Enum.PathStatus.Success) and path:GetWaypoints() or nil
+                -- v47: un camino que pasa al lado de un bot no sirve (se marca el lugar y se elige otro)
+                local unsafe = false
+                if wps and IA.TargetKind ~= "revivestand" then
+                    local hard = IA.Danger * 0.5
+                    for i = 2, #wps, 2 do
+                        for _, t in ipairs(IA.Threats) do
+                            if (wps[i].Position - t.pred).Magnitude < hard or (wps[i].Position - t.pos).Magnitude < hard then unsafe = true break end
+                        end
+                        if unsafe then break end
+                    end
+                end
+                if unsafe then
+                    IA.BadSpots[cellKey(goal)] = os.clock() + 6
+                    IA.Path, IA.PathFor = nil, goal
+                    IA.PathFails = IA.PathFails + 1
+                    if IA.TargetKind == "flee" then IA.LastFleePlan = 0 end
+                elseif wps then
+                    IA.Path, IA.PathIdx, IA.PathFor, IA.PathFails, IA.PathProgressT = wps, 2, goal, 0, os.clock()
+                    log(("ruta OK: %d puntos"):format(#IA.Path))
+                else
+                    IA.Path, IA.PathFor = nil, goal
+                    IA.PathFails = IA.PathFails + 1
+                    log("sin ruta (" .. tostring(path.Status) .. "): va directo con sensores")
+                end
+            end
+            IA.Planning = false
+        end)
+    end
+    local function setTarget(pos, kind, noPath)
+        if not pos then return end
+        IA.Target, IA.TargetKind = pos, kind
+        IA.Path, IA.PathFor = nil, nil
+        local _, root = myParts()
+        if root and not noPath then planPath(root, pos) end
+    end
+
+    -- ---------- revivir ----------
+    -- v48: revivir igual que cuando lo hacés a mano. Verificado en InteractionService: apretar "Interact" con el caído
+    -- como interacción activa arranca el revivir (StartActivate) y el propio servicio lo termina solo al pasar
+    -- "ReviveLength". Ese largo sale del DataRegistry de QUIEN REVIVE (antes se leía del caído: si no existía usaba
+    -- 1.5 s y el final se mandaba antes de tiempo, por eso fallaba). Si la interacción no aparece, queda el remote.
+    local function interactActive(kind, tag)
+        local IS = IA.Interaction
+        local a = IS and IS.Active
+        if not a or a.Type ~= kind or not a.Asset then return false, a end
+        if tag ~= nil and a.Asset:GetAttribute("Tag") ~= tag then return false, a end
+        return true, a
+    end
+    local function pressInteract(down)
+        local IS = IA.Interaction
+        if not IS then return false end
+        return pcall(function() IS:KeyUsed({ Keybind = "Interact", Key = "Interact", Down = down }) end)
+    end
+    local function isDowned(d)
+        local ok, st = pcall(function() return d.key.State.State end)
+        return ok and st == "Downed"
+    end
+    local function tryRevive(d)
+        if IA.ReviveBusy then return end
+        IA.ReviveBusy = true
+        log("reviviendo a " .. d.name)
+        task.spawn(function()
+            local length = tonumber(registry("ReviveLength")) or 1.5
+            for attempt = 1, 4 do
+                if not IA.On or IA.ReviveAbort or not isDowned(d) then break end
+                -- esperar a que el juego tenga a ese caído como interacción activa (rango 8 studs)
+                local matched = false
+                local t0 = os.clock()
+                while os.clock() - t0 < 1.2 do
+                    if interactActive("Revive", d.tag) then matched = true break end
+                    task.wait(0.05)
+                end
+                local interact = (not matched) and GetInteractRemote and GetInteractRemote() or nil
+                if matched then
+                    pressInteract(true)
+                elseif interact then
+                    pcall(function() interact:FireServer("Revive", d.tag, true) end)
+                end
+                local t1 = os.clock()
+                while os.clock() - t1 < length + 0.35 do
+                    if not IA.On or IA.ReviveAbort or not isDowned(d) then break end
+                    task.wait(0.05)
+                end
+                if interact and isDowned(d) and not IA.ReviveAbort then
+                    pcall(function() interact:FireServer("Revive", d.tag) end)
+                end
+                task.wait(0.3)
+                if not isDowned(d) then log("revivido: " .. d.name) break end
+                if IA.ReviveAbort then log("revivir cortado: bot muy cerca") break end
+                log("sigue caído, reintento " .. attempt)
+            end
+            IA.ReviveBusy = false
+        end)
+    end
+
+    -- ---------- puertas y escaleras (v48) ----------
+    -- Puertas: son interacciones "Interact" (Map.Parts.Interactables). Si una puerta cerrada tapa el paso y el juego
+    -- la tiene como interacción activa, se aprieta "Interact" una vez (lo mismo que hacés vos con la E / el botón).
+    local function tryDoor(pos)
+        if not IA.Interaction or os.clock() - (IA.LastDoor or 0) < 1.5 then return false end
+        local ok, a = interactActive("Interact")
+        if not ok or not a.Asset.PrimaryPart then return false end
+        local to = flat(a.Asset.PrimaryPart.Position - pos)
+        if to.Magnitude > 12 or (IA.Heading and to.Magnitude > 0.5 and to.Unit:Dot(IA.Heading) < 0.1) then return false end
+        IA.LastDoor = os.clock()
+        pressInteract(true)
+        task.delay(0.1, function() pressInteract(false) end)
+        log("abriendo puerta")
+        return true
+    end
+    -- Escaleras: Map.Parts.Ladders. Verificado en Movement: Movement:Climb(escalera) empieza a trepar (lo mismo que
+    -- hace la interacción "Climb"); arriba/abajo se controla con "adelante/atrás" (MoveDirection.Z) y el juego la
+    -- invierte si la cámara mira para el otro lado; al llegar arriba o abajo suelta sola (ManualEndClimb).
+    local function ladders()
+        local map = workspace:FindFirstChild("Map")
+        local parts = map and map:FindFirstChild("Parts")
+        local folder = parts and parts:FindFirstChild("Ladders")
+        return folder and folder:GetChildren() or {}
+    end
+    local function ladderInfo(model)
+        local pp = model:IsA("Model") and model.PrimaryPart or nil
+        if not pp then return nil end

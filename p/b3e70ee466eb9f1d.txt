@@ -1,0 +1,607 @@
+                return Players:CreateHumanoidModelFromDescription(desc, currentRigType())
+            end)
+            if ok and typeof(result) == "Instance" then
+                model = result
+            elseif not ok then
+                warn("[Catálogo] Vista previa:", result)
+            end
+        end
+        -- 3) v79: respaldo final: tu avatar de Roblox (si todavía no hay rig visual, por ejemplo en el lobby)
+        if not model then
+            pcall(function()
+                local accountDesc = Players:GetHumanoidDescriptionFromUserId(LocalPlayer.UserId)
+                if accountDesc then
+                    local ok2, built = pcall(function() return Players:CreateHumanoidModelFromDescription(accountDesc, currentRigType()) end)
+                    if ok2 and typeof(built) == "Instance" then model = built end
+                end
+            end)
+        end
+        if token ~= AC.PreviewToken then
+            if model then pcall(function() model:Destroy() end) end
+            return
+        end
+        if W.PreviewModel then
+            pcall(function() W.PreviewModel:Destroy() end)
+            W.PreviewModel = nil
+        end
+        if not model then
+            W.Loading.Text = scriptText("Sin vista previa", "No preview")
+            return
+        end
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("Sound") then
+                pcall(function() d:Destroy() end)
+            elseif d:IsA("BasePart") then
+                d.Anchored = true
+            end
+        end
+        model.Parent = W.World
+        W.PreviewModel = model
+        local core = corePart(model)
+        W.CoreOffset = CFrame.new()
+        if core then
+            pcall(function()
+                -- pivote del modelo visto desde el torso, sin la inclinacion que pudiera tener el torso
+                local upright = CFrame.new(core.Position) * CFrame.Angles(0, select(2, core.CFrame:ToOrientation()), 0)
+                W.CoreOffset = upright:Inverse() * model:GetPivot()
+            end)
+        end
+        placePreview()
+        -- fuera de la vista previa todo lo que no sea del cuerpo (partes a mas de 10 studs del torso)
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BasePart") and d.Position.Magnitude > 14 then
+                pcall(function() d:Destroy() end)
+            end
+        end
+        framePreview()
+        W.Loading.Visible = false
+    end)
+end
+
+W.RefreshPreview = refreshPreview
+
+local function refreshTiles()
+    local desc = currentDescription()
+    for _, tile in ipairs(AC.Tiles) do
+        tile.Refresh(desc)
+    end
+end
+
+local renderWorn -- se define abajo
+
+-- aplica una descripcion al rig visual (mismo metodo que "Aplicar avatar")
+local function applyDescription(desc, es, en)
+    local humanoid = getVisualHumanoid()
+    if not humanoid then
+        setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return false
+    end
+    AC.Busy = true
+    setStatus("Aplicando...", "Applying...", Color3.fromRGB(195, 215, 255))
+    local ok, err = AvatarApplyDescriptionSafe(humanoid, desc)
+    AC.Busy = false
+    if not ok then
+        setStatus("No se pudo aplicar: " .. AvatarShortError(err), "Could not apply: " .. AvatarShortError(err), Color3.fromRGB(255, 135, 135))
+        return false
+    end
+    setStatus(es, en, Color3.fromRGB(145, 255, 180))
+    pcall(YYAvatarRemember, desc, false)
+    pcall(YYAvatarBump)
+    refreshPreview()
+    -- v80: con el catálogo dentro de la pestaña (W.Embedded) la ventana W.Overlay no se muestra y este
+    -- refresco nunca corría: por eso Restablecer no se veía hasta cerrar y abrir
+    for _, t in ipairs({ 0.4, 1.2 }) do
+        task.delay(t, function()
+            if not AC.Busy and (W.Embedded or (W.Overlay and W.Overlay.Visible)) then
+                refreshPreview()
+            end
+        end)
+    end
+    if AC.Mode == "worn" then
+        renderWorn()
+    else
+        refreshTiles()
+    end
+    return true
+end
+
+local function toggleLayered(id, assetType, name)
+    if not isR15() then
+        setStatus("La ropa 3D (en capas) solo funciona con avatar R15.", "3D (layered) clothing only works on R15 avatars.", Color3.fromRGB(255, 190, 120))
+        return
+    end
+    local desc = currentDescription()
+    if not desc then
+        setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    local list = layeredList(desc)
+    local removed = false
+    for i = #list, 1, -1 do
+        if tostring(list[i].AssetId) == tostring(id) then
+            table.remove(list, i)
+            removed = true
+        end
+    end
+    if not removed then
+        local okType, accessoryType = pcall(function() return Enum.AccessoryType[LAYERED[assetType]] end)
+        if not okType or not accessoryType then
+            setStatus("Ese tipo de ropa no está disponible.", "That clothing type is not available.", Color3.fromRGB(255, 190, 120))
+            return
+        end
+        list[#list + 1] = { AssetId = tonumber(id), AccessoryType = accessoryType, IsLayered = true, Order = #list + 1 }
+    end
+    local okSet, err = pcall(function() desc:SetAccessories(list, false) end)
+    if not okSet then
+        setStatus("No se pudo poner esa ropa.", "Could not wear that clothing.", Color3.fromRGB(255, 135, 135))
+        warn("[Catálogo] SetAccessories:", err)
+        return
+    end
+    task.spawn(applyDescription, desc,
+        (removed and "Quitado: " or "Puesto: ") .. tostring(name),
+        (removed and "Removed: " or "Equipped: ") .. tostring(name))
+end
+
+local function toggleAsset(id, assetType, name)
+    if AC.Busy then return end
+    if LAYERED[assetType] then
+        toggleLayered(id, assetType, name or id)
+        return
+    end
+    local map = ASSET_PROPS[assetType]
+    if not map then
+        setStatus("Ese tipo de objeto no se puede usar en tu avatar.", "That item type can't be used on your avatar.", Color3.fromRGB(255, 190, 120))
+        return
+    end
+    local desc = currentDescription()
+    if not desc then
+        setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    id = tostring(id)
+    name = tostring(name or id)
+    local removed
+    if map[2] then
+        local list = idList(desc[map[1]])
+        local index = table.find(list, id)
+        if index then
+            table.remove(list, index)
+        else
+            list[#list + 1] = id
+        end
+        removed = index ~= nil
+        desc[map[1]] = table.concat(list, ",")
+    else
+        removed = tonumber(desc[map[1]]) == tonumber(id)
+        desc[map[1]] = removed and 0 or tonumber(id)
+    end
+    task.spawn(applyDescription, desc,
+        (removed and "Quitado: " or "Puesto: ") .. name,
+        (removed and "Removed: " or "Equipped: ") .. name)
+end
+
+-- paquete de cuerpo: se leen sus partes (BundledItems) y se ponen todas
+local function applyBundle(item, onlyParts)
+    if AC.Busy then return end
+    setStatus("Leyendo el paquete...", "Reading the package...", Color3.fromRGB(195, 215, 255))
+    task.spawn(function()
+        local ok, details = pcall(function()
+            local hasAsync = pcall(function() return AvatarEditorService.GetItemDetailsAsync end)
+            if hasAsync then
+                return AvatarEditorService:GetItemDetailsAsync(item.Id, Enum.AvatarItemType.Bundle)
+            end
+            return AvatarEditorService:GetItemDetails(item.Id, Enum.AvatarItemType.Bundle)
+        end)
+        if not ok or type(details) ~= "table" or type(details.BundledItems) ~= "table" then
+            setStatus("No se pudo leer el paquete.", "Could not read the package.", Color3.fromRGB(255, 135, 135))
+            return
+        end
+        local desc = currentDescription()
+        if not desc then
+            setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+            return
+        end
+        local applied = 0
+        local r15 = isR15()
+        for _, part in ipairs(details.BundledItems) do
+            local partType = assetTypeName(part.AssetType)
+            -- en R15 la cabeza dinamica (DynamicHead) se pone en la propiedad Head
+            if r15 and partType == "DynamicHead" then
+                partType = "Head"
+            end
+            if part.Type == "Asset" and partType and table.find(onlyParts or BODY_PARTS, partType) then
+                desc[partType] = tonumber(part.Id)
+                applied += 1
+            end
+        end
+        if applied == 0 then
+            setStatus("Ese paquete no trae esa parte. Probá otro.", "That package doesn't include that part. Try another.", Color3.fromRGB(255, 190, 120))
+            return
+        end
+        applyDescription(desc, "Paquete puesto: " .. tostring(item.Name), "Package equipped: " .. tostring(item.Name))
+    end)
+end
+
+local function applySkin(color)
+    if AC.Busy then return end
+    local desc = currentDescription()
+    if not desc then
+        setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    for _, target in ipairs(SKIN_TARGETS) do
+        if target[1] == AC.SkinTarget then
+            for _, prop in ipairs(target[4]) do
+                desc[prop] = color
+            end
+        end
+    end
+    task.spawn(applyDescription, desc, "Color de piel aplicado.", "Skin color applied.")
+end
+
+local function clearTiles()
+    for _, tile in ipairs(AC.Tiles) do
+        pcall(function() tile.Frame:Destroy() end)
+    end
+    AC.Tiles = {}
+end
+
+-- tarjeta de resultado (asset o paquete)
+local function makeTile(item, order, isBundle)
+    local frame = new("TextButton", {
+        Name = "CatalogItem",
+        Text = "",
+        AutoButtonColor = false,
+        BackgroundColor3 = pal().Secondary,
+        BackgroundTransparency = 0.25,
+        BorderSizePixel = 0,
+        LayoutOrder = order,
+        ZIndex = 281,
+    }, W.Grid)
+    frame:SetAttribute("ThemeRole", "Secondary")
+    corner(frame, 12)
+    local stroke = new("UIStroke", { Thickness = 1, Color = pal().Stroke, Transparency = 0.65 }, frame)
+    -- fondo de la miniatura con degradado suave
+    -- v79: degradé de la tarjeta y miniatura más grande (el nombre y el tipo van abajo, el precio sobre la imagen)
+    new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.25) }),
+    }, frame)
+    local thumbBox = new("Frame", {
+        Size = UDim2.new(1, -10, 1, -42),
+        Position = UDim2.fromOffset(5, 5),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BackgroundTransparency = 0.94,
+        BorderSizePixel = 0,
+        ZIndex = 281,
+    }, frame)
+    corner(thumbBox, 9)
+    new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.7) }),
+    }, thumbBox)
+    local thumbType = isBundle and "BundleThumbnail" or "Asset"
+    new("ImageLabel", {
+        Size = UDim2.new(1, -8, 1, -8),
+        Position = UDim2.fromOffset(4, 4),
+        BackgroundTransparency = 1,
+        Image = "rbxthumb://type=" .. thumbType .. "&id=" .. tostring(item.Id) .. (AC.Visual.HD and "&w=420&h=420" or "&w=150&h=150"),
+        ScaleType = Enum.ScaleType.Fit,
+        ZIndex = 282,
+    }, thumbBox)
+    -- v79: brillo de acento detrás de la miniatura (resalta el objeto)
+    local thumbGlow = new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.55), Size = UDim2.fromScale(0.7, 0.7),
+        BackgroundColor3 = pal().Accent, BackgroundTransparency = 0.88, BorderSizePixel = 0, ZIndex = 281,
+    }, thumbBox)
+    thumbGlow:SetAttribute("ThemeRole", "Accent")
+    corner(thumbGlow, 999)
+    local typeKey = assetTypeName(item.AssetType)
+    local typeName = TYPE_NAMES[typeKey]
+    local typeLabel = new("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 12),
+        Position = UDim2.new(0, 6, 1, -18),
+        BackgroundTransparency = 1,
+        Text = isBundle and scriptText("Paquete", "Bundle") or (typeName and scriptText(typeName[1], typeName[2]) or ""),
+        TextColor3 = pal().TextDim,
+        TextSize = 9,
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 282,
+    }, frame)
+    typeLabel:SetAttribute("ThemeTextRole", "TextDim")
+    typeLabel:SetAttribute("IgnoreTextEffect", true)
+    local nameLabel = new("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 14),
+        Position = UDim2.new(0, 6, 1, -33),
+        BackgroundTransparency = 1,
+        Text = tostring(item.Name or ""),
+        TextColor3 = pal().Text,
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 282,
+    }, frame)
+    nameLabel:SetAttribute("ThemeTextRole", "Text")
+    nameLabel:SetAttribute("IgnoreTextEffect", true)
+    local price = tonumber(item.Price) or 0
+    local pricePill = new("TextLabel", {
+        Size = UDim2.fromOffset(0, 15),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Position = UDim2.fromOffset(10, 10), -- v79: sobre la miniatura, arriba a la izquierda
+        BackgroundColor3 = price > 0 and Color3.fromRGB(0, 0, 0) or Color3.fromRGB(60, 190, 110),
+        BackgroundTransparency = price > 0 and 0.55 or 0.2,
+        Text = price > 0 and ("R$ " .. tostring(price)) or scriptText("GRATIS", "FREE"),
+        TextColor3 = Color3.fromRGB(255, 255, 255),
+        TextSize = 9,
+        Font = Enum.Font.GothamBold,
+        ZIndex = 282,
+    }, frame)
+    pricePill:SetAttribute("IgnoreTextEffect", true)
+    pricePill.Visible = price >= 0 -- en "Puesto" no hay precio
+    corner(pricePill, 7)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, pricePill)
+    local badge = new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Size = UDim2.fromOffset(0, 18),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Position = UDim2.new(1, -8, 0, 8),
+        BackgroundColor3 = pal().Accent,
+        Text = scriptText("PUESTO", "WORN"),
+        TextColor3 = AvatarContrastColor(pal().Accent),
+        TextSize = 8,
+        Font = Enum.Font.GothamBlack,
+        Visible = false,
+        ZIndex = 283,
+    }, frame)
+    badge:SetAttribute("IgnoreTextEffect", true)
+    corner(badge, 9)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, badge)
+    local scale = new("UIScale", { Scale = 1 }, frame)
+
+    local tile = { Frame = frame }
+    tile.Refresh = function(desc)
+        local on = (not isBundle) and isEquipped(desc, assetTypeName(item.AssetType), item.Id)
+        badge.Visible = on
+        stroke.Color = on and pal().Accent or pal().Stroke
+        stroke.Thickness = on and 2 or 1
+        stroke.Transparency = on and 0 or 0.65
+    end
+    frame.MouseButton1Down:Connect(function()
+        KeyTweenService:Create(scale, TweenInfo.new(0.08), { Scale = 0.95 }):Play()
+    end)
+    frame.MouseButton1Up:Connect(function()
+        KeyTweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    end)
+    frame.MouseLeave:Connect(function()
+        KeyTweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1 }):Play()
+        KeyTweenService:Create(thumbGlow, TweenInfo.new(0.2), { BackgroundTransparency = 0.88, Size = UDim2.fromScale(0.7, 0.7) }):Play()
+    end)
+    frame.MouseEnter:Connect(function()
+        KeyTweenService:Create(thumbGlow, TweenInfo.new(0.25, Enum.EasingStyle.Back), { BackgroundTransparency = 0.75, Size = UDim2.fromScale(0.85, 0.85) }):Play()
+    end)
+    frame.MouseButton1Click:Connect(function()
+        if item.RigItem then return end -- v74: objetos del rig se quitan con su propio handler
+        if isBundle then
+            applyBundle(item, AC.BundleParts)
+        else
+            toggleAsset(item.Id, assetTypeName(item.AssetType), item.Name)
+        end
+    end)
+    AC.Tiles[#AC.Tiles + 1] = tile
+    return tile
+end
+
+local function currentCategory()
+    for _, cat in ipairs(CATEGORIES[AC.Mode] or {}) do
+        if cat[1] == AC.Category[AC.Mode] then
+            return cat
+        end
+    end
+    return nil
+end
+
+local function addPage(page)
+    local desc = currentDescription()
+    for _, item in ipairs(page or {}) do
+        local isBundle = item.ItemType == "Bundle"
+        local cat = currentCategory()
+        local wantBundles = cat and cat[5] ~= nil
+        if (isBundle and wantBundles) or (not isBundle and not wantBundles) then
+            local tile = makeTile(item, #AC.Tiles + 1, isBundle)
+            tile.Refresh(desc)
+        end
+    end
+end
+
+local function enumList(enumType, names)
+    local list = {}
+    for _, name in ipairs(names or {}) do
+        local ok, enumItem = pcall(function() return enumType[name] end)
+        if ok and enumItem then
+            list[#list + 1] = enumItem
+        end
+    end
+    return list
+end
+
+local function resultsText()
+    return #AC.Tiles .. " resultados · tocá para ponerte o quitarte", #AC.Tiles .. " results · tap to wear or remove"
+end
+
+local function search()
+    if AC.Mode == "worn" then return end
+    AC.Token += 1
+    local token = AC.Token
+    clearTiles()
+    AC.Pages = nil
+    W.More.Visible = false
+    W.Empty.Visible = false
+    setStatus("Buscando en el catálogo...", "Searching the catalog...", Color3.fromRGB(195, 215, 255))
+    local cat = currentCategory()
+    AC.BundleParts = cat and cat[6] or nil -- partes que aplica cada paquete en esta categoria
+    task.spawn(function()
+        local ok, pages = pcall(function()
+            local params = CatalogSearchParams.new()
+            params.SearchKeyword = W.Search.Text or ""
+            if cat and cat[5] then
+                params.BundleTypes = enumList(Enum.BundleType, cat[5])
+            else
+                params.AssetTypes = enumList(Enum.AvatarAssetType, cat and cat[4] or {})
+            end
+            pcall(function() params.Limit = 30 end)
+            local hasAsync = pcall(function() return AvatarEditorService.SearchCatalogAsync end)
+            if hasAsync then
+                return AvatarEditorService:SearchCatalogAsync(params)
+            end
+            return AvatarEditorService:SearchCatalog(params)
+        end)
+        if token ~= AC.Token then return end
+        if not ok or not pages then
+            setStatus("El catálogo no respondió. Probá de nuevo.", "The catalog did not respond. Try again.", Color3.fromRGB(255, 135, 135))
+            warn("[Catálogo] SearchCatalogAsync:", pages)
+            return
+        end
+        AC.Pages = pages
+        local okPage, page = pcall(function() return pages:GetCurrentPage() end)
+        if not okPage then
+            setStatus("No se pudo leer el catálogo.", "Could not read the catalog.", Color3.fromRGB(255, 135, 135))
+            return
+        end
+        addPage(page)
+        W.More.Visible = not pages.IsFinished
+        W.Empty.Visible = #AC.Tiles == 0
+        if #AC.Tiles == 0 then
+            setStatus("Sin resultados.", "No results.", Color3.fromRGB(255, 190, 120))
+        else
+            setStatus(resultsText())
+        end
+    end)
+end
+
+local function loadMore()
+    local pages = AC.Pages
+    if not pages or pages.IsFinished then return end
+    local token = AC.Token
+    W.More.Visible = false
+    setStatus("Cargando más...", "Loading more...", Color3.fromRGB(195, 215, 255))
+    task.spawn(function()
+        local ok = pcall(function() pages:AdvanceToNextPageAsync() end)
+        if token ~= AC.Token then return end
+        if ok then
+            local okPage, page = pcall(function() return pages:GetCurrentPage() end)
+            if okPage then addPage(page) end
+        end
+        W.More.Visible = not pages.IsFinished
+        setStatus(resultsText())
+    end)
+end
+
+-- pestaña "Puesto": todo lo que tiene el avatar ahora, tocás y se quita
+renderWorn = function()
+    clearTiles()
+    W.More.Visible = false
+    local desc = currentDescription()
+    if not desc then
+        W.Empty.Visible = true
+        setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    local order = 0
+    for assetType, map in pairs(ASSET_PROPS) do
+        local ids = map[2] and idList(desc[map[1]]) or ((tonumber(desc[map[1]]) or 0) > 0 and { tostring(desc[map[1]]) } or {})
+        for _, id in ipairs(ids) do
+            order += 1
+            local names = TYPE_NAMES[assetType] or { assetType, assetType }
+            local tile = makeTile({ Id = id, Name = scriptText(names[1], names[2]), AssetType = assetType, Price = -1 }, order, false)
+            tile.Refresh(desc)
+        end
+    end
+    for _, entry in ipairs(layeredList(desc)) do
+        local assetType = nil
+        for typeName, accName in pairs(LAYERED) do
+            local okEnum, enumItem = pcall(function() return Enum.AccessoryType[accName] end)
+            if okEnum and enumItem == entry.AccessoryType then
+                assetType = typeName
+            end
+        end
+        if assetType then
+            order += 1
+            local names = TYPE_NAMES[assetType] or { assetType, assetType }
+            local tile = makeTile({ Id = entry.AssetId, Name = scriptText(names[1], names[2]), AssetType = assetType, Price = -1 }, order, false)
+            tile.Refresh(desc)
+        end
+    end
+    -- v74: el rig visual de Evade se arma clonando, no con ApplyDescription, así que GetAppliedDescription
+    -- puede venir vacía aunque tengas cosas puestas. En ese caso se listan los objetos reales del rig.
+    if order == 0 then
+        local rig = GetAvatarVisualHumanoid()
+        if rig then
+            for _, inst in ipairs(rig:GetChildren()) do
+                if inst:IsA("Accessory") or inst:IsA("Shirt") or inst:IsA("Pants") or inst:IsA("ShirtGraphic") then
+                    order += 1
+                    local tile = makeTile({ Id = 0, Name = inst.Name, AssetType = "", Price = -1, RigItem = true }, order, false)
+                    local box = tile.Frame:FindFirstChildWhichIsA("Frame")
+                    local img = box and box:FindFirstChildWhichIsA("ImageLabel")
+                    if inst:IsA("Accessory") then
+                        if img then img.Visible = false end
+                        local handle = inst:FindFirstChild("Handle")
+                        if box and handle and handle:IsA("BasePart") then
+                            pcall(function()
+                                local vp = new("ViewportFrame", {
+                                    Size = UDim2.new(1, -8, 1, -8), Position = UDim2.fromOffset(4, 4),
+                                    BackgroundTransparency = 1, ZIndex = 282,
+                                    Ambient = Color3.fromRGB(205, 205, 210), LightDirection = Vector3.new(-1, -1, -1),
+                                }, box)
+                                local was = handle.Archivable
+                                handle.Archivable = true
+                                local c = handle:Clone()
+                                handle.Archivable = was
+                                for _, d in ipairs(c:GetChildren()) do
+                                    if d:IsA("JointInstance") or d:IsA("WeldConstraint") or d:IsA("Attachment") then d:Destroy() end
+                                end
+                                c.Anchored = true
+                                c.CFrame = CFrame.new()
+                                c.Parent = vp
+                                local cam = new("Camera", { FieldOfView = 30 }, vp)
+                                vp.CurrentCamera = cam
+                                local r = math.max(c.Size.X, c.Size.Y, c.Size.Z)
+                                cam.CFrame = CFrame.new(Vector3.new(0, r * 0.25, -r * 2.4), Vector3.new())
+                            end)
+                        end
+                    elseif img then
+                        local tex = inst:IsA("Shirt") and inst.ShirtTemplate or inst:IsA("Pants") and inst.PantsTemplate or inst.Graphic
+                        img.Image = tex
+                    end
+                    tile.Refresh = function() end
+                    local stroke = tile.Frame:FindFirstChildOfClass("UIStroke")
+                    if stroke then stroke.Color = pal().Accent; stroke.Thickness = 2; stroke.Transparency = 0 end
+                    tile.Frame.MouseButton1Click:Connect(function()
+                        pcall(YYAvatarRememberRemoved, inst) -- v75: se guarda antes de borrarlo
+                        pcall(function() inst:Destroy() end)
+                        pcall(YYAvatarBump)
+                        setStatus("Quitado: " .. inst.Name, "Removed: " .. inst.Name, Color3.fromRGB(150, 230, 170))
+                        refreshPreview()
+                        task.defer(renderWorn)
+                    end)
+                end
+            end
+        end
+    end
+    W.Empty.Visible = order == 0
+    setStatus(order .. " cosas puestas · tocá una para quitarla", order .. " items worn · tap one to remove it", Color3.fromRGB(180, 180, 190))
+end
+
+local function refreshChips()
+    for key, chip in pairs(W.Chips) do
+        local active = chip.Mode == AC.Mode and key == chip.Mode .. ":" .. AC.Category[AC.Mode]
+        chip.Button.Visible = chip.Mode == AC.Mode
+        chip.Button.BackgroundColor3 = active and pal().Accent or pal().Secondary
+        chip.Button.BackgroundTransparency = active and 0.05 or 0.45
+        chip.Label.TextColor3 = active and AvatarContrastColor(pal().Accent) or pal().Text
+    end
+    for key, tab in pairs(W.Tabs) do
+        local active = key == AC.Mode
+        tab.Button.BackgroundColor3 = active and pal().Accent or pal().Background

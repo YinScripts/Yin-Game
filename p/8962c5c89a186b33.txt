@@ -1,0 +1,589 @@
+        return true
+    end
+    local function setOn(on)
+        if on == ER.On then return end
+        ER.On = on
+        paint()
+        if on then
+            if not play(current()) then ER.On = false; paint() end
+        else
+            load()
+            if emoting() and Remote then pcall(function() Remote:FireServer("Emote", 0) end) end
+        end
+    end
+    local function step(d)
+        refresh()
+        if #list == 0 then return end
+        ER.Index = (ER.Index - 1 + d) % #list + 1
+        persist()
+        render()
+        if ER.On then task.spawn(play, current()) end
+    end
+    prev.Activated:Connect(function() step(-1) end)
+    nxt.Activated:Connect(function() step(1) end)
+
+    -- tocar = encender/apagar · arrastrar = mover
+    local down, downPos, startPos, dragged = nil, nil, nil, false
+    tile.InputBegan:Connect(function(input)
+        if down then return end
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            down, downPos, startPos, dragged = input, input.Position, holder.AbsolutePosition, false
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if not down then return end
+        if not (input == down or (down.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then return end
+        local d = input.Position - downPos
+        if not dragged and d.Magnitude > 10 then dragged = true end
+        if dragged then
+            local scr = gui.AbsoluteSize
+            local x = math.clamp(startPos.X + d.X, 0, math.max(0, scr.X - holder.AbsoluteSize.X))
+            local y = math.clamp(startPos.Y + d.Y, 0, math.max(0, scr.Y - holder.AbsoluteSize.Y))
+            holder.Position = UDim2.fromOffset(x, y)
+        end
+    end)
+    UIS.InputEnded:Connect(function(input)
+        if not down then return end
+        if not (input == down or (down.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then return end
+        down = nil
+        if dragged then
+            ER.X, ER.Y = holder.AbsolutePosition.X, holder.AbsolutePosition.Y
+            persist()
+        else
+            refresh()
+            setOn(not ER.On)
+        end
+    end)
+
+    -- si el emote termina o se corta solo, el botón se apaga; la lista se actualiza sola
+    task.spawn(function()
+        local lastList = 0
+        while gui.Parent do
+            task.wait(0.3)
+            if ER.Shown then
+                if os.clock() - lastList > 2 then lastList = os.clock(); refresh() end
+                if ER.On and os.clock() - startedAt > 1 and not emoting() then
+                    ER.On = false
+                    paint()
+                end
+            end
+        end
+    end)
+
+    local function show(on)
+        ER.Shown = on
+        gui.Enabled = on
+        if on then refresh() else setOn(false) end
+    end
+    TabEmote:CreateToggle("Emote rápido", "Quick emote", false, function(enabled)
+        show(enabled == true)
+    end)
+end
+pcall(setupEmoteRapido)
+
+-- v90 (pedido de Nick): OBJETO RÁPIDO. Como "Emote rápido" pero para los objetos de la rueda USABLES: un botón en
+-- pantalla con el ícono del objeto, cuántos te quedan y flechas < > para elegir entre los 4 que tengas equipados
+-- (ConsumableSlot_1..4 de Loadout). Tocar = lo usa, igual que elegirlo en la rueda (UsablesWheel.pick, dump 24/11:
+-- ToolProfile:AttemptEquip(ItemLinks.ToolFor(id).Name) o AttemptEquip("Hammer", id)). Se arrastra para moverlo.
+function setupObjetoRapido()
+    local RS = game:GetService("ReplicatedStorage")
+    local Http = game:GetService("HttpService")
+    local UIS = game:GetService("UserInputService")
+    local OR = { File = "YinYang_ObjetoRapido.json", Index = 1, X = nil, Y = nil, Shown = false, Counts = {}, Watch = {} }
+    pcall(function()
+        if type(isfile) == "function" and isfile(OR.File) then
+            local d = Http:JSONDecode(readfile(OR.File))
+            if type(d) == "table" then
+                OR.Index = tonumber(d.Index) or 1
+                OR.X, OR.Y = tonumber(d.X), tonumber(d.Y)
+            end
+        end
+    end)
+    local function persist()
+        pcall(function()
+            if type(writefile) == "function" then
+                writefile(OR.File, Http:JSONEncode({ Index = OR.Index, X = OR.X, Y = OR.Y }))
+            end
+        end)
+    end
+    local function mod(...)
+        local node = RS
+        for _, n in ipairs({ ... }) do
+            node = node and node:FindFirstChild(n)
+            if not node then return nil end
+        end
+        local ok, v = pcall(require, node)
+        return ok and type(v) == "table" and v or nil
+    end
+    local Loadout, Inventory, ItemVisual, CS, ItemLinks, StateInfo
+    local function load()
+        Loadout = Loadout or mod("Client", "Services", "UserData", "Inventory", "Loadout")
+        Inventory = Inventory or mod("Client", "Services", "UserData", "Inventory")
+        ItemVisual = ItemVisual or mod("Client", "UI", "Components", "Cards", "ItemVisual")
+        CS = CS or mod("Services", "Asset", "CharacterService")
+        ItemLinks = ItemLinks or mod("Shared", "Misc", "ItemLinks")
+        StateInfo = StateInfo or mod("Objects", "Game", "Character", "Shared", "StateInfo")
+    end
+    local function equipped()
+        load()
+        local list = {}
+        if not (Loadout and type(Loadout.GetEquipped) == "function") then return list end
+        for i = 1, 4 do
+            local ok, id = pcall(Loadout.GetEquipped, "ConsumableSlot_" .. i)
+            if ok and type(id) == "number" and id ~= 0 then list[#list + 1] = id end
+        end
+        return list
+    end
+    -- cantidad que te queda (Inventory.ObserveConsumable, lo mismo que usa la rueda)
+    local function watchCount(id)
+        if OR.Watch[id] ~= nil or not (Inventory and type(Inventory.ObserveConsumable) == "function") then return end
+        OR.Watch[id] = false
+        pcall(function()
+            OR.Watch[id] = Inventory.ObserveConsumable(id, function(n)
+                OR.Counts[id] = n
+                if OR.Paint then pcall(OR.Paint) end
+            end) or true
+        end)
+    end
+
+    -- ---------- interfaz ----------
+    -- v96: si el script se ejecutó antes, se borra el botón viejo (si no, quedaban dos)
+    local oldGui = LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild("YinObjetoRapido")
+    if oldGui then oldGui:Destroy() end
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "YinObjetoRapido"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 40
+    gui.Enabled = false
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    local holder = Instance.new("Frame")
+    holder.Size = UDim2.fromOffset(124, 88)
+    holder.Position = (OR.X and OR.Y) and UDim2.fromOffset(OR.X, OR.Y) or UDim2.new(0, 140, 0.5, -44)
+    holder.BackgroundTransparency = 1
+    holder.Parent = gui
+    local tile = Instance.new("TextButton")
+    tile.Text = ""
+    tile.AutoButtonColor = false
+    tile.Size = UDim2.fromOffset(70, 70)
+    tile.Position = UDim2.fromOffset(27, 0)
+    tile.BackgroundColor3 = Color3.fromRGB(18, 18, 20)
+    tile.BackgroundTransparency = 0.25
+    tile.Parent = holder
+    Instance.new("UICorner", tile).CornerRadius = UDim.new(0, 14)
+    local stroke = Instance.new("UIStroke", tile)
+    stroke.Color, stroke.Thickness, stroke.Transparency = Color3.fromRGB(255, 255, 255), 1.5, 0.6
+    local icon = Instance.new("ImageLabel")
+    icon.Size = UDim2.new(1, -16, 1, -16)
+    icon.Position = UDim2.fromOffset(8, 8)
+    icon.BackgroundTransparency = 1
+    icon.ScaleType = Enum.ScaleType.Fit
+    icon.Parent = tile
+    local countLbl = Instance.new("TextLabel")
+    countLbl.AnchorPoint = Vector2.new(1, 1)
+    countLbl.Position = UDim2.new(1, -4, 1, -3)
+    countLbl.Size = UDim2.fromOffset(40, 14)
+    countLbl.BackgroundTransparency = 1
+    countLbl.Font = Enum.Font.GothamBlack
+    countLbl.TextSize = 12
+    countLbl.TextXAlignment = Enum.TextXAlignment.Right
+    countLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    countLbl.TextStrokeTransparency = 0.3
+    countLbl.Text = ""
+    countLbl.Parent = tile
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.Size = UDim2.new(1, 24, 0, 16)
+    nameLbl.Position = UDim2.new(0, -12, 1, 2)
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Font = Enum.Font.GothamBold
+    nameLbl.TextSize = 11
+    nameLbl.TextColor3 = Color3.fromRGB(245, 245, 245)
+    nameLbl.TextStrokeTransparency = 0.5
+    nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLbl.Text = ""
+    nameLbl.Parent = tile
+    local function arrow(txt, x)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(23, 34)
+        b.Position = UDim2.fromOffset(x, 18)
+        b.BackgroundColor3 = Color3.fromRGB(18, 18, 20)
+        b.BackgroundTransparency = 0.25
+        b.Text = txt
+        b.Font = Enum.Font.GothamBlack
+        b.TextSize = 15
+        b.TextColor3 = Color3.fromRGB(245, 245, 245)
+        b.AutoButtonColor = true
+        b.Parent = holder
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+        return b
+    end
+    local prev = arrow("<", 0)
+    local nxt = arrow(">", 101)
+
+    local list, shownId = {}, nil
+    local function current()
+        if #list == 0 then return nil end
+        OR.Index = math.clamp(OR.Index, 1, #list)
+        return list[OR.Index]
+    end
+    function OR.Paint()
+        local id = current()
+        local n = id and OR.Counts[id]
+        countLbl.Text = (type(n) == "number") and ("x" .. tostring(n)) or ""
+        local empty = type(n) == "number" and n <= 0
+        icon.ImageTransparency = empty and 0.6 or 0
+    end
+    local function render()
+        local id = current()
+        if id ~= shownId then
+            shownId = id
+            if id then
+                pcall(function() nameLbl.Text = ItemVisual.Name(id) end)
+                pcall(function() icon.Image = ItemVisual.Icon(id) or "" end)
+                watchCount(id)
+            else
+                nameLbl.Text = scriptText("Sin objetos", "No items")
+                icon.Image = ""
+            end
+        end
+        OR.Paint()
+    end
+    local function refresh()
+        list = equipped()
+        render()
+    end
+    local function use()
+        refresh()
+        local id = current()
+        if not id then return end
+        load()
+        local char = nil
+        pcall(function() char = CS:GetLocalCharacter() end)
+        if not (type(char) == "table" and char.ToolProfile) then return end
+        -- igual que la rueda: no se usa si tu estado no deja usar objetos (derribado, etc.)
+        local allowed = true
+        pcall(function()
+            local st = StateInfo:GetState(char.DataRegistry:Get("State"))
+            if st ~= nil then
+                if st.CanUseTools == false or st.CanUseUsables == false then allowed = false end
+            end
+        end)
+        if not allowed then return end
+        pcall(function()
+            local tool = ItemLinks and ItemLinks.ToolFor(id)
+            if tool == nil then
+                char.ToolProfile:AttemptEquip("Hammer", id)
+                char.ToolProfile.HammerUpdated = true
+            else
+                char.ToolProfile:AttemptEquip(tool.Name)
+            end
+        end)
+        -- toque visual
+        stroke.Thickness, stroke.Transparency = 3, 0
+        task.delay(0.15, function() stroke.Thickness, stroke.Transparency = 1.5, 0.6 end)
+    end
+    local function step(d)
+        refresh()
+        if #list == 0 then return end
+        OR.Index = (OR.Index - 1 + d) % #list + 1
+        persist()
+        render()
+    end
+    prev.Activated:Connect(function() step(-1) end)
+    nxt.Activated:Connect(function() step(1) end)
+
+    -- tocar = usar · arrastrar = mover
+    local down, downPos, startPos, dragged = nil, nil, nil, false
+    tile.InputBegan:Connect(function(input)
+        if down then return end
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            down, downPos, startPos, dragged = input, input.Position, holder.AbsolutePosition, false
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if not down then return end
+        if not (input == down or (down.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then return end
+        local d = input.Position - downPos
+        if not dragged and d.Magnitude > 10 then dragged = true end
+        if dragged then
+            local scr = gui.AbsoluteSize
+            local x = math.clamp(startPos.X + d.X, 0, math.max(0, scr.X - holder.AbsoluteSize.X))
+            local y = math.clamp(startPos.Y + d.Y, 0, math.max(0, scr.Y - holder.AbsoluteSize.Y))
+            holder.Position = UDim2.fromOffset(x, y)
+        end
+    end)
+    UIS.InputEnded:Connect(function(input)
+        if not down then return end
+        if not (input == down or (down.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then return end
+        down = nil
+        if dragged then
+            OR.X, OR.Y = holder.AbsolutePosition.X, holder.AbsolutePosition.Y
+            persist()
+        else
+            use()
+        end
+    end)
+
+    task.spawn(function()
+        while gui.Parent do
+            task.wait(2)
+            if OR.Shown then pcall(refresh) end
+        end
+    end)
+
+    YYPlace(TabExtra, 4.70)
+    TabExtra:CreateToggle("Objeto rápido", "Quick item", false, function(enabled)
+        OR.Shown = enabled == true
+        gui.Enabled = OR.Shown
+        if OR.Shown then pcall(refresh) end
+    end)
+end
+pcall(setupObjetoRapido)
+
+do
+function GetAvatarPalette()
+    local active = nil
+    pcall(function()
+        active = UI.AllThemes[UI.CurrentTheme]
+    end)
+
+    local fallback = {
+        Background = Color3.fromRGB(16, 16, 18),
+        Secondary = Color3.fromRGB(32, 32, 36),
+        AccentOff = Color3.fromRGB(60, 60, 66),
+        Text = Color3.fromRGB(245, 245, 248),
+        TextDim = Color3.fromRGB(165, 165, 175),
+        Stroke = Color3.fromRGB(150, 150, 160),
+        Accent = Color3.fromRGB(235, 235, 240),
+    }
+
+    local palette = {}
+    for key, value in pairs(fallback) do
+        local themed = type(active) == "table" and active[key] or nil
+        palette[key] = (typeof(themed) == "Color3") and themed or value
+    end
+    return palette
+end
+
+function AvatarContrastColor(color)
+    local luminance = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B
+    if luminance > 0.6 then
+        return Color3.fromRGB(25, 25, 25)
+    end
+    return Color3.fromRGB(255, 255, 255)
+end
+
+function AvatarAdaptStatusColor(color)
+    local background = GetAvatarPalette().Background
+    local luminance = 0.299 * background.R + 0.587 * background.G + 0.114 * background.B
+    if luminance > 0.55 then
+        return Color3.new(color.R * 0.5, color.G * 0.5, color.B * 0.5)
+    end
+    return color
+end
+
+function AvatarCorner(parent, radius)
+    local corner = YYKitMake("UICorner")
+    corner.CornerRadius = UDim.new(0, radius)
+    corner.Parent = parent
+end
+
+function createAvatarStroke(parent, transparency)
+    local border = YYKitMake("UIStroke")
+    border.Color = GetAvatarPalette().Stroke
+    border.Thickness = 1
+    border.Transparency = transparency or 0.55
+    pcall(function()
+        border.ZIndex = 12
+    end)
+    border.Parent = parent
+    border:SetAttribute("ThemeRole", "Stroke")
+    return border
+end
+
+-- encabezado, campo de usuario, botón APLICAR y línea de estado: los arma la librería (YinYang.Kit.Page) con el tema activo
+local AvatarHeader, AvatarHeaderParts = YYKit().Page.Header(TabAvatar.Page, {Name = "AvatarHeader", BarName = "AvatarAccentBar",
+    DescName = "AvatarDescription", LayoutOrder = -31, Icon = "rbxassetid://125446874976286", PlainTitle = true,
+    Title = scriptText("CAMBIO DE AVATAR", "AVATAR CHANGE"), TitleEs = "CAMBIO DE AVATAR", TitleEn = "AVATAR CHANGE",
+    Desc = scriptText("Escribe el nombre de un jugador para usar su avatar visual.", "Enter a player's username to use their visual avatar."),
+    DescEs = "Escribe el nombre de un jugador para usar su avatar visual.", DescEn = "Enter a player's username to use their visual avatar."})
+local AvatarHeaderIcon, AvatarHeaderTitle, AvatarDescription = AvatarHeaderParts.Icon, AvatarHeaderParts.Title, AvatarHeaderParts.Desc
+
+-- la vista previa va en -29, entre el nombre y APLICAR
+local AvatarUsernameInput, _, _, AvatarInputIcon = YYKit().Page.Input(TabAvatar.Page, {
+    Name = "AvatarUsernameInputHolder", InputName = "AvatarUsernameInput", LayoutOrder = -30, Icon = "rbxassetid://125446874976286",
+    Placeholder = scriptText("Nombre de usuario", "Username"), PlaceholderEs = "Nombre de usuario", PlaceholderEn = "Username"})
+
+local AvatarApplyHolder, AvatarApplyParts = YYKit().Page.Button(TabAvatar.Page, {Name = "AvatarApplyHolder", ButtonName = "AvatarApplyButton",
+    Primary = true, LayoutOrder = -28, StrokeTransparency = 0.35, Hover = false,
+    Text = scriptText("APLICAR AVATAR", "APPLY AVATAR"), Es = "APLICAR AVATAR", En = "APPLY AVATAR"})
+local AvatarApplyButton, AvatarApplyLabel, AvatarApplyArrow = AvatarApplyParts.Button, AvatarApplyParts.Label, AvatarApplyParts.Arrow
+
+local AvatarStatus, AvatarStatusHolder, AvatarStatusIcon = YYKit().Page.Status(TabAvatar.Page, {Name = "AvatarStatusHolder", TextName = "AvatarStatus",
+    Height = 48, IconY = 12, LayoutOrder = -27, Visible = false, Manual = true, Text = "", Es = "", En = "",
+    TextColor = GetAvatarPalette().TextDim, IconColor = AvatarAdaptStatusColor(Color3.fromRGB(145, 255, 180))})
+
+local avatarStatusSpanish, avatarStatusEnglish = "", ""
+local avatarStatusColor = Color3.fromRGB(180, 180, 190)
+function SetAvatarStatus(spanish, english, color)
+    avatarStatusSpanish = spanish
+    avatarStatusEnglish = english
+    avatarStatusColor = color or Color3.fromRGB(180, 180, 190)
+    AvatarStatusHolder.Visible = true
+    AvatarStatus:SetAttribute("TextSpanish", spanish)
+    AvatarStatus:SetAttribute("TextEnglish", english)
+    AvatarStatus.Text = scriptText(spanish, english)
+    AvatarStatus.TextColor3 = AvatarAdaptStatusColor(avatarStatusColor)
+    AvatarStatusIcon.ImageColor3 = AvatarAdaptStatusColor(avatarStatusColor)
+end
+
+-- (arreglo de Hydra) Evade guarda los rigs y los reusa (RigService): en Workspace.Rigs puede haber VARIOS con tu nombre
+-- a la vez (el de la partida, el del menú y otros guardados). Los que no se usan quedan con la cabeza anclada
+-- (UnsetRig: Head.Anchored = true). Se elige el que se ve: primero el que RigService tiene unido a tu personaje (por su
+-- Tag, en partida; mismo método que el ESP de jugadores); si no, el de tu nombre que no está guardado (en el menú).
+YYAvatarRigService = nil
+function GetAvatarVisualHumanoid()
+    local rigsFolder = workspace:FindFirstChild("Rigs")
+    if not rigsFolder then return nil, nil end
+    local char = Players.LocalPlayer.Character
+    local tag = char and char:GetAttribute("Tag")
+    if tag ~= nil then
+        if YYAvatarRigService == nil then
+            local ok, svc = pcall(function() return require(ReplicatedStorage.Services.Asset.RigService) end)
+            YYAvatarRigService = (ok and type(svc) == "table") and svc or false
+        end
+        if YYAvatarRigService then
+            local ok, data = pcall(function() return YYAvatarRigService:GetRigFromTag(tag) end)
+            local model = ok and type(data) == "table" and data.Model or nil
+            if model and model.Parent == rigsFolder then return model, model:FindFirstChildOfClass("Humanoid") end
+        end
+    end
+    for _, model in ipairs(rigsFolder:GetChildren()) do
+        if model.Name == Players.LocalPlayer.Name and model:IsA("Model") then
+            local head = model:FindFirstChild("Head")
+            if head and head:IsA("BasePart") and not head.Anchored then return model, model:FindFirstChildOfClass("Humanoid") end
+        end
+    end
+    return nil, nil
+end
+
+-- Aplica una HumanoidDescription al rig visual. En R15, Evade mueve los Motor6D del rig a una carpeta
+-- "Joints" (RigService.CreateCachedRig): ApplyDescriptionReset reconstruye las partes del cuerpo y ahi
+-- puede fallar. Si falla, se usa ApplyDescription, que solo cambia lo distinto (accesorios, ropa, colores).
+-- Devuelve ok, mensajeDeError.
+function AvatarApplyDescriptionSafe(humanoid, description)
+    -- R15 de Evade (verificado con R15 Rig Scan, 2026-10-12): el rig visual NO tiene HumanoidRootPart.
+    -- Evade lo une al personaje real con rig.Joints.Root (Part0 = Workspace.Players.<jugador>.HumanoidRootPart),
+    -- y Roblox rechaza ApplyDescription con "Humanoid has no HumanoidRootPart". Se pone una raíz TEMPORAL
+    -- (invisible, sin colisión, sin masa, sin anclar) solo mientras se aplica, y después se borra.
+    local rig = humanoid and humanoid.Parent
+    if rig and not rig:FindFirstChild("HumanoidRootPart") then
+        local tempRoot = Instance.new("Part")
+        tempRoot.Name = "HumanoidRootPart"
+        tempRoot.Size = Vector3.new(2, 2, 1)
+        tempRoot.Transparency = 1
+        tempRoot.CanCollide, tempRoot.CanQuery, tempRoot.CanTouch = false, false, false
+        tempRoot.Massless = true
+        tempRoot.Anchored = false
+        local reference = nil
+        pcall(function()
+            local joints = rig:FindFirstChild("Joints")
+            local rootJoint = joints and joints:FindFirstChild("Root")
+            if rootJoint and rootJoint.Part0 and rootJoint.Part0:IsDescendantOf(workspace) then reference = rootJoint.Part0 end
+        end)
+        reference = reference or rig:FindFirstChild("LowerTorso") or rig:FindFirstChild("Torso")
+        if reference then tempRoot.CFrame = reference.CFrame end
+        tempRoot.Parent = rig
+        -- solo ApplyDescription (cambia lo distinto): ApplyDescriptionReset reconstruye todo el cuerpo
+        local okDiff, errDiff = pcall(function()
+            humanoid:ApplyDescription(description)
+        end)
+        pcall(function() tempRoot:Destroy() end)
+        pcall(AvatarRepairRigJoints, rig)
+        if okDiff then
+            return true, nil
+        end
+        warn("[Avatar] R15 sin HumanoidRootPart · ApplyDescription:", errDiff)
+        return false, tostring(errDiff)
+    end
+
+    local okReset, errReset = pcall(function()
+        humanoid:ApplyDescriptionReset(description)
+    end)
+    if okReset then
+        return true, nil
+    end
+    local okDiff, errDiff = pcall(function()
+        humanoid:ApplyDescription(description)
+    end)
+    if okDiff then
+        warn("[Avatar] ApplyDescriptionReset fallo, se uso ApplyDescription:", errReset)
+        return true, nil
+    end
+    warn("[Avatar] ApplyDescriptionReset:", errReset, "| ApplyDescription:", errDiff)
+    return false, tostring(errDiff or errReset)
+end
+
+-- Si ApplyDescription cambió alguna parte del cuerpo (cabeza, torso, brazos, piernas), las articulaciones de
+-- rig.Joints quedan apuntando a la parte vieja. Se reconectan a la parte nueva con el mismo nombre.
+-- Las que apuntan al personaje real (Joints.Root → Workspace.Players.<jugador>.HumanoidRootPart) no se tocan.
+-- (arreglo de Hydra) En R15 Evade también usa AnimationConstraint (unidas por Attachment0/Attachment1 dentro de cada
+-- parte; RigService.normalizeBase las mueve a Joints): si la parte cambió, se pasan al Attachment del mismo nombre en la
+-- parte nueva. Roblox, al armar un cuerpo R15 nuevo, crea uniones propias DENTRO de las partes; Evade las tiene todas en
+-- Joints, así que las repetidas (mismo nombre que una de Joints) se borran para que no traben la animación.
+function AvatarRepairRigJoints(rig)
+    local joints = rig and rig:FindFirstChild("Joints")
+    if not joints then return end
+    for _, joint in ipairs(joints:GetDescendants()) do
+        if joint:IsA("JointInstance") then
+            for _, key in ipairs({ "Part0", "Part1" }) do
+                local part = joint[key]
+                if part and not part:IsDescendantOf(workspace) then
+                    local replacement = rig:FindFirstChild(part.Name)
+                    if replacement and replacement:IsA("BasePart") then
+                        joint[key] = replacement
+                    end
+                end
+            end
+        elseif joint:IsA("AnimationConstraint") then
+            for _, key in ipairs({ "Attachment0", "Attachment1" }) do
+                local attachment = joint[key]
+                local oldPart = attachment and attachment.Parent
+                if attachment and oldPart and not attachment:IsDescendantOf(workspace) then
+                    local replacement = rig:FindFirstChild(oldPart.Name)
+                    if replacement and replacement:IsA("BasePart") then
+                        local newAttachment = replacement:FindFirstChild(attachment.Name)
+                        if not (newAttachment and newAttachment:IsA("Attachment")) then
+                            newAttachment = attachment:Clone()
+                            newAttachment.Parent = replacement
+                        end
+                        joint[key] = newAttachment
+                    end
+                end
+            end
+        end
+    end
+    for _, part in ipairs(rig:GetChildren()) do
+        if part:IsA("BasePart") then
+            for _, child in ipairs(part:GetChildren()) do
+                if (child:IsA("Motor6D") or child:IsA("AnimationConstraint")) and joints:FindFirstChild(child.Name) then
+                    pcall(function() child:Destroy() end)
+                end
+            end
+        end
+    end
+end
+
+-- Texto corto del error para mostrar en la interfaz (sin la ruta del script)
+function AvatarShortError(err)
+    local text = tostring(err or "")
+    text = text:gsub("^[^:]*:%d+: ", "")
+    if #text > 70 then
+        text = text:sub(1, 67) .. "..."
+    end
+    return text
+end
+
+-- El rig visual de Evade trae tu ropa y accesorios puestos por el juego (no por una HumanoidDescription),
+-- así que ApplyDescription no sabe que tiene que sacarlos. Antes de poner el avatar de otro jugador se quitan
+-- accesorios (pelo, sombreros…) y ropa clásica del rig visual. La carpeta Joints no se toca.

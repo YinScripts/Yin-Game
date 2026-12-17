@@ -1,0 +1,494 @@
+        local away = reg(mv, "WallrunDir")
+        if not root or typeof(away) ~= "Vector3" then return end
+        away = Vector3.new(away.X, 0, away.Z)
+        if away.Magnitude < 0.05 then return end
+        away = away.Unit
+        local v = root.AssemblyLinearVelocity
+        local fwd = Vector3.new(v.X, 0, v.Z)
+        local go = false
+        -- 1) pared de enfrente (empinada) a tu alcance: saltar hacia ella
+        local hit = cast(root.Position, (away + (fwd.Magnitude > 1 and fwd.Unit * 0.6 or Vector3.zero)).Unit * NM.ChainRange)
+        if hit and math.abs(hit.Normal.Y) < 0.35 then go = true end
+        -- 2) la pared en la que corrés se termina adelante: saltar antes de caer
+        if not go and fwd.Magnitude > 4 then
+            local probe = root.Position + fwd.Unit * math.clamp(fwd.Magnitude * 0.12, 2, 6)
+            if not cast(probe, -away * 4) then go = true end
+        end
+        if go then
+            NM.lastChain = now
+            NM.wallSince = nil
+            pcall(mv.AttemptJump, mv)
+        end
+    end
+
+    -- ---------- LANDING MARKER ----------
+    local ACC = Color3.fromRGB(0, 200, 255)
+    local function markParts()
+        if NM.MarkFolder and NM.MarkFolder.Parent then return end
+        local folder = Instance.new("Folder")
+        folder.Name = "YYLandingMarker"
+        local function part(name, shape, size, color, transp)
+            local p = Instance.new("Part")
+            p.Name, p.Shape, p.Size, p.Color, p.Transparency = name, shape, size, color, transp
+            p.Material = Enum.Material.Neon
+            p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+            p.Parent = folder
+            return p
+        end
+        NM.ring = part("Ring", Enum.PartType.Cylinder, Vector3.new(0.12, 5, 5), ACC, 0.55)
+        NM.halo = part("Halo", Enum.PartType.Cylinder, Vector3.new(0.08, 7, 7), ACC, 0.85)
+        NM.core = part("Core", Enum.PartType.Cylinder, Vector3.new(0.16, 1.4, 1.4), Color3.new(1, 1, 1), 0.1)
+        NM.dots = {}
+        for i = 1, 18 do
+            NM.dots[i] = part("Dot", Enum.PartType.Ball, Vector3.new(0.32, 0.32, 0.32), ACC, 0.2)
+        end
+        local bb = Instance.new("BillboardGui")
+        bb.Name = "Time"
+        bb.Size = UDim2.fromOffset(70, 22)
+        bb.StudsOffsetWorldSpace = Vector3.new(0, 2.2, 0)
+        bb.AlwaysOnTop = true
+        bb.LightInfluence = 0
+        bb.Adornee = NM.core
+        local t = Instance.new("TextLabel")
+        t.Size = UDim2.fromScale(1, 1)
+        t.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+        t.BackgroundTransparency = 0.35
+        t.TextColor3 = Color3.new(1, 1, 1)
+        t.Font = Enum.Font.GothamBold
+        t.TextSize = 12
+        t.Parent = bb
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(1, 0)
+        c.Parent = t
+        local s = Instance.new("UIStroke")
+        s.Color = ACC
+        s.Thickness = 1.2
+        s.Parent = t
+        bb.Parent = folder
+        NM.tag, NM.tagStroke = t, s
+        folder.Parent = workspace.CurrentCamera
+        NM.MarkFolder = folder
+    end
+    local function hideMarker()
+        if NM.MarkFolder then NM.MarkFolder.Parent = nil end
+    end
+    local function showMarker()
+        if NM.MarkFolder and not NM.MarkFolder.Parent then NM.MarkFolder.Parent = workspace.CurrentCamera end
+    end
+    local function stepMark(dt)
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not root or not hum or hum.Health <= 0 then hideMarker() return end
+        local mv = NM.CS and movement()
+        local grounded
+        if mv then grounded = reg(mv, "Grounded") == true else grounded = hum.FloorMaterial ~= Enum.Material.Air end
+        if grounded then hideMarker() return end
+        markParts()
+        -- parábola desde los pies (paso de 0.05 s, hasta 2.5 s)
+        local g = workspace.Gravity
+        local p = feet(char, root)
+        local v = root.AssemblyLinearVelocity
+        local pts, hit, tHit = { p }, nil, nil
+        local step = 0.05
+        for i = 1, 50 do
+            local t = i * step
+            local q = p + Vector3.new(v.X * t, v.Y * t - 0.5 * g * t * t, v.Z * t)
+            local prev = pts[#pts]
+            local h = cast(prev, q - prev)
+            if h then hit, tHit = h, t - step + step * ((h.Position - prev).Magnitude / math.max((q - prev).Magnitude, 0.001)) pts[#pts + 1] = h.Position break end
+            pts[#pts + 1] = q
+        end
+        showMarker()
+        -- color: verde = piso, amarillo = pared o techo, rojo = vacío (no hay dónde caer)
+        local col
+        if not hit then col = Color3.fromRGB(255, 70, 90)
+        elseif hit.Normal.Y > 0.6 then col = Color3.fromRGB(80, 255, 150)
+        else col = Color3.fromRGB(255, 200, 60) end
+        NM.pulse = (NM.pulse + dt * 3.2) % (math.pi * 2)
+        local s = 1 + math.sin(NM.pulse) * 0.12
+        local land = hit and hit.Position or pts[#pts]
+        local normal = hit and hit.Normal or Vector3.new(0, 1, 0)
+        local base = CFrame.new(land + normal * 0.06, land + normal * 1.06) * CFrame.Angles(0, math.rad(90), 0)
+        local spin = CFrame.Angles(NM.pulse, 0, 0)
+        NM.ring.CFrame, NM.ring.Color, NM.ring.Size = base * spin, col, Vector3.new(0.12, 5 * s, 5 * s)
+        NM.halo.CFrame, NM.halo.Color, NM.halo.Size = base * CFrame.new(0.01, 0, 0), col, Vector3.new(0.08, 7.5 / s, 7.5 / s)
+        NM.core.CFrame, NM.core.Color = base * CFrame.new(0.03, 0, 0), col:Lerp(Color3.new(1, 1, 1), 0.6)
+        NM.tag.Text = hit and string.format("%.2fs", tHit or 0) or "✕"
+        NM.tag.TextColor3 = col:Lerp(Color3.new(1, 1, 1), 0.5)
+        NM.tagStroke.Color = col
+        -- trayectoria: puntos repartidos a lo largo, más chicos y transparentes hacia el final
+        local n = #NM.dots
+        for i = 1, n do
+            local d = NM.dots[i]
+            if NM.MarkArc and #pts > 2 then
+                local k = 1 + (i / (n + 1)) * (#pts - 1)
+                local a, b = pts[math.floor(k)], pts[math.min(math.floor(k) + 1, #pts)]
+                local pos = a:Lerp(b, k - math.floor(k))
+                local f = i / n
+                d.CFrame = CFrame.new(pos)
+                d.Color = ACC:Lerp(col, f)
+                d.Transparency = 0.15 + f * 0.5
+                local sz = 0.36 - f * 0.16
+                d.Size = Vector3.new(sz, sz, sz)
+            else
+                d.CFrame = CFrame.new(0, -1e5, 0)
+            end
+        end
+    end
+
+    -- ---------- bucles (uno solo aunque ejecutes el script otra vez) ----------
+    local G = (type(getgenv) == "function" and getgenv() or _G)
+    if G.YY_NuevosMovConn then pcall(function() G.YY_NuevosMovConn:Disconnect() end) end
+    if G.YY_MarkConn then pcall(function() G.YY_MarkConn:Disconnect() end) end
+    pcall(function()
+        local old = workspace.CurrentCamera:FindFirstChild("YYLandingMarker")
+        if old then old:Destroy() end
+    end)
+    G.YY_NuevosMovConn = RunService.Heartbeat:Connect(function()
+        if not (NM.Ehop or NM.Edge or NM.Chain) or not NM.CS then return end
+        local mv = movement()
+        if not mv then return end
+        local now = os.clock()
+        if NM.Ehop then pcall(stepEhop, mv, now) end
+        if NM.Edge then pcall(stepEdge, mv, now) end
+        if NM.Chain then pcall(stepChain, mv, now) end
+    end)
+    G.YY_MarkConn = RunService.RenderStepped:Connect(function(dt)
+        if not NM.Mark then
+            if NM.MarkFolder and NM.MarkFolder.Parent then hideMarker() end
+            return
+        end
+        local ok = pcall(stepMark, dt)
+        if not ok then hideMarker() end
+    end)
+
+    -- ---------- interfaz ----------
+    local needsGame = NM.CS ~= nil
+    -- SALTO: Ehop Assist y Edge Jump
+    YYPlace(TabMove, 2.96)
+    if needsGame then
+        TabMove:CreateFloatingToggle("Ehop Assist", "Ehop Assist", false, function(enabled)
+            NM.Ehop = enabled and true or false
+        end)
+        local slots = {}
+        for i = 1, 12 do slots[i] = tostring(i) end
+        local nameLbl = TabMove:CreateLabel("Emote del slot 1", "Slot 1 emote", 11)
+        local function paintName()
+            local id = emoteIdForSlot(NM.EhopSlot)
+            local name = nil
+            if id and NM.ItemVisual and type(NM.ItemVisual.Name) == "function" then
+                pcall(function() name = NM.ItemVisual.Name(id) end)
+            end
+            local es = "Slot " .. NM.EhopSlot .. ": " .. (name and tostring(name) or (id and ("emote " .. id) or "vacío"))
+            local en = "Slot " .. NM.EhopSlot .. ": " .. (name and tostring(name) or (id and ("emote " .. id) or "empty"))
+            pcall(function()
+                nameLbl:SetAttribute("TextSpanish", es)
+                nameLbl:SetAttribute("TextEnglish", en)
+                nameLbl.Text = scriptText(es, en)
+            end)
+        end
+        TabMove:CreateDropdown("Slot de la rueda", "Wheel slot", slots, "1", function(value)
+            NM.EhopSlot = math.clamp(math.floor(tonumber(value) or 1), 1, 12)
+            paintName()
+        end)
+        TabMove:CreateToggle("Solo manteniendo saltar", "Only while holding jump", true, function(enabled)
+            NM.EhopHold = enabled and true or false
+        end)
+        task.delay(3, function() pcall(paintName) end)
+        TabMove:CreateLabel("Pone el emote del slot elegido al tocar el piso y salta en el mismo momento. Emotes que te dejan quieto no sirven.",
+            "Plays the chosen slot's emote when you touch the ground and jumps at the same moment. Emotes that freeze you don't work.", 11)
+        TabMove:CreateDivider()
+
+        YYPlace(TabMove, 2.97)
+        TabMove:CreateFloatingToggle("Edge Jump", "Edge Jump", false, function(enabled)
+            NM.Edge = enabled and true or false
+        end)
+        YYSliderNames["Edge Distance"] = "Distancia al borde"
+        TabMove:CreateSlider("Edge Distance", 0.5, 4, NM.EdgeAhead, function(value)
+            NM.EdgeAhead = math.clamp(tonumber(value) or 1.5, 0.5, 4)
+        end)
+        YYSliderNames["Edge Min Drop"] = "Caída mínima"
+        TabMove:CreateSlider("Edge Min Drop", 2, 12, NM.EdgeDrop, function(value)
+            NM.EdgeDrop = math.clamp(tonumber(value) or 4, 2, 12)
+        end)
+        TabMove:CreateLabel("Salta solo justo en el borde al correr fuera de una plataforma o techo. Escalones bajos no cuentan (Caída mínima).",
+            "Jumps by itself right at the edge when running off a platform or roof. Small steps don't count (Min Drop).", 11)
+        TabMove:CreateDivider()
+
+        -- TRIMP (junto a las opciones de pared): Wallrun Chain
+        YYPlace(TabMove, 3.80)
+        TabMove:CreateFloatingToggle("Wallrun Chain", "Wallrun Chain", false, function(enabled)
+            NM.Chain = enabled and true or false
+            NM.wallSince = nil
+        end)
+        YYSliderNames["Chain Range"] = "Alcance"
+        TabMove:CreateSlider("Chain Range", 10, 50, NM.ChainRange, function(value)
+            NM.ChainRange = math.clamp(tonumber(value) or 28, 10, 50)
+        end)
+        YYSliderNames["Chain Delay"] = "Espera en la pared"
+        TabMove:CreateSlider("Chain Delay", 0.1, 1, NM.ChainTime, function(value)
+            NM.ChainTime = math.clamp(tonumber(value) or 0.25, 0.1, 1)
+        end)
+        TabMove:CreateLabel("En wallrun salta solo hacia la pared de enfrente, o justo antes de que se termine la pared. Para seguir la cadena, empujá hacia la pared nueva.",
+            "On a wallrun it jumps by itself to the wall in front, or right before the wall ends. To keep the chain, push toward the new wall.", 11)
+        TabMove:CreateDivider()
+    else
+        TabMove:CreateLabel("Ehop Assist, Edge Jump y Wallrun Chain: no disponibles en este ejecutor", "Ehop Assist, Edge Jump and Wallrun Chain: not available on this executor", 11)
+    end
+
+    -- AIRE: Landing Marker (anda en todos los ejecutores)
+    YYPlace(TabMove, 4.60)
+    TabMove:CreateFloatingToggle("Landing Marker", "Landing Marker", false, function(enabled)
+        NM.Mark = enabled and true or false
+        if not NM.Mark then hideMarker() end
+    end)
+    TabMove:CreateToggle("Mostrar trayectoria", "Show trajectory", true, function(enabled)
+        NM.MarkArc = enabled and true or false
+    end)
+    TabMove:CreateLabel("En el aire marca dónde vas a caer y en cuánto tiempo. Verde = piso, amarillo = pared, rojo = vacío.",
+        "In the air it marks where you'll land and how soon. Green = ground, yellow = wall, red = void.", 11)
+    TabMove:CreateDivider()
+end
+pcall(setupNuevosMovimientos)
+
+-- ===== HITBOX CACTUS / REJAS (v104) =====
+-- Pedido de una usuaria: agrandar la hitbox de rejas y cactus para que el cactus hop / fence hop salga más fácil.
+-- Verificado en el código del juego (dump 24/11, Movement/Terms.lua): el wallrun es el Term "WallrunDirection" de
+-- Terms.Children; Movement:UpdateTerms lo calcula cada frame con CalculateFunction(self.Terms, stats). Tira UN rayo
+-- desde el centro de la raíz hacia el costado al que empujás (largo = ancho/2 + 0.9, WallrunParams con
+-- RespectCanCollide) y acepta paredes casi verticales (85°–95°). Devuelve -1 (pared a la derecha) / 1 (izquierda) / 0
+-- y guarda "WallrunDir" = normal de la pared.
+-- Acá se envuelve esa función: si el juego no encontró pared, se prueban rayos más largos y a varias alturas, y SOLO se
+-- aceptan objetos finos y bajos (rejas, cactus: mismo criterio que el Giro cactus). Las paredes normales no cambian.
+function setupHitboxCactus()
+    local HB = { On = false, Extra = 2, Tall = true, Cache = setmetatable({}, { __mode = "k" }) }
+    local solara = false
+    pcall(function()
+        if identifyexecutor then
+            solara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local Terms = nil
+    if not solara then
+        pcall(function() Terms = require(ReplicatedStorage.Objects.Game.Character.Client.Movement.Terms) end)
+    end
+    local entry = nil
+    if type(Terms) == "table" and type(Terms.Children) == "table" then
+        for _, t in ipairs(Terms.Children) do
+            if t.Term == "WallrunDirection" then entry = t break end
+        end
+    end
+    local function isThin(part)
+        local c = HB.Cache[part]
+        if c ~= nil then return c end
+        local thin = false
+        pcall(function()
+            if not part:IsA("BasePart") or part:IsA("Terrain") then return end
+            local size, cf = part.Size, part.CFrame
+            local minH, height = math.huge, 0
+            for _, a in ipairs({ { cf.RightVector, size.X }, { cf.UpVector, size.Y }, { cf.LookVector, size.Z } }) do
+                local vy = math.abs(a[1].Y)
+                if vy < 0.5 and a[2] < minH then minH = a[2] end
+                height = height + a[2] * vy
+            end
+            thin = minH <= 4 and height <= 14 and height >= 1
+        end)
+        HB.Cache[part] = thin
+        return thin
+    end
+    local function extra(self)
+        local reg = self.DataRegistry
+        if reg:Get("Grounded") or tick() - (reg:Get("IgnoreXMove") or 0) <= 0.2 then return nil end
+        local md = reg:Get("MoveDirection")
+        if typeof(md) ~= "Vector3" or md.X == 0 then return nil end
+        local root = self.PrimaryPart
+        local side = md.X > 0 and 1 or -1
+        local dir = root.CFrame.RightVector * side * (root.Size.X / 2 + 0.9 + HB.Extra)
+        local heights = HB.Tall and { 0, -1.25, -2.5, 1.25 } or { 0 }
+        for _, h in ipairs(heights) do
+            local hit = workspace:Raycast(root.Position + Vector3.new(0, h, 0), dir, self.WallrunParams)
+            if hit and hit.Instance.CanCollide == true and isThin(hit.Instance) then
+                local ang = math.deg(math.acos(math.clamp(hit.Normal:Dot(Vector3.new(0, 1, 0)), -1, 1)))
+                if ang >= 85 and ang <= 95 then
+                    reg:Set("WallrunDir", hit.Normal)
+                    return -side
+                end
+            end
+        end
+        return nil
+    end
+    local G = (type(getgenv) == "function" and getgenv() or _G)
+    if entry then
+        -- al ejecutar el script otra vez se parte de la función original del juego (si no, se envolvía dos veces)
+        G.YY_WallrunOrig = G.YY_WallrunOrig or entry.CalculateFunction
+        local orig = G.YY_WallrunOrig
+        G.YY_HitboxCactus = HB
+        entry.CalculateFunction = function(self, ...)
+            local r = orig(self, ...)
+            local hb = G.YY_HitboxCactus
+            if r == 0 and hb and hb.On then
+                local ok, v = pcall(extra, self)
+                if ok and v then return v end
+            end
+            return r
+        end
+    end
+    YYPlace(TabMove, 2.37)
+    if entry then
+        TabMove:CreateFloatingToggle("Hitbox cactus / rejas", "Cactus / fence hitbox", false, function(enabled)
+            HB.On = enabled and true or false
+        end)
+        YYSliderNames["Hitbox Size"] = "Tamaño de hitbox"
+        TabMove:CreateSlider("Hitbox Size", 0.5, 5, HB.Extra, function(value)
+            HB.Extra = math.clamp(tonumber(value) or 2, 0.5, 5)
+        end)
+        TabMove:CreateToggle("Hitbox más alta", "Taller hitbox", true, function(enabled)
+            HB.Tall = enabled and true or false
+        end)
+        TabMove:CreateLabel("Agranda solo rejas y cactus para agarrarlos con el wallrun (cactus hop / fence hop). Las paredes normales quedan igual.",
+            "Makes only fences and cactus bigger so the wallrun catches them (cactus hop / fence hop). Normal walls stay the same.", 11)
+    else
+        TabMove:CreateLabel("Hitbox cactus / rejas: no disponible en este ejecutor", "Cactus / fence hitbox: not available on this executor", 11)
+    end
+    TabMove:CreateDivider()
+end
+pcall(setupHitboxCactus)
+
+-- ===== STRAFE MODIFICADO (v105) =====
+-- Pedido de un jugador: que los de celular con pocos FPS sientan el strafe como con muchos FPS.
+-- Verificado en el código del juego (dump 24/11, Movement/MoveFunction/Functions.lua y Functions/Helpers.lua):
+--   * En el aire (y en el Slide) la velocidad se calcula una vez por frame con Helpers:Accelerate (estilo Quake):
+--     suma como mucho "AirStrafeAcceleration" (182) en la dirección a la que querés ir (cámara + A/D o joystick).
+--   * Al girar la cámara mientras strafeás, cada frame suma de nuevo: con 30 FPS sumás la mitad de veces por segundo
+--     que con 60 FPS. Por eso los de pocos FPS ganan menos velocidad girando.
+--   * Movement busca Functions[MoveType] en cada frame, así que se puede envolver "Air" y "Slide".
+-- Qué hace: en tu personaje, cada frame se parte en varios pasos chicos (como si fueras a "FPS objetivo") y la
+-- dirección se reparte entre la del frame anterior y la actual, igual que si la cámara girara de a poco.
+-- Opcional: "Ganancia" multiplica lo que suma cada paso (1 = como el juego a esos FPS).
+function setupStrafeModificado()
+    local SM = { On = false, Fps = 120, Gain = 1, inMove = false, prevWish = nil, prevAt = 0,
+        Keep = false, inAir = false } -- v112: Giro sin pérdida
+    local solara = false
+    pcall(function()
+        if identifyexecutor then
+            solara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local Functions, Helpers = nil, nil
+    if not solara then
+        pcall(function()
+            local mf = ReplicatedStorage.Objects.Game.Character.Client.Movement.MoveFunction.Functions
+            Functions = require(mf)
+            Helpers = require(mf.Helpers)
+        end)
+    end
+    local ok = type(Functions) == "table" and type(Helpers) == "table"
+        and type(Functions.Air) == "function" and type(Helpers.Accelerate) == "function"
+    local G = (type(getgenv) == "function" and getgenv() or _G)
+    if ok then
+        -- al ejecutar otra vez se parte de las funciones originales del juego (si no, se envolvían dos veces)
+        G.YY_StrafeOrig = G.YY_StrafeOrig or { Air = Functions.Air, Slide = Functions.Slide, Accelerate = Helpers.Accelerate }
+        local O = G.YY_StrafeOrig
+        G.YY_StrafeMod = SM
+        local function wrapMove(orig, isAir)
+            return function(dt, info, reg, char, stats, ...)
+                local sm = G.YY_StrafeMod
+                if sm and (sm.On or sm.Keep) and char == LocalPlayer.Character then
+                    sm.inMove, sm.inAir = true, isAir
+                    local okR, r = pcall(orig, dt, info, reg, char, stats, ...)
+                    sm.inMove, sm.inAir = false, false
+                    if okR then return r end
+                    error(r)
+                end
+                return orig(dt, info, reg, char, stats, ...)
+            end
+        end
+        Functions.Air = wrapMove(O.Air, true)
+        if type(O.Slide) == "function" then Functions.Slide = wrapMove(O.Slide, false) end
+        -- v112 GIRO SIN PÉRDIDA (pedido de una usuaria: "que no se pierda velocidad en giros cerrados"). Verificado en
+        -- Functions.lua (Air) y Helpers.lua: en el aire, si apuntás contra tu velocidad (giro de más de 90°),
+        -- Accelerate resta velocidad; y si tirás para atrás (MoveDirection.Z > 0) se aplica ApplyFriction en el aire.
+        -- Con la opción: en el aire y en el slide la velocidad nunca baja al girar (cambia la dirección, no el tamaño), y
+        -- en el aire no se aplica ese frenado por tirar para atrás. El frenado normal del slide no se toca.
+        if type(Helpers.ApplyFriction) == "function" then
+            G.YY_FrictionOrig = G.YY_FrictionOrig or Helpers.ApplyFriction
+            local OF = G.YY_FrictionOrig
+            Helpers.ApplyFriction = function(self, dt, info, reg, ...)
+                local sm = G.YY_StrafeMod
+                if sm and sm.Keep and sm.inMove and sm.inAir then
+                    local okV, v = pcall(function() return reg:Get("Velocity") end)
+                    if okV and typeof(v) == "Vector3" then return v end
+                end
+                return OF(self, dt, info, reg, ...)
+            end
+        end
+        Helpers.Accelerate = function(self, vel, wish, wishSpeed, accel, dt, swim)
+            local sm = G.YY_StrafeMod
+            if not (sm and (sm.On or sm.Keep) and sm.inMove) or swim == true or typeof(wish) ~= "Vector3" or typeof(vel) ~= "Vector3"
+                or type(dt) ~= "number" or dt <= 0 then
+                return O.Accelerate(self, vel, wish, wishSpeed, accel, dt, swim)
+            end
+            local function keep(v)
+                -- v112: la velocidad no baja al girar (misma dirección nueva, al menos el tamaño que tenía)
+                if sm.Keep and v.Magnitude > 0.001 and v.Magnitude < vel.Magnitude then return v.Unit * vel.Magnitude end
+                return v
+            end
+            if not sm.On then return keep(O.Accelerate(self, vel, wish, wishSpeed, accel, dt, swim)) end
+            local now = os.clock()
+            local prev = sm.prevWish
+            if not prev or now - sm.prevAt > 0.25 or wish.Magnitude < 0.5 or prev:Dot(wish) < 0 then prev = wish end
+            sm.prevWish, sm.prevAt = wish.Magnitude > 0.5 and wish or nil, now
+            local n = math.clamp(math.ceil(dt * sm.Fps - 0.01), 1, 8)
+            local v = vel
+            for k = 1, n do
+                local w = wish
+                if n > 1 and prev ~= wish then
+                    local m = prev:Lerp(wish, k / n)
+                    if m.Magnitude > 0.01 then w = m.Unit end
+                end
+                local nv = O.Accelerate(self, v, w, wishSpeed, accel, dt / n, swim)
+                v = v + (nv - v) * sm.Gain
+            end
+            return keep(v)
+        end
+    end
+    YYPlace(TabMove, 4.55)
+    if ok then
+        TabMove:CreateFloatingToggle("Strafe modificado", "Modified Strafe", false, function(enabled)
+            SM.On = enabled and true or false
+            SM.prevWish = nil
+        end)
+        YYSliderNames["Strafe FPS"] = "FPS objetivo"
+        TabMove:CreateSlider("Strafe FPS", 60, 240, SM.Fps, function(value)
+            SM.Fps = math.clamp(math.floor(tonumber(value) or 120), 60, 240)
+        end)
+        YYSliderNames["Strafe Gain"] = "Ganancia"
+        TabMove:CreateSlider("Strafe Gain", 1, 2, SM.Gain, function(value)
+            SM.Gain = math.clamp(tonumber(value) or 1, 1, 2)
+        end)
+        TabMove:CreateLabel("El strafe en el aire y en el slide se calcula como si tuvieras más FPS: girando ganás la velocidad de un celular rápido. Ganancia 1 = igual que el juego a esos FPS.",
+            "Air and slide strafing is calculated as if you had more FPS: turning gives you the speed of a fast device. Gain 1 = same as the game at that FPS.", 11)
+        TabMove:CreateFloatingToggle("Giro sin pérdida", "No-loss turns", false, function(enabled)
+            SM.Keep = enabled and true or false
+        end)
+        TabMove:CreateLabel("En el aire y en el slide no perdés velocidad en los giros cerrados, y en el aire tirar para atrás no te frena.",
+            "In the air and while sliding you don't lose speed on tight turns, and in the air pulling back doesn't slow you down.", 11)
+    else
+        TabMove:CreateLabel("Strafe modificado: no disponible en este ejecutor", "Modified Strafe: not available on this executor", 11)
+    end
+    TabMove:CreateDivider()
+end
+pcall(setupStrafeModificado)
+
+-- ===== PLATAFORMA SOBRE CACTUS / REJAS (v107) =====
+-- Pedido de un jugador: una plataforma invisible arriba de cada cactus, reja o cosa fina para pararse y hacer 360 hop.
+-- Se crean SOLO en tu juego (partes ancladas en workspace.YYPlataformas; no se replican): tu personaje se mueve con la
+-- física de tu dispositivo, así que podés pararte encima. Mismo criterio de "objeto fino" que el Giro cactus y el
+-- Marcar cactus (ancho <= 4, alto 1–14, que llegue a 2.5 de alto), se buscan cada 1 s los 60 más cercanos.
+function setupPlataformaCactus()
+    local PL = { On = false, Range = 90, Max = 150, Margin = 2, Show = false, Plats = {}, Folder = nil, LastPos = nil, LastScan = 0,
+        Cache = setmetatable({}, { __mode = "k" }) }
+    local function isThin(part)
+        local c = PL.Cache[part]
+        if c ~= nil then return c end

@@ -1,0 +1,539 @@
+                                local original = entry and entry.Module and entry.Module:FindFirstChild("Original")
+                                return original and original.Value and original.Value:GetAttribute("ID")
+                            end)
+                            if not ok or base ~= item then
+                                log("Skin incompatible con la herramienta:", tostring(skin), tostring(item))
+                                return
+                            end
+                            fakeS[item] = skin
+                            log("Skin visual:", item, "->", skin)
+                            UA2.notifyUI()
+                            return
+                        end
+                        if fakeS[item] ~= nil then fakeS[item] = nil; UA2.notifyUI() end
+                    end
+                    return orig(item, skin, ...)
+                end
+            end)
+        end
+
+        if cosOn then
+            -- 9) EN PARTIDA: al armar TU personaje, la lista Cosmetics del servidor se
+            --    cambia solo en tu cliente (quita lo real de ese slot, agrega el visual)
+            if RigClass then
+                patch("Rig.BuildRig (partida)", RigClass, "BuildRig", function(orig)
+                    return function(self, ...)
+                        if not self.Built
+                            and type(self.Cosmetics) == "table"
+                            and self.RigTerm and self.Actions and self.ToolSkins and self.Boombox
+                            and next(fakeC) ~= nil
+                        then
+                            local isLocal = false
+                            pcall(function()
+                                isLocal = self.Parent ~= nil and self.Parent.Local == true
+                            end)
+                            if isLocal then
+                                local ok, err = pcall(function()
+                                    local real = self.Cosmetics
+                                    local removed = {}
+                                    for slot in pairs(fakeC) do
+                                        -- la boombox no va en Cosmetics: viaja en el termino "Boombox"
+                                        if slot ~= "BoomboxSlot" then
+                                            local okR, rid = pcall(origGetFromSlot, slot)
+                                            if okR and type(rid) == "number" and rid ~= 0 then
+                                                removed[rid] = true
+                                            end
+                                        end
+                                    end
+                                    local out, seen = {}, {}
+                                    for _, id in ipairs(real) do
+                                        if not removed[id] then
+                                            out[#out + 1] = id
+                                            seen[id] = true
+                                        end
+                                    end
+                                    for slot, fid in pairs(fakeC) do
+                                        if slot ~= "BoomboxSlot" and not seen[fid] then
+                                            out[#out + 1] = fid
+                                            seen[fid] = true
+                                        end
+                                    end
+                                    -- Boombox visual (tambien si el servidor la mando antes de elegirla)
+                                    local bid = fakeC.BoomboxSlot
+                                    if type(bid) == "number" and INGAME.Boombox and ENABLED.Boombox then
+                                        self.Boombox = bid
+                                    end
+                                    table.clear(lastBuild)
+                                    lastBuild.Real = table.clone(real)
+                                    lastBuild.Fake = table.clone(fakeC)
+                                    lastBuild.Final = table.clone(out)
+                                    self.Cosmetics = out
+                                    log(
+                                        "BuildRig local: real = {" .. table.concat(real, ",") .. "}",
+                                        "| final = {" .. table.concat(out, ",") .. "}"
+                                    )
+                                end)
+                                if not ok then
+                                    log("Fallo al cambiar Cosmetics en BuildRig ->", tostring(err))
+                                end
+                            end
+                        end
+                        return orig(self, ...)
+                    end
+                end)
+            else
+                log("PARCHE NO APLICADO (no se pudo cargar Objects.Game.Character.Rig): cosmeticos en partida no funcionan")
+                patchResults[#patchResults + 1] = { label = "Rig.BuildRig (partida)", ok = false }
+            end
+
+            -- 10) EN PARTIDA: ventajas y etiqueta de nombre. Cuando el servidor actualiza esos datos de
+            --     TU personaje, se cambian solo en tu cliente. Si algo falla, se deja el valor original.
+            if DataRegClass then
+                patch("DataRegistry.SetTerm (ventajas/etiqueta)", DataRegClass, "SetTerm", function(orig)
+                    return function(self, term, value, ...)
+                        if (term == "Perks" or term == "Nametag" or term == "Boombox") and next(fakeC) ~= nil then
+                            local ok, res = pcall(function()
+                                if self.Parent == nil or self.Parent.Local ~= true then
+                                    return value
+                                end
+                                if term == "Perks" then
+                                    return substitutePerks(value)
+                                end
+                                if term == "Boombox" then
+                                    local fid = fakeC.BoomboxSlot
+                                    if type(fid) == "number" and INGAME.Boombox and ENABLED.Boombox then
+                                        return fid
+                                    end
+                                    return value
+                                end
+                                return substituteNametag(value)
+                            end)
+                            if ok and res ~= nil and res ~= value then
+                                log("En partida:", term, "->", type(res) == "table" and ("{" .. table.concat(res, ",") .. "}") or tostring(res))
+                                value = res
+                            end
+                        end
+                        return orig(self, term, value, ...)
+                    end
+                end)
+            else
+                log("PARCHE NO APLICADO (no se pudo cargar Objects.Game.Character.DataRegistry): ventajas/etiqueta en partida no funcionan")
+                patchResults[#patchResults + 1] = { label = "DataRegistry.SetTerm (ventajas/etiqueta)", ok = false }
+            end
+        end
+    end
+
+    ------------------------------------------------------------------ fix8: tienda de evento (SOLO VISUAL / LOCAL)
+    -- Evidencia (decompilado del juego): la interfaz (StatusLine, TierTabs, ItemRow, PurchasePrompt) lee los tiers de Event.GetTiers.
+    -- GetTiers devuelve una cache (v_u_25) que se queda mientras el boton de menu observa el evento, asi que parchar
+    -- GetTierProgress (fix6) no alcanzaba: la cache ya estaba armada. Por eso fix7 transforma el resultado de GetTiers
+    -- cada vez que se llama (copias; los datos reales no se modifican).
+    -- La compra va por ShopSource.Purchase -> Shops.Purchase -> InvokeServer: el servidor decide si vende; eso NO se toca.
+    --   "B" = se ve todo desbloqueado (fecha y requisito de items). "A" = solo se quita el candado de FECHA.
+    local SHOP_MODE = "B"
+    local origTierProgress -- GetTierProgress original (datos reales), para saber que tiers siguen bloqueados de verdad
+
+    local lastShopNotify = 0 -- fix8: el aviso sale una sola vez cada 4 segundos (la compra puede llamarse dos veces seguidas)
+    local function shopNotify(es, en)
+        if os.clock() - lastShopNotify < 4 then
+            return
+        end
+        lastShopNotify = os.clock()
+        pcall(function()
+            local tr = (type(getgenv) == "function" and getgenv().YYScriptText) or nil
+            StarterGui:SetCore("SendNotification", {
+                Title = tr and tr("Tienda de evento", "Event shop") or "Tienda de evento",
+                Text = tr and tr(es, en) or es,
+                Duration = 4,
+            })
+        end)
+    end
+
+    local function applyShopPatches()
+        if not (EventSvc and ShopsSvc) then
+            log("Tienda de evento: falta UserData.Event o UserData.Shops, parches omitidos")
+            return
+        end
+        origTierProgress = EventSvc.GetTierProgress -- sin parchar: siempre devuelve los datos reales
+        -- 1) Primero el bloqueo de compra: si este parche no se puede aplicar, NO se toca lo que se muestra
+        local okBuy = patch("useShops.Purchase (no manda compras de tiers bloqueados)", ShopsSvc, "Purchase", function(orig)
+            return function(id, ...)
+                local n = tonumber(id)
+                if n and type(origTierProgress) == "function" then
+                    local ok, tiers = pcall(origTierProgress)
+                    if ok and type(tiers) == "table" then
+                        for _, t in ipairs(tiers) do
+                            if t.status == "Locked" then
+                                for _, it in ipairs(t.items or {}) do
+                                    if it.itemId == n then
+                                        log("Tienda de evento: item", n, "esta en un tier bloqueado de verdad -> no se manda la compra")
+                                        shopNotify("Solo visual: ese tier sigue bloqueado y no se puede comprar", "Visual only: that tier is still locked and cannot be bought")
+                                        return false
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                return orig(id, ...)
+            end
+        end)
+        if not okBuy then
+            log("Tienda de evento: no se aplico el bloqueo de compra, asi que tampoco se cambia lo que se muestra")
+            return
+        end
+        -- 2) Lo que se muestra: copia de los tiers con el candado quitado
+        patch("useEvent.GetTiers (candado visual)", EventSvc, "GetTiers", function(orig)
+            return function(...)
+                local real = orig(...)
+                if type(real) ~= "table" then
+                    return real
+                end
+                local out = {}
+                for i, t in ipairs(real) do
+                    local c = t
+                    if type(t) == "table" and t.State == "Locked" then
+                        if SHOP_MODE == "B" then
+                            c = table.clone(t)
+                            c.State = "Unlocked"
+                            c.IsTimeOpen = true
+                            c.IsWaitingOnTimer = false
+                            c.ItemsMet = true
+                            c.UnlockProgress = nil
+                        elseif t.IsWaitingOnTimer then
+                            c = table.clone(t)
+                            c.IsTimeOpen = true
+                            c.IsWaitingOnTimer = false
+                            if t.ItemsMet then
+                                c.State = "Unlocked"
+                            end
+                        end
+                    end
+                    out[i] = c
+                end
+                return out
+            end
+        end)
+    end
+
+    ------------------------------------------------------------------ Disable
+    function M.Disable()
+        gen = gen + 1 -- cancela un Enable que este leyendo listas
+        if not active and #patches == 0 then
+            return
+        end
+        for i = #patches, 1, -1 do
+            local p = patches[i]
+            pcall(function()
+                p.tbl[p.key] = p.orig
+            end)
+        end
+        patches = {}
+        table.clear(fakeE)
+        table.clear(fakeC)
+        table.clear(fakeS)
+        table.clear(lastBuild)
+        pending = nil
+        emoteOn, cosOn = false, false
+        UA2.skinOn, UA2.slotsOn = false, false
+        modernSetOriginal = nil
+        table.clear(modernInput)
+        pcall(function() Inventory.Changed:Fire() end)
+        pcall(function() Loadout.Changed:Fire() end)
+        pcall(UA2.notifyUI) -- menu nuevo: redibuja con lo real (las señales Changed de arriba ya se quitaron)
+        active = false
+        refreshWheel()
+        log("Descargado: todo restaurado")
+    end
+
+    ------------------------------------------------------------------ Enable
+    local function enableImpl(myGen)
+        -- Si quedaron cargados los scripts de prueba sueltos, se descargan para no apilar parches
+        for _, name in ipairs({ "YY_CosmeticTest", "YY_EmoteTest" }) do
+            local ok, t = pcall(function()
+                return GENV[name]
+            end)
+            if ok and type(t) == "table" and type(t.Unload) == "function" then
+                pcall(t.Unload)
+                log("Se descargo el script de prueba suelto:", name)
+            end
+        end
+
+        Registry = req("Items.Registry", "Items", "Registry")
+        Inventory = req("useInventory", "Client", "Services", "UserData", "Inventory")
+        Loadout = req("useLoadout", "Client", "Services", "UserData", "Inventory", "Loadout")
+        if not (Registry and Inventory and Loadout) then
+            log("ABORTADO: falta al menos un modulo necesario. No se aplico ningun parche.")
+            return
+        end
+        -- id de item -> tipo de slot ("Emote", "Cosmetic"...): en la API actual es GetItemSlotType.
+        -- Se verifica contra tu loadout real (cada item equipado debe dar el tipo de su slot) antes de parchar nada.
+        ItemSlotType = Inventory.GetItemSlotType
+        do
+            local matched, checked, emoteBad = 0, 0, 0
+            local okAll, equipped = pcall(Loadout.GetAll)
+            if type(ItemSlotType) == "function" and okAll and type(equipped) == "table" then
+                for slot, id in pairs(equipped) do
+                    if type(id) == "number" and id ~= 0 then
+                        local okI, got = pcall(ItemSlotType, id)
+                        local okS, want = pcall(Loadout.GetSlotType, slot)
+                        if okI and okS and want ~= nil then
+                            checked = checked + 1
+                            if got == want then
+                                matched = matched + 1
+                            elseif want == "Emote" then
+                                emoteBad = emoteBad + 1
+                            end
+                        end
+                    end
+                end
+            end
+            if emoteBad > 0 or (checked > 0 and matched == 0) then
+                log("ABORTADO: GetItemSlotType no coincide con tu loadout (coinciden " .. matched .. " de " .. checked .. ", emotes mal: " .. emoteBad .. "). No se aplico ningun parche.")
+                return
+            end
+            log("GetItemSlotType verificado contra tu loadout:", matched, "de", checked, "slots")
+        end
+        RigClass = req("Objects.Game.Character.Rig", "Objects", "Game", "Character", "Rig")
+        DataRegClass = req("Objects.Game.Character.DataRegistry", "Objects", "Game", "Character", "DataRegistry")
+        PopupService = req("PopupService", "Services", "UI", "PopupService")
+        local function optionalModule(...)
+            local node = RS
+            for _, name in ipairs({...}) do
+                node = node and node:FindFirstChild(name)
+                if not node then return nil end
+            end
+            local ok, value = pcall(require, node)
+            return ok and type(value) == "table" and value or nil
+        end
+        EmotePopup = optionalModule("Services", "UI", "PopupService", "Types", "Emote")
+        ModernWheel = optionalModule("Client", "UI", "Game", "EmoteWheel")
+        WheelClass = optionalModule("Client", "UI", "Components", "Wheel")
+        EmoteClass = req("Objects.Items.Emote", "Objects", "Items", "Emote")
+        ItemSvc = req("ClientItemService", "Services", "Items", "ClientItemService")
+        PackageMod = req("UserOwnsPackage", "Shared", "Marketplace", "UserOwnsPackage")
+        -- El menu viejo (Objects.Menu.Menu.Views.Inventory.Views.Slots con SetHeader) ya no existe: buscarlo trababa el
+        -- encendido 10 s. Los slots 7-12 y la boombox del menu nuevo se habilitan con el parche de UserOwnsPackage.Peek.
+        SlotsView = nil
+        EventSvc = req("useEvent", "Client", "Services", "UserData", "Event")
+        ShopsSvc = req("useShops", "Client", "Services", "UserData", "Shops")
+        local emoteMods = type(ItemSlotType) == "function"
+        if not emoteMods then
+            log("Aviso: faltan modulos de emotes; Unlock All se aplica solo a cosmeticos/personajes/auras")
+        end
+
+        -- Listas (se arman en variables locales; recien al final se publican)
+        local newAll, newAllSet, rawCount = {}, {}, 0
+        if emoteMods then
+            newAll, rawCount = collectEmoteIds()
+            for _, id in ipairs(newAll) do
+                newAllSet[id] = true
+            end
+            log("Emotes encontrados:", rawCount, "| validos:", #newAll)
+        end
+
+        local newBy, newTypeOf, regCount = collectCosmetics() -- puede ceder (task.wait)
+        local newSkins, newSkinSet = collectSkins() -- puede ceder (task.wait)
+        -- slots 7-12: ¿compraste "MoreEmotes"? (Owns original, antes de parchar)
+        local extraLocked = false
+        if PackageMod then
+            local okOwn, owned = pcall(PackageMod.Owns, LP, "MoreEmotes")
+            extraLocked = not (okOwn and owned == true)
+        end
+        if myGen ~= gen then
+            return -- se apago (o se re-encendio) mientras se leian las listas
+        end
+        if active then
+            return
+        end
+        if not newBy then
+            log("Aviso: Registry.GetAll no devolvio una tabla; cosmeticos/personajes/auras desactivados")
+            newBy = emptyByType()
+            newTypeOf = {}
+            regCount = 0
+        end
+        local cosTotal = 0
+        local counts = {}
+        for _, n in ipairs(TYPE_NAMES) do
+            cosTotal = cosTotal + #newBy[n]
+            counts[#counts + 1] = n .. ": " .. #newBy[n]
+        end
+        log("Items en Registry:", regCount, "|", table.concat(counts, " | "))
+
+        log("Skins de herramientas:", #newSkins, "| Emote slots 7-12:", extraLocked and "bloqueados (se desbloquean visuales)" or "ya comprados")
+
+        if #newAll == 0 and cosTotal == 0 and #newSkins == 0 then
+            log("ABORTADO: no se encontro ningun emote ni cosmetico. No se aplico ningun parche.")
+            return
+        end
+
+        -- Publicar estado
+        ALL, ALLSET = newAll, newAllSet
+        BYTYPE, TYPE_OF = newBy, newTypeOf
+        emoteOn = emoteMods and #newAll > 0
+        cosOn = cosTotal > 0
+        UA2.SKINS, UA2.SKINSET = newSkins, newSkinSet
+        UA2.skinItem = nil -- mapa skin -> herramienta del look sorpresa (se rearma con la lista nueva)
+        UA2.skinOn = #newSkins > 0
+        UA2.extraLocked = extraLocked
+        UA2.slotsOn = emoteOn and extraLocked
+        UA2.warnedNoBase = false
+        table.clear(fakeS)
+        patches, patchResults = {}, {}
+        table.clear(fakeE)
+        table.clear(fakeC)
+        pending = nil
+        popupInst = nil
+        warnedOverlay = false
+
+        origGetOwned = Inventory.GetOwnedBySlotType
+        origOwns = Inventory.Owns
+        origIsEquipped = Loadout.IsEquipped
+        origGetFromSlot = Loadout.GetEquipped
+        origSlotTypeForSlot = Loadout.GetSlotType
+        origSetEquipped = EmotePopup and EmotePopup.SetEquipped or nil
+        UA2.origGetSkin = Inventory.GetSkin
+
+        local okPatches, patchError = pcall(function()
+            applyPatches()
+            applyShopPatches()
+        end)
+        if not okPatches then
+            M.Disable()
+            log("ABORTADO: error al instalar Unlock All:", tostring(patchError))
+            return
+        end
+        local essential = { ["useInventory.GetOwnedBySlotType"] = false,
+                            ["useLoadout.Equip"] = false, ["useInventory.Equip"] = false }
+        for _, result in ipairs(patchResults) do
+            if essential[result.label] ~= nil then essential[result.label] = result.ok end
+        end
+        for label, ok in pairs(essential) do
+            if not ok then
+                M.Disable()
+                log("ABORTADO: no se pudo instalar", label)
+                return
+            end
+        end
+        active = true
+        if UA2.slotsOn then
+            local n = loadExtra()
+            if n > 0 then log("Slots 7-12: se recuperaron", n, "emotes guardados") end
+        end
+        -- Colocables: DeployableService espera a workspace.Effects.Deployables al cargarse; en el lobby
+        -- puede no existir todavia, asi que se carga en un hilo aparte para no trabar el resto.
+        if UA2.skinOn then
+            task.spawn(function()
+                local deploySvc = req("DeployableService", "Services", "Items", "DeployableService")
+                if not deploySvc or not active or myGen ~= gen or not UA2.skinOn then
+                    return
+                end
+                patch("DeployableService.Build (skins de colocables)", deploySvc, "Build", function(orig)
+                    return function(self, model, itemId, skinId, upgrades, owner, ...)
+                        if UA2.skinOn and (owner == LP.Name or owner == LP.UserId) then
+                            local sid = fakeS[itemId]
+                            if type(sid) == "number" then
+                                skinId = sid ~= itemId and sid or nil
+                                log("Colocable propio", tostring(itemId), "-> skin visual", tostring(skinId))
+                            end
+                        end
+                        return orig(self, model, itemId, skinId, upgrades, owner, ...)
+                    end
+                end)
+            end)
+        end
+        pcall(function() Inventory.Changed:Fire() end)
+        pcall(function() Loadout.Changed:Fire() end)
+        refreshWheel()
+
+        local okCount = 0
+        for _, r in ipairs(patchResults) do
+            if r.ok then
+                okCount = okCount + 1
+            end
+        end
+        log("Listo:", okCount .. "/" .. #patchResults, "parches aplicados")
+        if okCount < #patchResults then
+            log("Algun parche fallo: ejecuta getgenv().YY_UnlockAll.Status() y revisa cual")
+        end
+        pcall(function()
+            StarterGui:SetCore("SendNotification", {
+                Title = "Unlock All",
+                Text = okCount .. "/" .. #patchResults .. ((type(getgenv) == "function" and getgenv().YYScriptText) and getgenv().YYScriptText(" parches aplicados", " patches applied") or " parches aplicados"),
+                Duration = 5,
+            })
+        end)
+    end
+
+    function M.Enable()
+        if active then
+            return
+        end
+        gen = gen + 1
+        local myGen = gen
+        task.spawn(function()
+            local ok, err = pcall(enableImpl, myGen)
+            if not ok then
+                log("FALLO Enable ->", tostring(err))
+            end
+        end)
+    end
+
+    function M.IsEnabled()
+        return active
+    end
+
+    ------------------------------------------------------------------ API publica
+    function M.Status()
+        log("---- ESTADO ---- activo:", tostring(active), "| emotes:", tostring(emoteOn), "| cosmeticos:", tostring(cosOn))
+        for _, r in ipairs(patchResults) do
+            log(r.ok and "OK     " or "FALLO  ", r.label)
+        end
+        for st in pairs(KNOWN) do
+            log("Tipo", st, ENABLED[st] and "activo" or "desactivado", "| items:", #BYTYPE[st])
+        end
+        local any = false
+        for idx = 1, 12 do
+            if fakeE[idx] then
+                any = true
+                log("Emote slot", idx, "real:", realSlotId(idx), "| visual:", fakeE[idx])
+            end
+        end
+        for slot, fid in pairs(fakeC) do
+            any = true
+            local okReal, real = pcall(Loadout.GetEquipped, slot)
+            log("Slot", slot, "real:", okReal and real or "?", "| visual:", fid)
+        end
+        for item, sid in pairs(fakeS) do
+            any = true
+            log("Skin de", item, "-> visual", sid)
+        end
+        log("Skins disponibles:", #UA2.SKINS, "| slots 7-12:", UA2.slotsOn and "visuales" or (UA2.extraLocked and "bloqueados" or "comprados"))
+        if not any then
+            log("Sin slots visuales activos")
+        end
+    end
+
+    function M.SetType(name, state)
+        if not KNOWN[name] then
+            log("Tipo desconocido:", tostring(name), "(usa " .. table.concat(TYPE_NAMES, ", ") .. ")")
+            return
+        end
+        ENABLED[name] = state and true or false
+        if not ENABLED[name] then
+            for slot in pairs(fakeC) do
+                if slotType(slot) == name then
+                    fakeC[slot] = nil
+                end
+            end
+        end
+        log("Tipo", name, ENABLED[name] and "activado" or "desactivado", "(se aplica la proxima vez que abras el selector)")
+    end
+
+    ------------------------------------------------------------------ boombox (panel propio)
+    -- Lista de skins de boombox: las 4 del Registry (SlotType "Boombox") + las UGC de Relics
+    -- (CollectionService tag "RelicsUGCSkin" con atributo ID, el mismo que compara RigService.SetupBoombox)
+    function M.GetBoomboxSkins()
+        local out, seen = {}, {}
+        for _, id in ipairs(BYTYPE.Boombox or {}) do
+            local name = tostring(id)

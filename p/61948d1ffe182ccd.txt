@@ -1,0 +1,584 @@
+        return false
+    end
+
+    if partInfo.Property == "Head" then
+        SetHeadlessFallback(visualRig, enabled)
+        SetAvatarStatus(
+            enabled and "Cabeza invisible aplicada." or "Cabeza restaurada.",
+            enabled and "Invisible head applied." or "Head restored.",
+            enabled and Color3.fromRGB(145, 255, 180) or Color3.fromRGB(180, 180, 190)
+        )
+        return true
+    end
+
+    local okDescription, descriptionOrError = pcall(function()
+        return visualHumanoid:GetAppliedDescription()
+    end)
+    if not okDescription or not descriptionOrError then
+        SetAvatarStatus("No se pudo leer el avatar actual.", "The current avatar description could not be read.", Color3.fromRGB(255, 135, 135))
+        warn("[Avatar] GetAppliedDescription error:", descriptionOrError)
+        return false
+    end
+
+    if enabled then
+        if CustomBodyPartState.Saved[partInfo.Property] == nil then
+            CustomBodyPartState.Saved[partInfo.Property] = descriptionOrError[partInfo.Property]
+        end
+        descriptionOrError[partInfo.Property] = partInfo.AssetId
+        SetAvatarStatus("Aplicando " .. partInfo.Spanish .. "...", "Applying " .. partInfo.English .. "...", Color3.fromRGB(195, 215, 255))
+    else
+        descriptionOrError[partInfo.Property] = CustomBodyPartState.Saved[partInfo.Property] or 0
+        CustomBodyPartState.Saved[partInfo.Property] = nil
+        if partInfo.Property == "Head" and CustomBodyPartState.HeadlessFallback.Active then
+            SetHeadlessFallback(visualRig, false)
+        end
+    end
+
+    local okApply, applyError = YYAvatarApplyPart(visualHumanoid, descriptionOrError)
+    if not okApply then
+        if enabled and partInfo.Property == "Head" and SetHeadlessFallback(visualRig, true) then
+            SetAvatarStatus("Cabeza invisible aplicada localmente.", "Headless fallback applied locally.", Color3.fromRGB(145, 255, 180))
+            warn("[Avatar] Headless Dynamic Head fallback used:", applyError)
+            return true
+        end
+        SetAvatarStatus("No se pudo aplicar la pieza: " .. AvatarShortError(applyError),
+            "The body part could not be applied: " .. AvatarShortError(applyError), Color3.fromRGB(255, 135, 135))
+        return false
+    end
+
+    SetAvatarStatus(
+        enabled and "Pieza aplicada al rig visual." or "Pieza restaurada.",
+        enabled and "Body part applied to the visual rig." or "Body part restored.",
+        enabled and Color3.fromRGB(145, 255, 180) or Color3.fromRGB(180, 180, 190)
+    )
+    return true
+end
+
+local KorbloxRightLegToggle
+local HeadlessHeadToggle
+
+KorbloxRightLegToggle = TabAvatar:CreateToggle(
+    CustomBodyParts.Korblox.Spanish,
+    CustomBodyParts.Korblox.English,
+    false,
+    function(enabled)
+        local ok = ApplyCustomBodyPart(CustomBodyParts.Korblox, enabled)
+        if not ok and enabled then
+            KorbloxRightLegToggle.SetValue(false)
+        end
+        pcall(YYAvatarBump)
+    end
+)
+
+HeadlessHeadToggle = TabAvatar:CreateToggle(
+    CustomBodyParts.Headless.Spanish,
+    CustomBodyParts.Headless.English,
+    false,
+    function(enabled)
+        local ok = ApplyCustomBodyPart(CustomBodyParts.Headless, enabled)
+        if not ok and enabled then
+            HeadlessHeadToggle.SetValue(false)
+        end
+    end
+)
+
+local HeadlessDeletedToggle
+
+local function RemoveHeadAccessories(visualRig)
+    local typeNames = { Hat = true, Hair = true, Face = true, Eyebrow = true, Eyelash = true }
+    local attachmentNames = { HatAttachment = true, HairAttachment = true, FaceFrontAttachment = true, FaceCenterAttachment = true }
+    local removed = 0
+    for _, child in ipairs(visualRig:GetChildren()) do
+        if child:IsA("Accessory") then
+            local isHeadItem = false
+            local okType, accessoryType = pcall(function()
+                return child.AccessoryType
+            end)
+            if okType and accessoryType and typeNames[accessoryType.Name] then
+                isHeadItem = true
+            end
+            if not isHeadItem then
+                local handle = child:FindFirstChild("Handle")
+                local attachment = handle and handle:FindFirstChildOfClass("Attachment")
+                if attachment and attachmentNames[attachment.Name] then
+                    isHeadItem = true
+                end
+            end
+            if isHeadItem then
+                child:Destroy()
+                removed = removed + 1
+            end
+        end
+    end
+    return removed
+end
+
+HeadlessDeletedToggle = TabAvatar:CreateToggle(
+    "Headless + Deleted",
+    "Headless + Deleted",
+    false,
+    function(enabled)
+        if enabled and HeadlessHeadToggle and HeadlessHeadToggle.GetValue() then
+            HeadlessHeadToggle.SetValue(false)
+        end
+        local ok = ApplyCustomBodyPart(CustomBodyParts.Headless, enabled)
+        if not ok then
+            if enabled then
+                HeadlessDeletedToggle.SetValue(false)
+            end
+            return
+        end
+        pcall(YYAvatarBump)
+        if enabled then
+            local visualRig = GetAvatarVisualHumanoid()
+            if visualRig then
+                RemoveHeadAccessories(visualRig)
+                SetAvatarStatus(
+                    "Headless aplicada y accesorios de la cabeza eliminados.",
+                    "Headless applied and head accessories removed.",
+                    Color3.fromRGB(145, 255, 180)
+                )
+            end
+        end
+    end
+)
+end
+
+print("\nConfiguring Move tab...")
+
+local lastSpeedSelf, lastSpeedState, lastSpeedValue = nil, nil, nil
+getgenv().YYSpeedRestoreRequested = false
+getgenv().YYRestoreSpeedMultiplier = nil
+
+do
+    local FakeTrimp = {
+        Enabled = false,
+        MovementType = "Camera",
+        CameraDirection = Vector3.new(0, 0, -1),
+        SmoothAcceleration = true,
+        SpeedAcceleration = 9,
+        MaxSpeed = 99,
+        State = { MoveDir = Vector3.new(1, 0, 0) }
+    }
+
+    local currentSpeed = 0
+    local currentDir = Vector3.new(1, 0, 0)
+    local oldUpdate = nil
+    local DaraTrimpToggle = nil
+
+    -- Ajuste PC (verificado con Death Log en Solara): en Solara require() crea una COPIA del módulo
+    -- Movement y en el siguiente spawn SharedUIService:69 falla y el personaje muere. Por eso en Solara
+    -- NUNCA se llama a require(); en el resto (celular) todo sigue igual que antes.
+    local trimpSafeMode = false
+    pcall(function()
+        if identifyexecutor then
+            trimpSafeMode = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+
+    local movementOk, Movement = false, nil
+    if not trimpSafeMode then
+        movementOk, Movement = pcall(function()
+            return require(ReplicatedStorage.Objects.Game.Character.Client.Movement)
+        end)
+    end
+    local trimpReady = movementOk and type(Movement) == "table" and Movement.Update ~= nil
+
+    local function FakeTimpUpdate(self, dt)
+        oldUpdate(self, dt)
+        if not FakeTrimp.Enabled then
+            currentSpeed = 0
+            return
+        end
+
+        local hrp = self.Character and self.Character:FindFirstChild("HumanoidRootPart")
+        local humanoid = self.Character and self.Character:FindFirstChildOfClass("Humanoid")
+        if not hrp or not humanoid then return end
+
+        local moveDir = Vector3.new()
+        if FakeTrimp.MovementType == "Camera" then
+            local cam = workspace.CurrentCamera
+            if cam then
+                local lookDir = cam.CFrame:VectorToWorldSpace(FakeTrimp.CameraDirection)
+                moveDir = Vector3.new(lookDir.X, 0, lookDir.Z).Unit
+            end
+        else
+            moveDir = humanoid.MoveDirection
+        end
+
+        if moveDir.Magnitude > 0 then
+            FakeTrimp.State.MoveDir = moveDir.Unit
+        end
+
+        currentDir = FakeTrimp.State.MoveDir
+        local targetSpeed = FakeTrimp.MaxSpeed * 90
+
+        if FakeTrimp.SmoothAcceleration then
+            currentSpeed = currentSpeed + (targetSpeed - currentSpeed) * math.min(FakeTrimp.SpeedAcceleration * dt, 1)
+        else
+            currentSpeed = targetSpeed
+        end
+
+        local newVelocity = currentDir * currentSpeed
+        self.DataRegistry:Set("Velocity", newVelocity)
+
+        local horizontal = Vector3.new(newVelocity.X, 0, newVelocity.Z) / 90
+        hrp.AssemblyLinearVelocity = Vector3.new(horizontal.X, hrp.AssemblyLinearVelocity.Y, horizontal.Z)
+    end
+
+    if trimpReady and not oldUpdate then
+        oldUpdate = Movement.Update
+        Movement.Update = FakeTimpUpdate
+    end
+
+    -- Modo PC (Solara): misma cuenta que FakeTimpUpdate pero sin tocar el módulo del juego;
+    -- la velocidad horizontal se aplica al HumanoidRootPart en Stepped (antes de la física). La vertical no se toca.
+    if trimpSafeMode then
+        trimpReady = true
+        game:GetService("RunService").Stepped:Connect(function(_, dt)
+            if not FakeTrimp.Enabled then
+                currentSpeed = 0
+                return
+            end
+            local character = game:GetService("Players").LocalPlayer.Character
+            local hrp = character and character:FindFirstChild("HumanoidRootPart")
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            if not hrp or not humanoid or humanoid.Health <= 0 then return end
+
+            local moveDir = Vector3.new()
+            if FakeTrimp.MovementType == "Camera" then
+                local cam = workspace.CurrentCamera
+                if cam then
+                    local lookDir = cam.CFrame:VectorToWorldSpace(FakeTrimp.CameraDirection)
+                    moveDir = Vector3.new(lookDir.X, 0, lookDir.Z).Unit
+                end
+            else
+                moveDir = humanoid.MoveDirection
+            end
+            if moveDir.Magnitude > 0 then
+                FakeTrimp.State.MoveDir = moveDir.Unit
+            end
+
+            currentDir = FakeTrimp.State.MoveDir
+            local targetSpeed = FakeTrimp.MaxSpeed * 90
+            if FakeTrimp.SmoothAcceleration then
+                currentSpeed = currentSpeed + (targetSpeed - currentSpeed) * math.min(FakeTrimp.SpeedAcceleration * dt, 1)
+            else
+                currentSpeed = targetSpeed
+            end
+
+            local newVelocity = currentDir * currentSpeed
+            local horizontal = Vector3.new(newVelocity.X, 0, newVelocity.Z) / 90
+            hrp.AssemblyLinearVelocity = Vector3.new(horizontal.X, hrp.AssemblyLinearVelocity.Y, horizontal.Z)
+        end)
+    end
+
+    YYPlace(TabMove, 3.10)
+    DaraTrimpToggle = TabMove:CreateFloatingToggle(
+        "Dara Trimp",
+        "Dara Trimp",
+        false,
+        function(enabled)
+            if not trimpReady then
+                if enabled and DaraTrimpToggle then DaraTrimpToggle.SetValue(false) end
+                warn("[Dara Trimp] No disponible: no se encontro ReplicatedStorage.Objects.Game.Character.Client.Movement en este juego")
+                return
+            end
+            FakeTrimp.Enabled = enabled
+            if not enabled then currentSpeed = 0 end
+        end,
+        {
+            imageId = "rbxassetid://77466337396355",
+            name = "Darks",
+            description = "Thanks to one of the creators of dara hub for contributing with us!"
+        }
+    )
+
+    TabMove:CreateSlider(
+        "Speed",
+        1, 200, FakeTrimp.MaxSpeed,
+        function(value)
+            FakeTrimp.MaxSpeed = tonumber(value) or 99
+        end
+    )
+
+    TabMove:CreateSlider(
+        "Accel",
+        1, 30, FakeTrimp.SpeedAcceleration,
+        function(value)
+            FakeTrimp.SpeedAcceleration = tonumber(value) or 9
+        end
+    )
+
+    TabMove:CreateToggle(
+        "Suave",
+        "Smooth",
+        FakeTrimp.SmoothAcceleration,
+        function(enabled)
+            FakeTrimp.SmoothAcceleration = enabled
+        end
+    )
+
+    TabMove:CreateToggle(
+        "Seguir movimiento",
+        "Follow Movement",
+        false,
+        function(enabled)
+            FakeTrimp.MovementType = enabled and "Humanoid" or "Camera"
+        end
+    )
+    -- fix12: la tecla Q prendía/apagaba el Fake Trimp sin que nadie lo pidiera. Ahora solo funciona si se prende este toggle.
+    TabMove:CreateToggle(
+        "Atajo Q",
+        "Q Shortcut",
+        false,
+        function(enabled)
+            FakeTrimp.QHotkey = enabled == true
+        end
+    )
+    TabMove:CreateDivider()
+
+    UserInputService.InputBegan:Connect(function(input, gpe)
+        if gpe then return end
+        if input.KeyCode == Enum.KeyCode.Q then
+            if not FakeTrimp.QHotkey then return end
+            if not trimpReady then return end
+            FakeTrimp.Enabled = not FakeTrimp.Enabled
+            if not FakeTrimp.Enabled then currentSpeed = 0 end
+            if DaraTrimpToggle then DaraTrimpToggle.SetValue(FakeTrimp.Enabled) end
+            pcall(YYPersistSet, "Move|T|Dara Trimp", FakeTrimp.Enabled == true)
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = "Fake Trimp",
+                Text = FakeTrimp.Enabled and "ON" or "OFF",
+                Duration = 2
+            })
+        end
+    end)
+end
+
+-- ===== TRIMP x FRONTAL (v51) =====
+-- Junta lo mejor de las dos:
+--   * Movimiento = Dara Trimp: velocidad horizontal hacia donde mira la cámara (o hacia donde caminás), con aceleración
+--     suave hasta la velocidad máxima. Se aplica igual que Dara: DataRegistry "Velocity" (x90) + velocidad del
+--     HumanoidRootPart, dentro de Movement.Update (en Solara, sin require: en Stepped, como el modo PC de Dara).
+--   * Salto = multiplicador de Salto frontal: si en el piso hay una rampa/obstáculo adelante (rayo de 10 studs, como
+--     ActivateFrontalJump) salta solo y 0,1 s después pone la velocidad vertical = Fuerza x Multiplicador x 0,8
+--     (la misma cuenta de Salto frontal: FrontalJumpSpeed * RampMultiplier * 0.8).
+-- v54: nunca salta en piso plano: solo con rampa u obstáculo adelante (rayo a la rodilla, sin jugadores/bots). En el
+-- aire, contra un obstáculo lo usa de rampa (como Impulso de salto: no se traba). "Potenciar mis saltos" apagado de
+-- fábrica y solo actúa si apretaste saltar de verdad.
+do
+    local TXF = {
+        Enabled = false, MaxSpeed = 99, Accel = 9, Smooth = true, FollowMove = false,
+        JumpPower = 42, JumpMult = 1.55, BoostManual = false,
+        Speed = 0, Dir = Vector3.new(1, 0, 0), LastAuto = 0, LastAir = 0, WasGrounded = true, OurJumpUntil = 0, Toggle = nil,
+    }
+    local safeMode = false
+    pcall(function()
+        if identifyexecutor then
+            safeMode = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    -- v55: ignorar partes sin colisión (zonas invisibles, efectos, decoración atravesable): antes las tomaba como
+    -- obstáculo y a veces saltaba en el piso
+    pcall(function() rp.RespectCanCollide = true end)
+
+    local function boostVy()
+        return TXF.JumpPower * TXF.JumpMult * 0.8
+    end
+    local function applyVy(root, vy)
+        pcall(function()
+            local v = root.AssemblyLinearVelocity
+            if v.Y < vy then root.AssemblyLinearVelocity = Vector3.new(v.X, vy, v.Z) end
+        end)
+    end
+    local function wantedDir(humanoid)
+        if TXF.FollowMove then
+            local md = humanoid.MoveDirection
+            return md.Magnitude > 0.05 and Vector3.new(md.X, 0, md.Z).Unit or nil
+        end
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local look = cam.CFrame.LookVector
+        local f = Vector3.new(look.X, 0, look.Z)
+        return f.Magnitude > 0.05 and f.Unit or nil
+    end
+
+    -- un paso: movimiento (Dara) + saltos (Frontal). registry/grounded salen de Movement si existe.
+    -- v54: obstáculo/rampa adelante. Rayo a la altura de la rodilla (no ve el piso plano ni cordones bajos) y se
+    -- ignoran jugadores y bots. Plano (normal hacia arriba) = nada. Rampa o pared = se usa de rampa (como Salto
+    -- frontal / Impulso de salto). Devuelve el golpe y si es rampa inclinada.
+    local function obstacleAhead(char, root, dir, speed)
+        local ex = { char }
+        local pl = workspace:FindFirstChild("Players")
+        if pl then ex[#ex + 1] = pl end
+        local rigs = workspace:FindFirstChild("Rigs")
+        if rigs then ex[#ex + 1] = rigs end
+        local vb = workspace:FindFirstChild("YY_BotSpawnVisual")
+        if vb then ex[#ex + 1] = vb end
+        rp.FilterDescendantsInstances = ex
+        local dist = math.clamp(speed * 0.15, 5, 12)
+        local hit = workspace:Raycast(root.Position - Vector3.new(0, 1.5, 0), dir * dist, rp)
+        -- v55: pendientes suaves que se caminan normal (menos de ~25°) no cuentan como rampa
+        if not hit or hit.Normal.Y > 0.9 then return nil end
+        local isRamp = hit.Normal.Y >= 0.2
+        if not isRamp then
+            local n = Vector3.new(hit.Normal.X, 0, hit.Normal.Z)
+            if n.Magnitude > 0.05 and dir:Dot(-n.Unit) < 0.3 then return nil end -- pared de costado: no
+        end
+        return hit, isRamp
+    end
+
+    -- un paso: movimiento (Dara) + rampa con multiplicador (Frontal). Nunca salta en piso plano.
+    local function step(char, root, humanoid, dt, registry, grounded, jumpFn, jumpHeld)
+        local dir = wantedDir(humanoid)
+        local moving = dir ~= nil and (not TXF.FollowMove or humanoid.MoveDirection.Magnitude > 0.05)
+        if dir then TXF.Dir = dir end
+        local target = moving and TXF.MaxSpeed or 0
+        if TXF.Smooth then
+            -- sube con "Accel"; al soltar frena más suave (no se corta en seco)
+            local rate = target > TXF.Speed and TXF.Accel or TXF.Accel * 0.6
+            TXF.Speed = TXF.Speed + (target - TXF.Speed) * math.min(rate * dt, 1)
+        else
+            TXF.Speed = target
+        end
+        local vel = TXF.Dir * TXF.Speed
+        if registry then pcall(function() registry:Set("Velocity", vel * 90) end) end
+        local cur = root.AssemblyLinearVelocity
+        root.AssemblyLinearVelocity = Vector3.new(vel.X, cur.Y, vel.Z)
+
+        local now = os.clock()
+        if moving and TXF.Speed > 3 then
+            local hit = obstacleAhead(char, root, TXF.Dir, TXF.Speed)
+            -- v55: el obstáculo tiene que verse 2 cuadros seguidos (descarta objetos que pasan de golpe o un rayo suelto)
+            TXF.Seen = hit and (TXF.Seen or 0) + 1 or 0
+            if TXF.Seen < 2 then hit = nil end
+            if hit then
+                if grounded and now - TXF.LastAuto > 0.45 then
+                    -- en el piso con rampa/obstáculo adelante: salto con multiplicador (cuenta de Salto frontal)
+                    TXF.LastAuto = now
+                    TXF.OurJumpUntil = now + 0.4
+                    jumpFn()
+                    task.delay(0.1, function()
+                        if root.Parent then applyVy(root, boostVy()) end
+                    end)
+                elseif not grounded and now - TXF.LastAir > 0.3 then
+                    -- en el aire contra un obstáculo: lo usa de rampa (sube y sigue, no se traba)
+                    TXF.LastAir = now
+                    applyVy(root, boostVy() * 0.6)
+                end
+            end
+        end
+        -- tus saltos (solo si apretaste saltar de verdad) con el multiplicador
+        if TXF.BoostManual and jumpHeld and TXF.WasGrounded and not grounded and now > TXF.OurJumpUntil then
+            TXF.OurJumpUntil = now + 0.4
+            applyVy(root, boostVy())
+        end
+        TXF.WasGrounded = grounded
+    end
+
+    local ready = false
+    if not safeMode then
+        local ok, Movement = pcall(function() return require(ReplicatedStorage.Objects.Game.Character.Client.Movement) end)
+        if ok and type(Movement) == "table" and type(Movement.Update) == "function" then
+            local old = Movement.Update
+            ready = pcall(function()
+                Movement.Update = function(self, dt, ...)
+                    old(self, dt, ...)
+                    if not TXF.Enabled then TXF.Speed = 0 return end
+                    if not (self.Character and self.Character == LocalPlayer.Character) then return end
+                    local hrp = self.Character:FindFirstChild("HumanoidRootPart")
+                    local hum = self.Character:FindFirstChildOfClass("Humanoid")
+                    if not hrp or not hum or hum.Health <= 0 then return end
+                    local okG, g = pcall(function() return self.DataRegistry:Get("Grounded") end)
+                    local grounded = (okG and g ~= nil) and (g == true) or hum.FloorMaterial ~= Enum.Material.Air
+                    pcall(step, self.Character, hrp, hum, tonumber(dt) or (1 / 60), self.DataRegistry, grounded, function()
+                        pcall(function() self:AttemptJump() end)
+                    end, self.JumpHeldDown == true)
+                end
+            end)
+        end
+    end
+    if safeMode then
+        ready = true
+        RunService.Stepped:Connect(function(_, dt)
+            if not TXF.Enabled then TXF.Speed = 0 return end
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if not hrp or not hum or hum.Health <= 0 then return end
+            pcall(step, char, hrp, hum, dt, nil, hum.FloorMaterial ~= Enum.Material.Air, function()
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+            end, hum.Jump == true)
+        end)
+    end
+
+    YYPlace(TabMove, 3.15)
+    TXF.Toggle = TabMove:CreateFloatingToggle("Trimp x Frontal", "Trimp x Frontal", false, function(enabled)
+        if enabled and not ready then
+            warn("[Trimp x Frontal] No disponible: no se encontró el módulo Movement de Evade")
+            task.defer(function() if TXF.Toggle and TXF.Toggle.SetValue then TXF.Toggle.SetValue(false) end end)
+            return
+        end
+        TXF.Enabled = enabled == true
+        TXF.Speed = 0
+        if enabled and Config and Config.EnableFrontalJump then
+            pcall(function()
+                game:GetService("StarterGui"):SetCore("SendNotification", {
+                    Title = "Trimp x Frontal",
+                    Text = scriptText("Apagá Salto frontal y Dara Trimp: se pisan con esta opción", "Turn off Front Jump and Dara Trimp: they conflict with this"),
+                    Duration = 4,
+                })
+            end)
+        end
+    end)
+    YYSliderNames["TxF Speed"] = "Velocidad TxF"
+    YYSliderNames["TxF Accel"] = "Aceleración TxF"
+    YYSliderNames["TxF Jump Power"] = "Fuerza salto TxF"
+    YYSliderNames["TxF Jump Mult"] = "Multiplicador salto TxF"
+    TabMove:CreateSlider("TxF Speed", 1, 200, TXF.MaxSpeed, function(v) TXF.MaxSpeed = tonumber(v) or 99 end)
+    TabMove:CreateSlider("TxF Accel", 1, 30, TXF.Accel, function(v) TXF.Accel = tonumber(v) or 9 end)
+    TabMove:CreateSlider("TxF Jump Power", 30, 110, TXF.JumpPower, function(v) TXF.JumpPower = tonumber(v) or 42 end)
+    TabMove:CreateSlider("TxF Jump Mult", 0.1, 5, TXF.JumpMult, function(v) TXF.JumpMult = tonumber(v) or 1.55 end)
+    TabMove:CreateToggle("Suave (TxF)", "Smooth (TxF)", true, function(enabled) TXF.Smooth = enabled ~= false end)
+    TabMove:CreateToggle("Seguir movimiento (TxF)", "Follow movement (TxF)", false, function(enabled) TXF.FollowMove = enabled == true end)
+    TabMove:CreateToggle("Potenciar mis saltos", "Boost my jumps", false, function(enabled) TXF.BoostManual = enabled == true end)
+    TabMove:CreateDivider()
+end
+
+YYPlace(TabMove, 6.10)
+TabMove:CreateCombinedToggle("Combinado (prueba)", "Combined (test)")
+TabMove:CreateDivider()
+
+-- ===== Bunny Hop + Infinite Slide (Dara Hub): UN SOLO hook de Movement.Update, misma logica y misma prioridad que dara =====
+-- dara: bhop, slide infinito y wall hop corren en el mismo Movement.Update y comparten lastFriction; el slide tiene prioridad sobre el bhop.
+-- La interfaz del Slide Inf esta mas abajo (seccion "SLIDE INFINITO") y usa GENV.YY_DaraMovement.EnsureHook para instalar este mismo hook.
+do
+    local DARA_DEFAULT_FRICTION = 5           -- dara: defaultMovementValues.Friction
+    local autoJumpEnabled = false             -- dara: autoJumpEnabled
+    local autoJumpType = "Simulation"         -- dara: autoJumpType
+    local bhopHoldEnabled = false             -- dara: bhopHoldEnabled
+    local accelerationMethod = "Acceleration" -- dara: accelerationMethod
+    local accelerationValue = -0.2            -- dara: accelerationValue
+    local autoAccelerationEnabled = false     -- dara: autoAccelerationEnabled
+    local maxAcceleration = 3                 -- dara: maxAcceleration
+    local minAcceleration = -1                -- dara: minAcceleration
+    local maxAutoAccelSpeed = 70              -- dara: maxAutoAccelSpeed
+    local AutowallHop = false                 -- dara: AutowallHop
+    -- v89 (pedido de un usuario): giro rápido de cámara izquierda/derecha en el aire durante el Bunny Hop, para el
+    -- cactus hop / fence hop. En Evade el wallrun (Movement/Terms.lua "WallrunDirection") se detecta con un rayo corto
+    -- a la derecha/izquierda del personaje cuando estás en el aire moviéndote de costado; el personaje mira hacia
+    -- donde mira la cámara, así que al girar la cámara rápido el rayo barre y agarra objetos finos (cactus, rejas).
+    local Flick = { On = false, Want = false, Angle = 45, Cur = 0, Sign = 1, Conn = nil, CS = nil }
+    local lastFriction = nil                  -- dara: lastFriction (compartido por bhop y slide, como en dara)
+    local movementHooked = false
+    local movementOldUpdate = nil
+    local movementCharacterService = nil
+    local DaraBhopToggle = nil
+    local DaraBhopHoldToggle = nil
+    local DaraAutoWallHopToggle = nil
+    local slideExit = { Until = 0, Cap = nil, Jumped = false } -- v53/v54: seguro al levantarse del slide
+    -- la fricción negativa la pone el slide infinito o el Bunny Hop (Bhop acelerado / Auto acelerar). El seguro de
+    -- "te levantaste del slide" solo debe saltar cuando la puso el SLIDE: con la del Bunny Hop frenaba cada salto

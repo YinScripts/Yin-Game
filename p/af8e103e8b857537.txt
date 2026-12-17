@@ -1,0 +1,734 @@
+local playerEspAccumulator = 0
+local PLAYER_ESP_WHITE = Color3.fromRGB(255, 255, 255)
+local PLAYER_ESP_RED = Color3.fromRGB(255, 70, 70)
+local PLAYER_ESP_REFRESH = 0.10
+
+pcall(function()
+    local services = ReplicatedStorage:WaitForChild("Services", 5)
+    local asset = services and services:WaitForChild("Asset", 5)
+    local rigModule = asset and asset:WaitForChild("RigService", 5)
+    if rigModule then
+        playerEspRigService = require(rigModule)
+    end
+end)
+
+pcall(function()
+    local objects = ReplicatedStorage:WaitForChild("Objects", 5)
+    local gameFolder = objects and objects:WaitForChild("Game", 5)
+    local characterFolder = gameFolder and gameFolder:WaitForChild("Character", 5)
+    local actionVisuals = characterFolder and characterFolder:WaitForChild("ActionVisuals", 5)
+    local actions = actionVisuals and actionVisuals:WaitForChild("Actions", 5)
+    local whistle = actions and actions:WaitForChild("Whistle", 5)
+    playerEspWhistleTemplate = whistle and whistle:FindFirstChild("WhistleHighlight")
+end)
+
+function playerEspDisconnect(connection)
+    if connection then
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+end
+
+function playerEspSetVisible(entry, visible)
+    -- con ESP caídos encendido, a los caídos / llevados los muestra esa tarjeta (antes salían 2 tarjetas)
+    local shown = visible and Config.EnableWhistleESP and not ((entry.downed or entry.carried) and Config.EnableEspDown)
+    if entry.highlight then
+        entry.highlight.Enabled = shown
+    end
+    if entry.billboard then
+        entry.billboard.Enabled = shown
+    end
+end
+
+function playerEspApplyColor(entry)
+    if entry and entry.simpleLabel then -- v114: estilo Simple (puede no tener contorno)
+        entry.simpleLabel.TextColor3 = entry.downed and not entry.carried and PLAYER_ESP_RED or PLAYER_ESP_WHITE
+    end
+    if not entry or not entry.highlight then
+        return
+    end
+
+    local color = entry.carried and Color3.fromRGB(40, 40, 46) or (entry.downed and PLAYER_ESP_RED or PLAYER_ESP_WHITE)
+    pcall(function()
+        entry.highlight.FillColor = color
+        entry.highlight.OutlineColor = entry.carried and PLAYER_ESP_WHITE or color
+    end)
+    if entry.cardUI then
+        setEspCardTheme(entry.cardUI, entry.carried and "carried" or (entry.downed and "downed" or "normal"))
+    end
+end
+
+function playerEspClearVisual(entry)
+    if not entry then
+        return
+    end
+
+    playerEspDisconnect(entry.died)
+    entry.died = nil
+
+    if entry.highlight then
+        pcall(function()
+            entry.highlight:Destroy()
+        end)
+        entry.highlight = nil
+    end
+    if entry.billboard then
+        pcall(function()
+            entry.billboard:Destroy()
+        end)
+        entry.billboard = nil
+    end
+
+    entry.label = nil
+    entry.sub = nil
+    entry.cardUI = nil
+    entry.simpleLabel = nil
+    entry.root = nil
+    entry.visualRoot = nil
+    entry.visualModel = nil
+    entry.rigData = nil
+    entry.downed = false
+    entry.humanoid = nil
+    entry.character = nil
+end
+
+function playerEspDestroyEntry(player)
+    local entry = playerEspEntries[player]
+    if not entry then
+        return
+    end
+
+    playerEspDisconnect(entry.characterAdded)
+    playerEspDisconnect(entry.characterRemoving)
+    playerEspClearVisual(entry)
+    playerEspEntries[player] = nil
+end
+
+function playerEspGetRigData(character)
+    if not playerEspRigService or not character then
+        return nil
+    end
+
+    local tag = character:GetAttribute("Tag")
+    if not tag then
+        return nil
+    end
+
+    local ok, rig = pcall(function()
+        return playerEspRigService:GetRigFromTag(tag)
+    end)
+    if ok and rig and rig.Model and rig.Model:IsA("Model") then
+        return rig
+    end
+
+    return nil
+end
+
+function playerEspResolveVisual(player, character)
+    local rigData = playerEspGetRigData(character)
+    local visualModel = rigData and rigData.Model or nil
+    if visualModel then
+        local visualRoot = visualModel:FindFirstChild("HumanoidRootPart", true)
+            or visualModel.PrimaryPart
+            or visualModel:FindFirstChildWhichIsA("BasePart", true)
+        if visualRoot then
+            return visualModel, visualRoot, rigData
+        end
+    end
+
+    local playersFolder = Workspace:FindFirstChild("Players")
+    visualModel = playersFolder and playersFolder:FindFirstChild(player.Name)
+    if visualModel and visualModel:IsA("Model") then
+        local visualRoot = visualModel:FindFirstChild("HumanoidRootPart", true)
+            or visualModel.PrimaryPart
+            or visualModel:FindFirstChildWhichIsA("BasePart", true)
+        if visualRoot then
+            return visualModel, visualRoot, nil
+        end
+    end
+
+    local characterRoot = character and character:FindFirstChild("HumanoidRootPart")
+    return character, characterRoot, nil
+end
+
+function playerEspIsDowned(rigData, character)
+    if rigData and rigData.DataRegistry then
+        local okDowned, downed = pcall(function()
+            return rigData.DataRegistry:Get("Downed")
+        end)
+        if okDowned and downed == true then
+            return true
+        end
+
+        local okState, state = pcall(function()
+            return rigData.DataRegistry:Get("State")
+        end)
+        if okState and state == "Downed" then
+            return true
+        end
+    end
+
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    return humanoid ~= nil and humanoid.Health <= 0
+end
+
+-- Estado "Carried" de StateInfo: un caído al que otro jugador está llevando
+function playerEspIsCarried(rigData)
+    if rigData and rigData.DataRegistry then
+        local okState, state = pcall(function()
+            return rigData.DataRegistry:Get("State")
+        end)
+        if okState and state == "Carried" then
+            return true
+        end
+        local okCarried, carried = pcall(function()
+            return rigData.DataRegistry:Get("Carried")
+        end)
+        if okCarried and carried ~= nil and carried ~= 0 and carried ~= false then
+            return true
+        end
+    end
+    return false
+end
+
+function playerEspCreateEntry(player, character)
+    if player == LocalPlayer then
+        return
+    end
+
+    local entry = playerEspEntries[player]
+    if not entry then
+        entry = {}
+        playerEspEntries[player] = entry
+    else
+        playerEspClearVisual(entry)
+    end
+
+    local characterRoot = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not character or not characterRoot or not humanoid then
+        return
+    end
+
+    local visualModel, visualRoot, rigData = playerEspResolveVisual(player, character)
+    if not visualModel or not visualRoot then
+        return
+    end
+
+    local downed = playerEspIsDowned(rigData, character)
+    local oldHighlight = character:FindFirstChild("Beta_PlayerESP_WhistleHighlight")
+    if oldHighlight then
+        oldHighlight:Destroy()
+    end
+    local oldBillboard = visualRoot:FindFirstChild("Beta_PlayerESP_Label")
+    if oldBillboard then
+        oldBillboard:Destroy()
+    end
+
+    local highlight
+    local simple = YYEsp2 and YYEsp2.estilo() == "Simple" -- v114: estilo de ESP elegido en Map
+    if simple then
+        if YYEsp2.op("pO", true) then
+            highlight = YYEsp2.contorno(visualModel, PLAYER_ESP_WHITE)
+            highlight.Name = "Beta_PlayerESP_WhistleHighlight_Fallback"
+            highlight.Enabled = Config.EnableWhistleESP
+            highlight.Parent = character
+        end
+    elseif playerEspWhistleTemplate then
+        highlight = playerEspWhistleTemplate:Clone()
+        highlight.Name = "Beta_PlayerESP_WhistleHighlight"
+        highlight.Adornee = visualModel
+        highlight.Enabled = Config.EnableWhistleESP
+        highlight.Parent = character
+    else
+        highlight = Instance.new("Highlight")
+        highlight.Name = "Beta_PlayerESP_WhistleHighlight_Fallback"
+        highlight.Adornee = visualModel
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.FillTransparency = 1
+        highlight.OutlineTransparency = 0
+        highlight.Enabled = Config.EnableWhistleESP
+        highlight.Parent = character
+    end
+
+    local cardUI, billboard, label = nil, nil, nil
+    if not simple then
+        cardUI = makeEspCard(visualRoot, nil, player.UserId, player.DisplayName, 3.8)
+        billboard = cardUI.billboard
+        billboard.Name = "Beta_PlayerESP_Label"
+        billboard.Enabled = Config.EnableWhistleESP
+        billboard.Parent = visualRoot
+        cardUI.sub.Text = "@" .. player.Name
+        label = cardUI.name
+    elseif YYEsp2.op("pN", true) then
+        billboard, label = YYEsp2.nombre(visualRoot, player.DisplayName, PLAYER_ESP_WHITE)
+        billboard.Name = "Beta_PlayerESP_Label"
+        billboard.Enabled = Config.EnableWhistleESP
+        billboard.Parent = visualRoot
+        entry.simpleLabel = label
+    end
+
+    entry.character = character
+    entry.root = characterRoot
+    entry.visualModel = visualModel
+    entry.visualRoot = visualRoot
+    entry.rigData = rigData
+    entry.downed = downed
+    entry.humanoid = humanoid
+    entry.highlight = highlight
+    entry.billboard = billboard
+    entry.label = label
+    entry.sub = cardUI and cardUI.sub
+    entry.cardUI = cardUI
+    playerEspApplyColor(entry)
+
+    entry.died = humanoid.Died:Connect(function()
+        if playerEspEntries[player] == entry then
+            entry.downed = true
+            playerEspApplyColor(entry)
+        end
+    end)
+end
+
+function playerEspAttachPlayer(player)
+    if player == LocalPlayer then
+        return
+    end
+
+    playerEspDestroyEntry(player)
+    local entry = {
+        characterAdded = player.CharacterAdded:Connect(function(character)
+            task.defer(function()
+                if Config.EnableWhistleESP then
+                    local root = character:WaitForChild("HumanoidRootPart", 5)
+                    local humanoid = character:FindFirstChildOfClass("Humanoid")
+                    if root and humanoid then
+                        playerEspCreateEntry(player, character)
+                    end
+                end
+            end)
+        end),
+        characterRemoving = player.CharacterRemoving:Connect(function()
+            local current = playerEspEntries[player]
+            if current then
+                playerEspClearVisual(current)
+            end
+        end),
+    }
+    playerEspEntries[player] = entry
+
+    if player.Character then
+        playerEspCreateEntry(player, player.Character)
+    end
+end
+
+function playerEspAttachAll()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            playerEspAttachPlayer(player)
+        end
+    end
+end
+
+function playerEspRefresh()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not playerEspEntries[player] then
+            playerEspAttachPlayer(player)
+        end
+    end
+
+    local localCharacter = LocalPlayer.Character
+    local localRoot = localCharacter and localCharacter:FindFirstChild("HumanoidRootPart")
+    local camera = Workspace.CurrentCamera
+    local observerPosition = localRoot and localRoot.Position or (camera and camera.CFrame.Position)
+    if not observerPosition then
+        return
+    end
+
+    for player, entry in pairs(playerEspEntries) do
+        if not player.Parent then
+            playerEspDestroyEntry(player)
+        elseif entry.character and entry.character.Parent and entry.root and entry.root.Parent then
+            local visualModel, visualRoot, rigData = playerEspResolveVisual(player, entry.character)
+            if visualModel ~= entry.visualModel or visualRoot ~= entry.visualRoot then
+                playerEspCreateEntry(player, entry.character)
+                entry = playerEspEntries[player]
+            elseif entry then
+                entry.rigData = rigData or entry.rigData
+            end
+
+            if entry and entry.visualRoot and entry.visualRoot.Parent then
+                entry.carried = playerEspIsCarried(entry.rigData)
+                entry.downed = entry.carried or playerEspIsDowned(entry.rigData, entry.character)
+                playerEspApplyColor(entry)
+                local distance = (entry.visualRoot.Position - observerPosition).Magnitude
+                playerEspSetVisible(entry, Config.EnableWhistleESP and distance <= math.huge)
+                setEspCardDistance(entry.cardUI, distance)
+                if entry.sub then
+                    local meters = math.floor(distance + 0.5)
+                    entry.sub.Text = (entry.downed and not entry.carried)
+                        and string.format("%s · %d m", scriptText("Necesita ayuda", "Needs help"), meters)
+                        or string.format("@%s · %d m", player.Name, meters)
+                end
+            end
+        else
+            playerEspSetVisible(entry, false)
+        end
+    end
+end
+
+function playerEspSetEnabled(state)
+    Config.EnableWhistleESP = state and true or false
+    if Config.EnableWhistleESP then
+        playerEspAttachAll()
+    else
+        for player in pairs(playerEspEntries) do
+            playerEspDestroyEntry(player)
+        end
+    end
+    SaveSettings()
+end
+
+table.insert(playerEspConnections, Players.PlayerAdded:Connect(function(player)
+    if Config.EnableWhistleESP then
+        playerEspAttachPlayer(player)
+    end
+end))
+table.insert(playerEspConnections, Players.PlayerRemoving:Connect(function(player)
+    playerEspDestroyEntry(player)
+end))
+table.insert(playerEspConnections, RunService.Heartbeat:Connect(function(deltaTime)
+    playerEspAccumulator = playerEspAccumulator + deltaTime
+    if playerEspAccumulator >= PLAYER_ESP_REFRESH then
+        playerEspAccumulator = 0
+        if Config.EnableWhistleESP then
+            playerEspRefresh()
+        end
+    end
+end))
+
+-- ===== v114: ESP SIMPLE + ESP BOTS + ESP TICKETS (pedido de un usuario: la tarjeta es muy ancha) =====
+-- Estilo de "ESP jugadores": "Card" (tarjeta de siempre) o "Simple" (solo nombre, contorno y linea, cada uno con su toggle).
+-- Bots: modelos de workspace.Players con atributo Team = "Nextbot" (el contorno va al rig visual de RigService si existe).
+-- Tickets: modelos de workspace.Effects.Tickets (Ticket.lua del dump: Model.Parent = workspace.Effects.Tickets).
+-- Linea: sale de abajo al centro de la pantalla. Opciones guardadas en el archivo de opciones (claves "ESP2|...").
+-- Global (no local) por el limite de 200 locales del chunk principal.
+YYEsp2 = { objs = {}, lineas = {}, acc = 0, gui = nil }
+YYEsp2.COL = { bot = Color3.fromRGB(255, 60, 60), ticket = Color3.fromRGB(255, 205, 60) }
+function YYEsp2.op(k, def)
+    local o = YYPersist and YYPersist.Data and YYPersist.Data.opts
+    local v = o and o["ESP2|" .. k]
+    if v == nil then return def end
+    return v
+end
+function YYEsp2.set(k, v)
+    pcall(YYPersistSet, "ESP2|" .. k, v)
+end
+function YYEsp2.estilo()
+    return YYEsp2.op("estilo", "Card")
+end
+function YYEsp2.contorno(adornee, color)
+    local h = Instance.new("Highlight")
+    h.Adornee = adornee
+    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    h.FillTransparency = 1
+    h.OutlineTransparency = 0
+    h.OutlineColor = color
+    return h
+end
+function YYEsp2.nombre(adornee, texto, color)
+    local bb = Instance.new("BillboardGui")
+    bb.Adornee = adornee
+    bb.AlwaysOnTop = true
+    bb.LightInfluence = 0
+    pcall(function() bb.MaxDistance = math.huge end)
+    bb.Size = UDim2.new(0, 200, 0, 20)
+    bb.StudsOffset = Vector3.new(0, 3.2, 0)
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1
+    t.Size = UDim2.fromScale(1, 1)
+    t.Font = Enum.Font.GothamBold
+    t.TextSize = 14
+    t.Text = texto
+    t.TextColor3 = color
+    t.TextStrokeTransparency = 0.35
+    t.Parent = bb
+    return bb, t
+end
+function YYEsp2.rehacerJugadores()
+    if not Config.EnableWhistleESP then return end
+    for player in pairs(playerEspEntries) do
+        playerEspDestroyEntry(player)
+    end
+    playerEspAttachAll()
+end
+function YYEsp2.quitar(model)
+    local e = YYEsp2.objs[model]
+    if not e then return end
+    if e.h then pcall(function() e.h:Destroy() end) end
+    if e.bb then pcall(function() e.bb:Destroy() end) end
+    YYEsp2.objs[model] = nil
+end
+-- tipo = "bot" o "ticket"; pref = prefijo de opciones ("b" / "k")
+function YYEsp2.poner(model, root, tipo, pref, texto, visual)
+    local e = YYEsp2.objs[model]
+    if e and e.root == root and e.visual == visual then return end
+    YYEsp2.quitar(model)
+    e = { root = root, tipo = tipo, visual = visual }
+    local color = YYEsp2.COL[tipo]
+    if YYEsp2.op(pref .. "O", true) then
+        e.h = YYEsp2.contorno(visual or model, color)
+        e.h.Name = "YY_ESP2_Contorno"
+        e.h.Parent = model
+    end
+    if YYEsp2.op(pref .. "N", true) then
+        e.bb = YYEsp2.nombre(root, texto, color)
+        e.bb.Name = "YY_ESP2_Nombre"
+        e.bb.StudsOffset = Vector3.new(0, tipo == "ticket" and 2 or 4, 0)
+        e.bb.Parent = root
+    end
+    YYEsp2.objs[model] = e
+end
+function YYEsp2.escanear()
+    local vistos = {}
+    if YYEsp2.op("bOn", false) then
+        local folder = Workspace:FindFirstChild("Players")
+        for _, m in ipairs(folder and folder:GetChildren() or {}) do
+            if m:IsA("Model") and m ~= LocalPlayer.Character and m:GetAttribute("Team") == "Nextbot" then
+                local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+                if root and root:IsA("BasePart") then
+                    local rig = playerEspGetRigData(m)
+                    local visual = rig and rig.Model or nil
+                    local vroot = visual and (visual:FindFirstChild("HumanoidRootPart", true) or visual.PrimaryPart) or nil
+                    YYEsp2.poner(m, vroot or root, "bot", "b", m.Name, visual)
+                    vistos[m] = true
+                end
+            end
+        end
+    end
+    if YYEsp2.op("kOn", false) then
+        local effects = Workspace:FindFirstChild("Effects")
+        local folder = effects and effects:FindFirstChild("Tickets")
+        for _, m in ipairs(folder and folder:GetChildren() or {}) do
+            if m:IsA("Model") then
+                local root = m.PrimaryPart or m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart", true)
+                if root then
+                    YYEsp2.poner(m, root, "ticket", "k", scriptText("Ticket", "Ticket"), nil)
+                    vistos[m] = true
+                end
+            end
+        end
+    end
+    for m in pairs(YYEsp2.objs) do
+        if not vistos[m] or not m.Parent then YYEsp2.quitar(m) end
+    end
+end
+function YYEsp2.actualizar() -- se cambio una opcion de bots / tickets: rehace todo
+    for m in pairs(YYEsp2.objs) do YYEsp2.quitar(m) end
+    pcall(YYEsp2.escanear)
+end
+-- lineas: Frames en una ScreenGui propia (desde abajo al centro hasta el objetivo)
+function YYEsp2.linea(i)
+    local l = YYEsp2.lineas[i]
+    if l then return l end
+    if not YYEsp2.gui or not YYEsp2.gui.Parent then
+        local g = Instance.new("ScreenGui")
+        g.Name = "YY_ESP2_Lineas"
+        g.IgnoreGuiInset = true
+        g.ResetOnSpawn = false
+        g.DisplayOrder = 4
+        g.Parent = LocalPlayer:WaitForChild("PlayerGui")
+        YYEsp2.gui = g
+        YYEsp2.lineas = {}
+    end
+    l = Instance.new("Frame")
+    l.AnchorPoint = Vector2.new(0.5, 0.5)
+    l.BorderSizePixel = 0
+    l.BackgroundTransparency = 0.15
+    l.Parent = YYEsp2.gui
+    YYEsp2.lineas[i] = l
+    return l
+end
+function YYEsp2.dibujar()
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+    local n = 0
+    local vp = cam.ViewportSize
+    local ox, oy = vp.X / 2, vp.Y
+    local function a(pos, color)
+        local v = cam:WorldToViewportPoint(pos)
+        if v.Z <= 0 then return end
+        local dx, dy = v.X - ox, v.Y - oy
+        local len = math.sqrt(dx * dx + dy * dy)
+        if len < 2 then return end
+        n = n + 1
+        local l = YYEsp2.linea(n)
+        l.Visible = true
+        l.BackgroundColor3 = color
+        l.Position = UDim2.fromOffset(ox + dx / 2, oy + dy / 2)
+        l.Size = UDim2.fromOffset(len, 1.5)
+        l.Rotation = math.deg(math.atan2(dy, dx))
+    end
+    if Config.EnableWhistleESP and YYEsp2.estilo() == "Simple" and YYEsp2.op("pL", false) then
+        for _, e in pairs(playerEspEntries) do
+            local r = e.visualRoot
+            if r and r.Parent and not ((e.downed or e.carried) and Config.EnableEspDown) then
+                a(r.Position, e.downed and not e.carried and PLAYER_ESP_RED or PLAYER_ESP_WHITE)
+            end
+        end
+    end
+    local lb, lk = YYEsp2.op("bOn", false) and YYEsp2.op("bL", true), YYEsp2.op("kOn", false) and YYEsp2.op("kL", false)
+    if lb or lk then
+        for m, e in pairs(YYEsp2.objs) do
+            if e.root and e.root.Parent and ((e.tipo == "bot" and lb) or (e.tipo == "ticket" and lk)) then
+                a(e.root.Position, YYEsp2.COL[e.tipo])
+            end
+        end
+    end
+    for i = n + 1, #YYEsp2.lineas do
+        YYEsp2.lineas[i].Visible = false
+    end
+end
+table.insert(playerEspConnections, RunService.RenderStepped:Connect(function(dt)
+    YYEsp2.acc = YYEsp2.acc + dt
+    if YYEsp2.acc >= 0.25 then
+        YYEsp2.acc = 0
+        if YYEsp2.op("bOn", false) or YYEsp2.op("kOn", false) or next(YYEsp2.objs) then
+            pcall(YYEsp2.escanear)
+        end
+    end
+    pcall(YYEsp2.dibujar)
+end))
+
+print("\nConfiguring Map tab...")
+
+YYPlace(TabMap, 1.10)
+TabMap:CreateFloatingToggle("FullBright", Config.EnableFullBright, function(state)
+    setFullBrightEnabled(state)
+    print(state and "✓ FullBright ENABLED" or "X FullBright DISABLED")
+end)
+
+TabMap:CreateDivider()
+
+YYPlace(TabMap, 0.50) -- fix9: Auto ticket va primero de toda la pestaña Map (antes: 3.10, debajo de FARM)
+TabMap:CreateFloatingToggle("Auto ticket", "Auto Ticket", Config.EnableAutoTicket, function(state)
+    Config.EnableAutoTicket = state
+    print(state and "✓ Auto Ticket ENABLED" or "X Auto Ticket DISABLED")
+    SaveSettings()
+end)
+TabMap:CreateSlider("Ticket Speed %", 25, 400, Config.AutoTicketSpeed or 100, function(value)
+    Config.AutoTicketSpeed = math.clamp(tonumber(value) or 100, 25, 400)
+    SaveSettings()
+end)
+TabMap:CreateFloatingToggle("Teleport directo", "Direct Teleport", Config.AutoTicketInstant, function(state)
+    Config.AutoTicketInstant = state and true or false
+    print(state and "✓ Auto Ticket: direct teleport ENABLED" or "X Auto Ticket: direct teleport DISABLED")
+    SaveSettings()
+end)
+
+TabMap:CreateDivider()
+
+YYPlace(TabMap, 3.20)
+
+TabMap:CreateFloatingToggle("AFK Map", "AFK Map", Config.EnableAfkMap, function(state)
+    local ok, result = loadAfkMap()
+    if not ok then
+        print("[AfkMap] X " .. tostring(result))
+        return
+    end
+    setAfkMapEnabled(state)
+    print(state and ("✓ AFK Map ENABLED — " .. tostring(result) .. " partes cargadas") or "X AFK Map DISABLED")
+end)
+
+TabMap:CreateDivider()
+
+YYPlace(TabMap, 3.30)
+
+TabMap:CreateFloatingToggle("Grow a Garden", "Grow a Garden", Config.EnableGagMap, function(state)
+    if state then
+        local ok, result = loadGagMap()
+        if not ok then
+            print("[GagMap] X " .. tostring(result))
+            return
+        end
+        setGagMapEnabled(true)
+        print("✓ Grow a Garden ENABLED — " .. tostring(result) .. " partes cargadas")
+    else
+        setGagMapEnabled(false)
+        print("X Grow a Garden DISABLED")
+    end
+end)
+
+TabMap:CreateDivider()
+
+YYPlace(TabMap, 3.40)
+
+TabMap:CreateFloatingToggle("Anti AFK", "Anti AFK", Config.EnableAntiAfk, function(state)
+    setAntiAfkEnabled(state)
+    print(state and "✓ Anti AFK ENABLED" or "X Anti AFK DISABLED")
+end)
+
+TabMap:CreateDivider()
+
+YYPlace(TabMap, 2.10)
+TabMap:CreateFloatingToggle("ESP jugadores", "Player ESP", Config.EnableWhistleESP, function(state)
+    playerEspSetEnabled(state)
+    print(state and "✓ Player ESP ENABLED" or "X Player ESP DISABLED")
+end)
+-- v114: estilo de la ESP de jugadores (Card = tarjeta de siempre; Simple = nombre / contorno / linea)
+TabMap:CreateDropdown("Estilo ESP jugadores", "Player ESP style", { "Card", "Simple" }, YYEsp2.estilo(), function(value)
+    if value ~= "Card" and value ~= "Simple" or value == YYEsp2.estilo() then return end
+    YYEsp2.set("estilo", value)
+    YYEsp2.rehacerJugadores()
+end)
+for _, o in ipairs({ { "pN", "Nombre jugadores (Simple)", "Player name (Simple)", true },
+    { "pO", "Contorno jugadores (Simple)", "Player outline (Simple)", true },
+    { "pL", "Línea jugadores (Simple)", "Player tracer (Simple)", false } }) do
+    TabMap:CreateToggle(o[2], o[3], YYEsp2.op(o[1], o[4]), function(state)
+        if YYEsp2.op(o[1], o[4]) == state then return end
+        YYEsp2.set(o[1], state and true or false)
+        YYEsp2.rehacerJugadores()
+    end)
+end
+TabMap:CreateDivider()
+
+-- v114: ESP de bots y de tickets, cada una con sus 3 opciones
+for _, g in ipairs({ { 2.12, "b", "ESP bots", "Bot ESP", "bots", "bots", true },
+    { 2.14, "k", "ESP tickets", "Ticket ESP", "tickets", "tickets", false } }) do
+    local p = g[2]
+    YYPlace(TabMap, g[1])
+    TabMap:CreateFloatingToggle(g[3], g[4], YYEsp2.op(p .. "On", false), function(state)
+        YYEsp2.set(p .. "On", state and true or false)
+        YYEsp2.actualizar()
+    end)
+    for _, o in ipairs({ { "N", "Nombre ", "Name ", true }, { "O", "Contorno ", "Outline ", true }, { "L", "Línea ", "Tracer ", g[7] } }) do
+        TabMap:CreateToggle(o[2] .. g[5], o[3] .. g[6], YYEsp2.op(p .. o[1], o[4]), function(state)
+            if YYEsp2.op(p .. o[1], o[4]) == state then return end
+            YYEsp2.set(p .. o[1], state and true or false)
+            YYEsp2.actualizar()
+        end)
+    end
+    TabMap:CreateDivider()
+end
+
+print("✓ MAP: Tab completed")
+
+if Config.EnableWhistleESP then
+    task.defer(function()
+        playerEspSetEnabled(true)
+    end)
+end
+
+if Config.EnableFullBright then
+    task.defer(function()
+        setFullBrightEnabled(true)
+    end)
+end
+
+local removeWallsBackup     = {}
+local removeWallsWatcher    = nil
+local removeWallsParent     = nil
+
+local function getInvisPartsContainer()
+    local map = workspace:FindFirstChild("Map")

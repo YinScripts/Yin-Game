@@ -1,0 +1,648 @@
+        Position = UDim2.new(1, -4, 0.5, 0),
+        BackgroundColor3 = pal().Accent,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = scriptText("Buscar", "Search"),
+        TextColor3 = AvatarContrastColor(pal().Accent),
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        ZIndex = 283,
+    }, W.SearchHolder)
+    searchButton:SetAttribute("ThemeRole", "Accent")
+    searchButton:SetAttribute("TextSpanish", "Buscar")
+    searchButton:SetAttribute("TextEnglish", "Search")
+    searchButton:SetAttribute("IgnoreTextEffect", true)
+    corner(searchButton, 9)
+    searchButton.Activated:Connect(search)
+    W.Search.FocusLost:Connect(function(enter)
+        searchStroke.Transparency = 0.55
+        if enter then search() end
+    end)
+    W.Search.Focused:Connect(function()
+        searchStroke.Color = pal().Accent
+        searchStroke.Transparency = 0.05
+    end)
+
+    W.ChipScroll = new("ScrollingFrame", {
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 0,
+        ScrollingDirection = Enum.ScrollingDirection.X,
+        AutomaticCanvasSize = Enum.AutomaticSize.X,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ZIndex = 281,
+    }, right)
+    new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, W.ChipScroll)
+    W.Chips = {}
+    local order = 0
+    for _, mode in ipairs({ "catalog", "body" }) do
+        for _, cat in ipairs(CATEGORIES[mode]) do
+            order += 1
+            local b, l = chipButton(W.ChipScroll, cat[2], cat[3], order)
+            W.Chips[mode .. ":" .. cat[1]] = { Button = b, Label = l, Mode = mode }
+            b.Activated:Connect(function()
+                if AC.Category[mode] ~= cat[1] then
+                    AC.Category[mode] = cat[1]
+                    refreshChips()
+                    search()
+                end
+            end)
+        end
+    end
+
+    -- color de piel (solo en "Cuerpo")
+    W.SkinRow = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 58),
+        BackgroundColor3 = pal().Secondary,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 281,
+    }, right)
+    W.SkinRow:SetAttribute("ThemeRole", "Secondary")
+    corner(W.SkinRow, 11)
+    text(W.SkinRow, "Color de piel", "Skin color", 10, Enum.Font.GothamBold, "TextDim", {
+        Size = UDim2.fromOffset(80, 14), Position = UDim2.fromOffset(10, 6),
+    })
+    local targetRow = new("Frame", {
+        Size = UDim2.new(1, -96, 0, 18),
+        Position = UDim2.fromOffset(90, 4),
+        BackgroundTransparency = 1,
+        ZIndex = 282,
+    }, W.SkinRow)
+    new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 4),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, targetRow)
+    W.SkinChips = {}
+    for i, target in ipairs(SKIN_TARGETS) do
+        local b = new("TextButton", {
+            Size = UDim2.fromOffset(0, 18),
+            AutomaticSize = Enum.AutomaticSize.X,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Text = scriptText(target[2], target[3]),
+            TextSize = 9,
+            Font = Enum.Font.GothamBold,
+            LayoutOrder = i,
+            ZIndex = 283,
+        }, targetRow)
+        b:SetAttribute("TextSpanish", target[2])
+        b:SetAttribute("TextEnglish", target[3])
+        b:SetAttribute("IgnoreTextEffect", true)
+        corner(b, 9)
+        new("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) }, b)
+        W.SkinChips[target[1]] = b
+        b.Activated:Connect(function()
+            AC.SkinTarget = target[1]
+            refreshChips()
+        end)
+    end
+    local swatches = new("ScrollingFrame", {
+        Size = UDim2.new(1, -16, 0, 26),
+        Position = UDim2.fromOffset(8, 27),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 0,
+        ScrollingDirection = Enum.ScrollingDirection.X,
+        AutomaticCanvasSize = Enum.AutomaticSize.X,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ZIndex = 282,
+    }, W.SkinRow)
+    new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, swatches)
+    for i, c in ipairs(SKIN_TONES) do
+        local sw = new("TextButton", {
+            Name = "SkinSwatch",
+            Size = UDim2.fromOffset(24, 24),
+            BackgroundColor3 = c,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Text = "",
+            LayoutOrder = i,
+            ZIndex = 283,
+        }, swatches)
+        corner(sw, 999)
+        new("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 1.5, Transparency = 0.5 }, sw)
+        sw.Activated:Connect(function()
+            applySkin(c)
+        end)
+    end
+
+    -- resultados
+    W.Results = new("ScrollingFrame", {
+        Size = UDim2.new(1, 0, 1, -76),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ZIndex = 281,
+    }, right)
+    new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, W.Results)
+    W.Grid = new("Frame", {
+        Size = UDim2.new(1, -6, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        LayoutOrder = 1,
+        ZIndex = 281,
+    }, W.Results)
+    local gridLayout = new("UIGridLayout", {
+        CellSize = UDim2.fromOffset(96, 124),
+        CellPadding = UDim2.fromOffset(8, 8),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, W.Grid)
+    -- v74: columnas según el ancho real; las tarjetas se estiran para llenar toda la fila
+    local function fitGrid()
+        local w = W.Grid.AbsoluteSize.X
+        if w <= 0 then return end
+        local minW = (AC.Visual.Cards == "Compact" and 86) or (AC.Visual.Cards == "Large" and 140) or 108
+        local cols = math.max(2, math.floor((w + 8) / (minW + 8)))
+        local cw = math.floor((w - 8 * (cols - 1)) / cols)
+        gridLayout.CellSize = UDim2.fromOffset(cw, math.floor(cw * 1.28))
+    end
+    W.Grid:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitGrid)
+    task.defer(fitGrid)
+    W.FitGrid = fitGrid
+    W.Empty = text(W.Results, "Nada por acá todavía.", "Nothing here yet.", 11, Enum.Font.GothamMedium, "TextDim", {
+        Size = UDim2.new(1, -6, 0, 40), LayoutOrder = 2, Visible = false,
+        TextXAlignment = Enum.TextXAlignment.Center,
+    })
+    W.More = new("TextButton", {
+        Size = UDim2.new(1, -6, 0, 32),
+        BackgroundColor3 = pal().AccentOff,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = scriptText("Cargar más", "Load more"),
+        TextColor3 = pal().Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        LayoutOrder = 3,
+        Visible = false,
+        ZIndex = 282,
+    }, W.Results)
+    W.More:SetAttribute("ThemeRole", "AccentOff")
+    W.More:SetAttribute("ThemeTextRole", "Text")
+    W.More:SetAttribute("TextSpanish", "Cargar más")
+    W.More:SetAttribute("TextEnglish", "Load more")
+    corner(W.More, 9)
+    W.More.Activated:Connect(loadMore)
+
+    W.BuildVisualPanel(panel)
+    W.GearButton.Activated:Connect(function() W.ToggleVisualPanel() end)
+    W.ApplyVisual()
+    layoutRight()
+    refreshChips()
+    AC.Built = true
+end
+
+function OpenAvatarCatalog()
+    local mainFrame = TabAvatar.Page:FindFirstAncestor("Main") or TabAvatar.Page.Parent
+    if not AC.Built then
+        build(mainFrame, AC.Host)
+    end
+    if W.Embedded then
+        -- v72: catálogo dentro de la pestaña: solo cargar datos
+        local desc = currentDescription()
+        AC.Original = desc and desc:Clone() or AC.Original
+        refreshChips()
+        refreshPreview()
+        if AC.Mode == "worn" then
+            renderWorn()
+        elseif #AC.Tiles == 0 then
+            search()
+        else
+            refreshTiles()
+        end
+        return
+    end
+    -- Tamaño segun la pantalla (no segun el hub: si el hub era mas chico o estaba animando, la ventana
+    -- quedaba mas alta que el hub y se salia por arriba, y como se arrastra desde arriba no se podia mover)
+    local screen = W.ScreenGui.AbsoluteSize
+    if screen.X <= 0 or screen.Y <= 0 then
+        screen = Vector2.new(800, 450)
+    end
+    local width = math.clamp(screen.X * 0.86, math.min(420, screen.X - 16), 820)
+    local height = math.clamp(screen.Y * 0.84, math.min(260, screen.Y - 16), 520)
+    W.Overlay.Size = UDim2.fromOffset(width, height)
+    if not W.Placed then
+        W.Overlay.Position = UDim2.fromOffset((screen.X - width) / 2, (screen.Y - height) / 2)
+        W.Placed = true
+    end
+    W.ClampWindow()
+    W.Overlay.Visible = true
+    W.PanelScale.Scale = 0.94
+    KeyTweenService:Create(W.PanelScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    local desc = currentDescription()
+    AC.Original = desc and desc:Clone() or AC.Original
+    refreshChips()
+    refreshPreview()
+    if AC.Mode == "worn" then
+        renderWorn()
+    elseif #AC.Tiles == 0 then
+        search()
+    else
+        refreshTiles()
+    end
+end
+
+-- La libreria repinta el tema solo dentro de "Main"; la ventana flotante se repinta sola con los mismos roles.
+function RepaintAvatarCatalog()
+    if not W.Overlay then return end
+    local palette = pal()
+    for _, obj in ipairs(W.Overlay:GetDescendants()) do
+        local role = obj:GetAttribute("ThemeRole")
+        if role and palette[role] then
+            if obj:IsA("UIStroke") then
+                obj.Color = palette[role]
+            elseif obj:IsA("GuiObject") then
+                obj.BackgroundColor3 = palette[role]
+            end
+        end
+        local textRole = obj:GetAttribute("ThemeTextRole")
+        if textRole and palette[textRole] and (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")) then
+            obj.TextColor3 = palette[textRole]
+        end
+    end
+    refreshChips()
+    refreshTiles()
+end
+
+-- boton en la pestaña Avatar
+local holder = YYKitMake("Frame")
+holder.Name = "AvatarCatalogHolder"
+holder.Size = UDim2.new(1, 0, 0, 44)
+holder.LayoutOrder = -26
+holder.BackgroundColor3 = GetAvatarPalette().Secondary
+holder.BackgroundTransparency = 0.55
+holder.BorderSizePixel = 0
+holder.ZIndex = 10
+holder.Parent = TabAvatar.Page
+holder:SetAttribute("ThemeRole", "Secondary")
+AvatarCorner(holder, 10)
+createAvatarStroke(holder, 0.35)
+local button = YYKitMake("TextButton")
+button.Size = UDim2.new(1, 0, 1, 0)
+button.BackgroundTransparency = 1
+button.Text = ""
+button.AutoButtonColor = false
+button.ZIndex = 11
+button.Parent = holder
+local label = YYKitMake("TextLabel")
+label.Size = UDim2.new(1, -62, 1, 0)
+label.Position = UDim2.fromOffset(31, 0)
+label.BackgroundTransparency = 1
+label.Text = scriptText("ABRIR CATÁLOGO DE ROPA", "OPEN CLOTHING CATALOG")
+label.TextColor3 = GetAvatarPalette().Text
+label.TextSize = 13
+label.Font = Enum.Font.GothamBlack
+label.ZIndex = 12
+label.Parent = holder
+label:SetAttribute("ThemeTextRole", "Text")
+label:SetAttribute("IgnoreTextEffect", true)
+label:SetAttribute("TextSpanish", "ABRIR CATÁLOGO DE ROPA")
+label:SetAttribute("TextEnglish", "OPEN CLOTHING CATALOG")
+local arrow = YYKitMake("TextLabel")
+arrow.Size = UDim2.fromOffset(28, 28)
+arrow.Position = UDim2.new(1, -40, 0.5, -14)
+arrow.BackgroundTransparency = 1
+arrow.Text = "›"
+arrow.TextColor3 = GetAvatarPalette().Text
+arrow.TextSize = 28
+arrow.Font = Enum.Font.GothamBold
+arrow.ZIndex = 12
+arrow.Parent = holder
+arrow:SetAttribute("ThemeTextRole", "Text")
+arrow:SetAttribute("IgnoreTextEffect", true)
+button.MouseButton1Down:Connect(function()
+    KeyTweenService:Create(holder, TweenInfo.new(0.08), { BackgroundTransparency = 0.3 }):Play()
+    task.delay(0.16, function()
+        KeyTweenService:Create(holder, TweenInfo.new(0.18), { BackgroundTransparency = 0.55 }):Play()
+    end)
+end)
+-- este boton esta dentro de Main: cuando la libreria lo repinta, es que cambio el tema
+holder:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+    task.defer(function()
+        pcall(RepaintAvatarCatalog)
+    end)
+end)
+-- ===== v73: CARRUSEL DE LA PESTAÑA AVATAR (mismo estilo que Emote) =====
+-- Página 1: todo lo que ya tenía Avatar. Página 2: el catálogo. Se pasa deslizando de costado, sin barra.
+local Carousel = YYKitMake("Frame")
+Carousel.Name = "AvatarCarousel"
+Carousel.Size = UDim2.new(1, 0, 0, 430)
+Carousel.BackgroundTransparency = 1
+Carousel.BorderSizePixel = 0
+Carousel.ClipsDescendants = true
+Carousel.LayoutOrder = -1000000
+Carousel.ZIndex = 8
+Carousel.Parent = TabAvatar.Page
+
+local tabLayout = TabAvatar.Page:FindFirstChildOfClass("UIListLayout")
+local MainPage = YYKitMake("Frame")
+MainPage.Name = "AvatarMainPage"
+MainPage.Size = UDim2.new(1, 0, 0, 430)
+MainPage.Position = UDim2.new(0, 0, 0, 0)
+MainPage.BackgroundTransparency = 1
+MainPage.BorderSizePixel = 0
+MainPage.ZIndex = 9
+MainPage.Parent = Carousel
+local mainLayout = YYKitMake("UIListLayout")
+mainLayout.Padding = tabLayout and tabLayout.Padding or UDim.new(0, 6)
+mainLayout.SortOrder = Enum.SortOrder.LayoutOrder
+mainLayout.HorizontalAlignment = tabLayout and tabLayout.HorizontalAlignment or Enum.HorizontalAlignment.Center
+mainLayout.Parent = MainPage
+
+AC.Host = YYKitMake("Frame")
+AC.Host.Name = "AvatarCatalogPage"
+AC.Host.Size = UDim2.new(1, 0, 0, 430)
+AC.Host.Position = UDim2.new(1, 0, 0, 0)
+AC.Host.BackgroundTransparency = 1
+AC.Host.BorderSizePixel = 0
+AC.Host.ZIndex = 9
+AC.Host.Parent = Carousel
+
+local active, animating = MainPage, false
+local function catalogHeight()
+    local page = TabAvatar.Page
+    local h = page.AbsoluteSize.Y
+    local main = page:FindFirstAncestor("Main")
+    if main and main:IsA("GuiObject") then
+        h = math.min(h, main.AbsolutePosition.Y + main.AbsoluteSize.Y - page.AbsolutePosition.Y)
+    end
+    return math.max(300, math.floor(h - 12))
+end
+local function updateHeight()
+    local mainH = math.max(200, mainLayout.AbsoluteContentSize.Y + 8)
+    if MainPage.Size.Y.Offset ~= mainH then MainPage.Size = UDim2.new(1, 0, 0, mainH) end
+    local catH = catalogHeight()
+    if AC.Host.Size.Y.Offset ~= catH then AC.Host.Size = UDim2.new(1, 0, 0, catH) end
+    local h = active == MainPage and mainH or catH
+    if Carousel.Size.Y.Offset ~= h then Carousel.Size = UDim2.new(1, 0, 0, h) end
+end
+mainLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateHeight)
+TabAvatar.Page:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateHeight)
+
+-- lo que ya está en la pestaña (y lo que se agregue después) pasa a la página 1
+local function adopt(ch)
+    if ch == Carousel or not ch:IsA("GuiObject") or ch.Parent ~= TabAvatar.Page then return end
+    ch.Parent = MainPage
+end
+for _, ch in ipairs(TabAvatar.Page:GetChildren()) do adopt(ch) end
+TabAvatar.Page.ChildAdded:Connect(function(ch)
+    task.defer(adopt, ch) -- diferido: no se puede cambiar el Parent dentro de ChildAdded
+end)
+task.defer(updateHeight)
+
+local function showPage(page, direction)
+    if animating or page == active then return end
+    if page == AC.Host then
+        local ok, err = pcall(OpenAvatarCatalog)
+        if not ok then
+            warn("[Catálogo] No se pudo abrir:", err)
+            SetAvatarStatus("No se pudo abrir el catálogo.", "The catalog could not be opened.", Color3.fromRGB(255, 135, 135))
+            return
+        end
+    else
+        AC.Token += 1 -- corta búsquedas en curso
+    end
+    local old = active
+    active = page
+    updateHeight()
+    pcall(function() TabAvatar.Page.CanvasPosition = Vector2.new(0, 0) end)
+    page.Position = UDim2.new(direction, 0, 0, 0)
+    animating = true
+    local info = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+    KeyTweenService:Create(old, info, { Position = UDim2.new(-direction, 0, 0, 0) }):Play()
+    local tw = KeyTweenService:Create(page, info, { Position = UDim2.new(0, 0, 0, 0) })
+    tw.Completed:Connect(function() animating = false end)
+    tw:Play()
+end
+
+-- deslizar de costado (mismo umbral que Emote). No cuenta si empezás sobre la vista previa
+-- (la girás), las categorías o los colores de piel (se desplazan de costado).
+local swipe = { input = nil, start = nil }
+local function inside(gui, pos)
+    if not gui or not gui.Parent or not gui.Visible then return false end
+    local ap, as = gui.AbsolutePosition, gui.AbsoluteSize
+    return pos.X >= ap.X and pos.X <= ap.X + as.X and pos.Y >= ap.Y and pos.Y <= ap.Y + as.Y
+end
+UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    if UserInputService:GetFocusedTextBox() then return end
+    local page = TabAvatar.Page
+    if not page.Visible then return end
+    local pos = Vector2.new(input.Position.X, input.Position.Y)
+    if not inside(page, pos) then return end
+    if active == AC.Host and (inside(W.Viewport, pos) or inside(W.ChipScroll, pos) or inside(W.SkinRow, pos)) then return end
+    swipe.input, swipe.start = input, input.Position
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input ~= swipe.input or not swipe.start then return end
+    local delta = input.Position - swipe.start
+    swipe.input, swipe.start = nil, nil
+    if math.abs(delta.X) < 36 or math.abs(delta.X) <= math.abs(delta.Y) * 1.2 or UserInputService:GetFocusedTextBox() then return end
+    if delta.X < 0 then showPage(AC.Host, 1) else showPage(MainPage, -1) end
+end)
+
+-- el botón de la pestaña Avatar lleva a la página del catálogo
+button.MouseButton1Click:Connect(function()
+    showPage(AC.Host, 1)
+end)
+end
+setupAvatarCatalog()
+
+-- ===== RESTABLECER SKIN (botón en la pestaña Avatar) =====
+-- Vuelve a poner tu avatar original de Roblox en el rig visual: apaga Korblox / Headless / Headless + Deleted,
+-- quita ropa y accesorios puestos (AvatarStripRig) y aplica tu HumanoidDescription (GetHumanoidDescriptionFromUserId).
+-- También borra el look guardado: si no, YYAvatarBoot lo volvía a poner al entrar o al reaparecer.
+-- Funciones globales (no local) por el límite de 200 registros del chunk principal.
+YYAvatarResetBusy = false
+function YYAvatarResetSkin()
+    if YYAvatarResetBusy then return end
+    local rig, humanoid = GetAvatarVisualHumanoid()
+    if not rig or not humanoid then
+        SetAvatarStatus("No se encontró el rig visual (entrá a una partida).", "The visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    YYAvatarResetBusy = true
+    SetAvatarStatus("Restableciendo tu skin original...", "Restoring your original skin...", Color3.fromRGB(195, 215, 255))
+    local okDesc, desc = pcall(function()
+        return Players:GetHumanoidDescriptionFromUserId(LocalPlayer.UserId)
+    end)
+    if not okDesc or not desc then
+        YYAvatarResetBusy = false
+        SetAvatarStatus("No se pudo cargar tu avatar original.", "Your original avatar could not be loaded.", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    YYAvatarOwnDesc = desc
+    -- 1) apagar los toggles de Avatar que estén prendidos (Korblox / Headless / Headless + Deleted)
+    for _, item in ipairs(YYPersist.AvatarItems) do
+        local on = false
+        pcall(function() on = item.obj.GetValue() == true end)
+        if on then pcall(function() item.obj.SetValue(false) end) end
+    end
+    -- 2) borrar lo guardado: piezas originales de Korblox/Headless, el look y los toggles de Avatar
+    if type(YYAvatarBodyOverrides) == "table" then
+        for key in pairs(YYAvatarBodyOverrides) do YYAvatarBodyOverrides[key] = nil end
+    end
+    YYPersist.Data.avatar = nil
+    YYPersist.Data.avatarRemoved = nil -- v75
+    for key, value in pairs(YYPersist.Data.opts) do
+        if value == true and string.sub(key, 1, 9) == "Avatar|T|" then YYPersist.Data.opts[key] = false end
+    end
+    YYPersistSchedule()
+    -- 3) poner tu avatar original (el rig puede haber cambiado mientras cargaba)
+    rig, humanoid = GetAvatarVisualHumanoid()
+    if not rig or not humanoid then
+        YYAvatarResetBusy = false
+        SetAvatarStatus("No se encontró el rig visual (entrá a una partida).", "The visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    -- si la cabeza quedó invisible por el modo local de Headless, se vuelve a mostrar
+    pcall(function()
+        local head = rig:FindFirstChild("Head")
+        if head and head:IsA("BasePart") and head.LocalTransparencyModifier >= 1 then SetHeadlessFallback(rig, false) end
+    end)
+    pcall(AvatarStripRig, rig)
+    local okApply, applyError = AvatarApplyDescriptionSafe(humanoid, desc)
+    pcall(YYAvatarBump, rig)
+    YYAvatarResetBusy = false
+    if not okApply then
+        SetAvatarStatus("No se pudo restablecer: " .. AvatarShortError(applyError),
+            "Could not reset: " .. AvatarShortError(applyError), Color3.fromRGB(255, 135, 135))
+        return
+    end
+    SetAvatarStatus("Tu skin original fue restablecida.", "Your original skin was restored.", Color3.fromRGB(145, 255, 180))
+end
+
+function setupAvatarResetButton()
+    -- el botón lo arma la librería (YinYang.Kit.Page.Button) con el tema activo
+    local _, parts = YYKit().Page.Button(TabAvatar.Page, { Name = "AvatarResetSkinHolder", ButtonName = "AvatarResetSkinButton",
+        LayoutOrder = -25, Height = 44, Rest = 0.55, Press = 0.3, StrokeTransparency = 0.35, Hover = false, TextSize = 13, Font = Enum.Font.GothamBlack,
+        Mark = "↺", MarkSize = 22, Text = scriptText("RESTABLECER SKIN", "RESET SKIN"), Es = "RESTABLECER SKIN", En = "RESET SKIN" })
+    local button = parts.Button
+    button.MouseButton1Click:Connect(function()
+        task.spawn(function()
+            local ok, err = pcall(YYAvatarResetSkin)
+            if not ok then
+                YYAvatarResetBusy = false
+                warn("[Avatar] Restablecer skin:", err)
+                SetAvatarStatus("No se pudo restablecer la skin.", "The skin could not be reset.", Color3.fromRGB(255, 135, 135))
+            end
+        end)
+    end)
+end
+setupAvatarResetButton()
+
+
+TabAvatar:CreateDivider()
+TabAvatar:CreateLabel("PARTES CORPORALES", "CUSTOM BODY PARTS", 12)
+
+local CustomBodyPartState = {
+    Saved = {},
+    HeadlessFallback = {
+        Active = false,
+        Conn = nil,
+        Faces = {},
+    },
+}
+
+YYAvatarBodyOverrides = CustomBodyPartState.Saved
+
+local CustomBodyParts = {
+    Korblox = {
+        Spanish = "Pierna derecha Korblox",
+        English = "Korblox Right Leg",
+        Property = "RightLeg",
+        AssetId = 139607718,
+    },
+    Headless = {
+        Spanish = "Cabeza invisible Headless",
+        English = "Headless Invisible Head",
+        Property = "Head",
+        AssetId = 15093053680,
+    },
+}
+
+-- Headless: se esconde la cabeza y la cara del rig visual EN CADA FRAME (RenderStepped), en R6 y R15.
+-- Antes se intentaba poner la cabeza Headless (15093053680, solo R15) con ApplyDescription y esto era un respaldo de
+-- una sola vez: en R6 no fallaba, así que no se escondía nada, y Evade vuelve a poner LocalTransparencyModifier = 0.
+-- Cada frame se busca el rig de nuevo, así sigue funcionando si Evade arma uno nuevo. Al apagar se devuelve todo.
+function SetHeadlessFallback(visualRig, enabled)
+    local state = CustomBodyPartState.HeadlessFallback
+    if enabled then
+        state.Active = true
+        if not state.Conn then
+            state.Conn = RunService.RenderStepped:Connect(function()
+                local rig = YYAvatarCurrentRig
+                if not (rig and rig.Parent) then rig = GetAvatarVisualHumanoid() end
+                local head = rig and rig:FindFirstChild("Head")
+                if not head or not head:IsA("BasePart") then return end
+                head.LocalTransparencyModifier = 1
+                for _, child in ipairs(head:GetChildren()) do
+                    if child:IsA("Decal") then
+                        if state.Faces[child] == nil then state.Faces[child] = child.Transparency end
+                        child.Transparency = 1
+                    end
+                end
+            end)
+        end
+        return true
+    end
+    if state.Conn then
+        pcall(function() state.Conn:Disconnect() end)
+    end
+    for decal, transparency in pairs(state.Faces) do
+        pcall(function()
+            if decal.Parent then decal.Transparency = transparency end
+        end)
+    end
+    pcall(function()
+        local rig = visualRig or GetAvatarVisualHumanoid()
+        local head = rig and rig:FindFirstChild("Head")
+        if head and head:IsA("BasePart") then head.LocalTransparencyModifier = 0 end
+    end)
+    CustomBodyPartState.HeadlessFallback = {
+        Active = false,
+        Conn = nil,
+        Faces = {},
+    }
+    return true
+end
+
+-- Korblox: solo ApplyDescription (cambia lo distinto). Antes, si el rig tenía HumanoidRootPart, se usaba primero
+-- ApplyDescriptionReset (reconstruye todo el cuerpo) y las uniones de rig.Joints quedaban en las piezas viejas.
+-- Sin HumanoidRootPart (R15 de Evade) se usa AvatarApplyDescriptionSafe, que pone la raíz temporal.
+function YYAvatarApplyPart(humanoid, description)
+    local rig = humanoid and humanoid.Parent
+    if rig and not rig:FindFirstChild("HumanoidRootPart") then
+        return AvatarApplyDescriptionSafe(humanoid, description)
+    end
+    local ok, err = pcall(function()
+        humanoid:ApplyDescription(description)
+    end)
+    pcall(AvatarRepairRigJoints, rig)
+    if ok then
+        return true, nil
+    end
+    warn("[Avatar] ApplyDescription (pieza):", err)
+    return false, tostring(err)
+end
+
+function ApplyCustomBodyPart(partInfo, enabled)
+    local visualRig, visualHumanoid = GetAvatarVisualHumanoid()
+    if not visualRig or not visualHumanoid then
+        SetAvatarStatus("No se encontró el rig visual (entrá a una partida).", "The visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))

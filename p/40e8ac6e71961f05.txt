@@ -1,0 +1,590 @@
+                table.insert(YYPersist.Pending, function() cb(saved) end)
+            end
+            return res
+        end
+    end
+
+    -- CreateSlider(texto, min, max, default, callback, isMirror)
+    local function wrapSlider(orig)
+        return function(self, text, min, max, default, cb, isMirror)
+            local key = tabName .. "|S|" .. tostring(text) .. "|" .. tostring(min) .. "|" .. tostring(max)
+            if isMirror or not YYPersistIncluded[key] or type(cb) ~= "function" then
+                return orig(self, text, min, max, default, cb, isMirror)
+            end
+            local res = orig(self, text, min, max, default, function(v)
+                local n = tonumber(v)
+                if n then YYPersistSet(key, n) end
+                return cb(v)
+            end, isMirror)
+            local saved = tonumber(YYPersist.Data.opts[key])
+            if saved and saved ~= default then
+                saved = math.clamp(saved, min, max)
+                -- la librería reajusta el slider al valor por defecto en un task.defer: por eso se mueve al final
+                table.insert(YYPersist.Pending, function()
+                    if res and res.Set then pcall(res.Set, saved) end
+                    cb(saved)
+                end)
+            end
+            return res
+        end
+    end
+
+    if type(origToggle) == "function" then tab.CreateToggle = wrapToggle(origToggle, false) end
+    if type(origFloat) == "function" then tab.CreateFloatingToggle = wrapToggle(origFloat, true) end
+    if type(origSlider) == "function" then tab.CreateSlider = wrapSlider(origSlider) end
+end
+YYPersistWrapTab(TabMove, "Move")
+YYPersistWrapTab(TabMap, "Map")
+YYPersistWrapTab(TabAvatar, "Avatar")
+
+-- ===== TAMBOR EN TOGGLES FLOTANTES =====
+-- Cada toggle flotante se vincula solo con los sliders que se crean justo después (hasta el próximo toggle o botón).
+-- La librería muestra esos sliders en un tambor al borde de la píldora (LinkDial): deslizar abajo = sube, arriba = baja,
+-- un toque cambia de slider. Tag = etiqueta corta que se ve arriba del número cuando hay más de un slider.
+-- Funciones/tablas globales por el límite de 200 locales del chunk principal.
+YYDial = {
+    Cur = {},
+    Tags = {
+        ["Speed"] = { "VEL", "SPD" }, ["Accel"] = { "ACEL", "ACC" },
+        ["TxF Speed"] = { "VEL", "SPD" }, ["TxF Accel"] = { "ACEL", "ACC" },
+        ["TxF Jump Power"] = { "SALTO", "JUMP" }, ["TxF Jump Mult"] = { "MULT", "MULT" },
+        ["Goat Range"] = { "RANGO", "RANGE" }, ["Goat Height"] = { "ALTO", "HEIGHT" },
+        ["Edge Power"] = { "FUERZA", "POWER" }, ["Fall Limit"] = { "LÍMITE", "LIMIT" },
+        ["Trimp Power"] = { "FUERZA", "POWER" }, ["Fall Speed"] = { "CAÍDA", "FALL" }, ["TP Speed"] = { "PASO", "STEP" },
+        ["Front Speed"] = { "VEL", "SPD" }, ["Front Ramp"] = { "RAMPA", "RAMP" },
+        ["Back Speed"] = { "VEL", "SPD" }, ["Back Ramp"] = { "RAMPA", "RAMP" },
+        ["Radius"] = { "RADIO", "RADIUS" }, ["Outer Radius"] = { "RADIO", "RADIUS" }, ["Inner Ratio"] = { "INTERNO", "INNER" },
+        ["Steer"] = { "GIRO", "STEER" }, ["Air Gain"] = { "GANANCIA", "GAIN" },
+        ["Wall Push"] = { "EMPUJE", "PUSH" }, ["Wall Lift"] = { "SUBIDA", "LIFT" },
+        ["Stretch X"] = { "ANCHO", "WIDTH" }, ["Stretch Y"] = { "ALTO", "HEIGHT" },
+        ["Cola Duration"] = { "TIEMPO", "TIME" }, ["Cola Speed"] = { "VEL", "SPD" },
+        ["Bot Distance"] = { "DIST", "DIST" }, ["Bot Speed"] = { "REVISIÓN", "CHECK" },
+        ["Carry Range"] = { "RANGO", "RANGE" }, ["Grab Delay"] = { "ESPERA", "DELAY" },
+        ["Spyder Speed"] = { "VEL", "SPD" }, ["Spyder Hover"] = { "DIST", "DIST" }, ["Spyder Turn"] = { "GIRO", "TURN" },
+        ["AI Danger"] = { "PELIGRO", "DANGER" }, ["AI Revive Range"] = { "REVIVIR", "REVIVE" },
+        ["AI Copy Delay"] = { "RETRASO", "DELAY" }, ["AI Boost"] = { "BOOST", "BOOST" },
+    },
+}
+function YYDialWrapTab(tab)
+    if not tab then return end
+    local origFloat, origToggle, origSlider = tab.CreateFloatingToggle, tab.CreateToggle, tab.CreateSlider
+    local origFloatBtn, origBtn = tab.CreateFloatingButton, tab.CreateButton
+    if type(origFloat) ~= "function" or type(origSlider) ~= "function" then return end
+
+    tab.CreateFloatingToggle = function(self, ...)
+        local res = origFloat(self, ...)
+        if type(res) == "table" and type(res.LinkDial) == "function" then
+            YYDial.Cur[tab] = { obj = res, list = {} }
+        else
+            YYDial.Cur[tab] = nil -- librería sin LinkDial: no se hace nada
+        end
+        return res
+    end
+    -- un toggle normal o un botón cortan el grupo: los sliders que vienen después ya no son del flotante
+    if type(origToggle) == "function" then
+        tab.CreateToggle = function(self, ...)
+            YYDial.Cur[tab] = nil
+            return origToggle(self, ...)
+        end
+    end
+    if type(origFloatBtn) == "function" then
+        tab.CreateFloatingButton = function(self, ...)
+            YYDial.Cur[tab] = nil
+            return origFloatBtn(self, ...)
+        end
+    end
+    if type(origBtn) == "function" then
+        tab.CreateButton = function(self, ...)
+            YYDial.Cur[tab] = nil
+            return origBtn(self, ...)
+        end
+    end
+    tab.CreateSlider = function(self, text, ...)
+        local res = origSlider(self, text, ...)
+        local cur = YYDial.Cur[tab]
+        local isMirror = select(5, ...)
+        if cur and not isMirror and type(res) == "table" and type(res.Set) == "function" then
+            local t = YYDial.Tags[text]
+            local tagText = t and scriptText(t[1], t[2]) or string.upper(tostring(res._labelES or text):match("%S+") or "")
+            table.insert(cur.list, { Slider = res, Tag = tagText })
+            pcall(cur.obj.LinkDial, cur.list)
+        end
+        return res
+    end
+end
+YYDialWrapTab(TabMove)
+YYDialWrapTab(TabMap)
+YYDialWrapTab(TabExtra)
+
+-- ============================================================================
+-- PERFORMANCE BOOST · EXTRA > AVANZADO
+-- Auditoría de evade2026 (2026-11-10): usar ajustes nativos de Evade primero.
+-- No toca bots, física, colisiones, HUD, sonido, herramientas ni Movement.Update.
+-- No hay loops por frame. El modo Ultra solo recorta cosméticos de
+-- Workspace.Map.Parts.Lights e ImmovableProps y postefectos de Lighting.
+-- ============================================================================
+do
+    local P = {
+        Enabled = false,
+        Level = 2,
+        Settings = nil,
+        OriginalSettings = nil,
+        WorkspaceConnection = nil,
+        MapConnection = nil,
+        LightingConnection = nil,
+        UltraConnections = {},
+        PostConnections = {},
+        UltraOriginal = setmetatable({}, {__mode = "k"}),
+        PostOriginal = setmetatable({}, {__mode = "k"}),
+    }
+
+    function P.GetNative()
+        local client = ReplicatedStorage:FindFirstChild("Client")
+        local services = client and client:FindFirstChild("Services")
+        local user = services and services:FindFirstChild("UserData")
+        local module = user and user:FindFirstChild("Settings")
+        if not module then return nil end
+        local ok, result = pcall(require, module)
+        if ok and type(result) == "table" and type(result.Get) == "function"
+            and type(result.SetMany) == "function" then
+            return result
+        end
+        return nil
+    end
+
+    function P.SaveNative()
+        P.Settings = P.GetNative()
+        if not P.Settings then
+            warn("[YY Performance] Ajustes nativos de Evade no disponibles; solo se aplicarán efectos locales")
+            return
+        end
+        P.OriginalSettings = {}
+        for _, name in ipairs({"LowGraphics", "MapShadows", "NextbotVignette", "ReducedMotion"}) do
+            local ok, value = pcall(P.Settings.Get, name)
+            if ok and type(value) == "boolean" then
+                P.OriginalSettings[name] = value
+            end
+        end
+    end
+
+    function P.UpdateNative()
+        if not P.Settings or not P.OriginalSettings then return end
+        local options = {}
+        for name, value in pairs(P.OriginalSettings) do options[name] = value end
+        -- Normal: cambios visuales suaves; se conservan materiales y sombras.
+        options.ReducedMotion = true
+        options.NextbotVignette = false
+        if P.Level >= 2 then
+            -- Boost: usar la ruta oficial de Evade para gráficos bajos / sombras.
+            options.LowGraphics = true
+            options.MapShadows = false
+        end
+        local ok, err = pcall(P.Settings.SetMany, options)
+        if not ok then warn("[YY Performance] No se pudieron aplicar ajustes nativos: " .. tostring(err)) end
+    end
+
+    function P.RestoreNative()
+        if P.Settings and P.OriginalSettings then
+            local ok, err = pcall(P.Settings.SetMany, P.OriginalSettings)
+            if not ok then warn("[YY Performance] No se pudieron restaurar ajustes nativos: " .. tostring(err)) end
+        end
+        P.Settings = nil
+        P.OriginalSettings = nil
+    end
+
+    function P.IsPostEffect(inst)
+        return inst:IsA("BloomEffect") or inst:IsA("DepthOfFieldEffect")
+            or inst:IsA("SunRaysEffect") or inst:IsA("BlurEffect")
+    end
+
+    function P.HidePost(inst)
+        if not P.Enabled or P.Level < 2 or not P.IsPostEffect(inst)
+            or P.PostOriginal[inst] ~= nil then return end
+        local ok, wasEnabled = pcall(function() return inst.Enabled end)
+        if not ok then return end
+        P.PostOriginal[inst] = wasEnabled
+        if wasEnabled then
+            pcall(function() inst.Enabled = false end)
+            local okConn, conn = pcall(function()
+                return inst:GetPropertyChangedSignal("Enabled"):Connect(function()
+                    if P.Enabled and P.Level >= 2 and inst.Parent and inst.Enabled then
+                        inst.Enabled = false
+                    end
+                end)
+            end)
+            if okConn and conn then table.insert(P.PostConnections, conn) end
+        end
+    end
+
+    function P.StopPost()
+        if P.LightingConnection then
+            P.LightingConnection:Disconnect()
+            P.LightingConnection = nil
+        end
+        for _, conn in ipairs(P.PostConnections) do pcall(function() conn:Disconnect() end) end
+        P.PostConnections = {}
+        for inst, value in pairs(P.PostOriginal) do
+            pcall(function() if inst.Parent then inst.Enabled = value end end)
+        end
+        P.PostOriginal = setmetatable({}, {__mode = "k"})
+    end
+
+    function P.StartPost()
+        if P.LightingConnection then return end
+        local light = game:GetService("Lighting")
+        for _, inst in ipairs(light:GetDescendants()) do P.HidePost(inst) end
+        P.LightingConnection = light.DescendantAdded:Connect(function(inst)
+            if P.Enabled and P.Level >= 2 then P.HidePost(inst) end
+        end)
+    end
+
+    function P.HideMapDecoration(inst)
+        if not P.Enabled or P.Level < 3 or P.UltraOriginal[inst] ~= nil then return end
+        local map = Workspace:FindFirstChild("Map")
+        local parts = map and map:FindFirstChild("Parts")
+        if not parts then return end
+        local lights = parts:FindFirstChild("Lights")
+        local props = parts:FindFirstChild("ImmovableProps")
+        local inLights = lights and inst:IsDescendantOf(lights)
+        local inProps = props and inst:IsDescendantOf(props)
+        local cosmetic = (inLights and
+            (inst:IsA("Beam") or inst:IsA("BillboardGui") or inst:IsA("ParticleEmitter")))
+            or (inProps and
+            (inst:IsA("ParticleEmitter") or inst:IsA("Beam") or inst:IsA("Trail")))
+        if not cosmetic then return end
+        local ok, wasEnabled = pcall(function() return inst.Enabled end)
+        if not ok then return end
+        P.UltraOriginal[inst] = wasEnabled
+        if wasEnabled then
+            pcall(function() inst.Enabled = false end)
+            local okConn, conn = pcall(function()
+                return inst:GetPropertyChangedSignal("Enabled"):Connect(function()
+                    if P.Enabled and P.Level == 3 and inst.Parent and inst.Enabled then
+                        inst.Enabled = false
+                    end
+                end)
+            end)
+            if okConn and conn then table.insert(P.UltraConnections, conn) end
+        end
+    end
+
+    function P.ApplyMap()
+        if P.MapConnection then
+            P.MapConnection:Disconnect()
+            P.MapConnection = nil
+        end
+        if not P.Enabled or P.Level < 3 then return end
+        local map = Workspace:FindFirstChild("Map")
+        if not map then return end
+        for _, inst in ipairs(map:GetDescendants()) do P.HideMapDecoration(inst) end
+        P.MapConnection = map.DescendantAdded:Connect(function(inst)
+            if P.Enabled and P.Level == 3 then P.HideMapDecoration(inst) end
+        end)
+    end
+
+    function P.StopUltra()
+        if P.MapConnection then
+            P.MapConnection:Disconnect()
+            P.MapConnection = nil
+        end
+        for _, conn in ipairs(P.UltraConnections) do pcall(function() conn:Disconnect() end) end
+        P.UltraConnections = {}
+        for inst, value in pairs(P.UltraOriginal) do
+            pcall(function() if inst.Parent then inst.Enabled = value end end)
+        end
+        P.UltraOriginal = setmetatable({}, {__mode = "k"})
+    end
+
+    function P.Refresh()
+        if not P.Enabled then return end
+        P.UpdateNative()
+        if P.Level >= 2 then P.StartPost() else P.StopPost() end
+        if P.Level >= 3 then P.ApplyMap() else P.StopUltra() end
+        print("[YY Performance] " .. ({"Normal", "Boost", "Ultra Boost"})[P.Level])
+    end
+
+    function P.Set(enabled)
+        enabled = enabled == true
+        if enabled == P.Enabled then return end
+        P.Enabled = enabled
+        if enabled then
+            P.SaveNative()
+            -- Vigilar solamente cambios de mapa; ningún trabajo se ejecuta por frame.
+            P.WorkspaceConnection = Workspace.ChildAdded:Connect(function(inst)
+                if inst.Name == "Map" and P.Enabled and P.Level == 3 then
+                    task.defer(function() if P.Enabled then P.ApplyMap() end end)
+                end
+            end)
+            P.Refresh()
+        else
+            if P.WorkspaceConnection then
+                P.WorkspaceConnection:Disconnect()
+                P.WorkspaceConnection = nil
+            end
+            P.StopUltra()
+            P.StopPost()
+            P.RestoreNative()
+            print("[YY Performance] Desactivado: ajustes restaurados")
+        end
+    end
+
+    -- En una recarga de Yin Yang, desactivar el módulo anterior antes de crear uno nuevo.
+    pcall(function()
+        local g = getgenv()
+        if g.YYPerformanceBoost and g.YYPerformanceBoost ~= P then
+            pcall(g.YYPerformanceBoost.Set, false)
+        end
+        g.YYPerformanceBoost = P
+    end)
+
+    YYSectionHeader(TabExtra, 7.01, "RENDIMIENTO", "PERFORMANCE")
+    YYPlace(TabExtra, 7.02)
+    TabExtra:CreateLabel(
+        "1 Normal · 2 Boost · 3 Ultra (solo efectos decorativos del mapa)",
+        "1 Normal · 2 Boost · 3 Ultra (map decoration effects only)", 11)
+    TabExtra:CreateFloatingToggle("Performance Boost", "Performance Boost", false, function(enabled)
+        P.Set(enabled)
+    end)
+    YYSliderNames["Boost Level"] = "Nivel optimización"
+    TabExtra:CreateSlider("Boost Level", 1, 3, 2, function(value)
+        P.Level = math.clamp(math.floor(tonumber(value) or 2), 1, 3)
+        P.Refresh()
+    end)
+    TabExtra:CreateDivider()
+end
+
+-- ===== AVATAR: guardar el look (skin de otro jugador y objetos del catálogo) =====
+-- Se guarda la HumanoidDescription que quedó puesta en el rig visual (Workspace.Rigs.<jugador>) cada vez que se aplica
+-- un avatar por nombre (ApplyAvatarByUsername) o un objeto del catálogo (applyDescription). Al entrar se espera al rig
+-- y se vuelve a poner. Korblox/Headless se guardan aparte (son toggles de la pestaña Avatar).
+YYAvatarListProps = { "HatAccessory", "HairAccessory", "FaceAccessory", "NeckAccessory", "ShouldersAccessory", "FrontAccessory", "BackAccessory", "WaistAccessory" }
+YYAvatarIdProps = { "HatAccessory", "HairAccessory", "FaceAccessory", "NeckAccessory", "ShouldersAccessory", "FrontAccessory", "BackAccessory", "WaistAccessory",
+    "Shirt", "Pants", "GraphicTShirt", "Face", "Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg" }
+YYAvatarColorProps = { "HeadColor", "TorsoColor", "LeftArmColor", "RightArmColor", "LeftLegColor", "RightLegColor" }
+YYAvatarScaleProps = { "BodyTypeScale", "DepthScale", "HeadScale", "HeightScale", "ProportionScale", "WidthScale" }
+YYAvatarBodyOverrides = nil -- lo completa la sección "PARTES CORPORALES" (CustomBodyPartState.Saved)
+
+function YYAvatarRemember(desc, fromUsername)
+    if not desc then return end
+    local look = { props = {}, colors = {}, scales = {}, layered = {} }
+    local prev = YYPersist.Data.avatar
+    look.strip = (fromUsername == true) or (type(prev) == "table" and prev.strip == true)
+    for _, p in ipairs(YYAvatarIdProps) do
+        local ok, v = pcall(function() return desc[p] end)
+        if ok and v ~= nil then look.props[p] = v end
+    end
+    -- si Korblox/Headless están puestos, se guarda la pieza original (el toggle vuelve a ponerla al restaurar)
+    if type(YYAvatarBodyOverrides) == "table" then
+        for p, original in pairs(YYAvatarBodyOverrides) do
+            if look.props[p] ~= nil and original ~= nil then look.props[p] = original end
+        end
+    end
+    for _, p in ipairs(YYAvatarColorProps) do
+        pcall(function()
+            local c = desc[p]
+            if typeof(c) == "Color3" then look.colors[p] = { c.R, c.G, c.B } end
+        end)
+    end
+    for _, p in ipairs(YYAvatarScaleProps) do
+        pcall(function()
+            local n = tonumber(desc[p])
+            if n then look.scales[p] = n end
+        end)
+    end
+    pcall(function()
+        for _, e in ipairs(desc:GetAccessories(false)) do
+            local typeName = nil
+            pcall(function() typeName = e.AccessoryType.Name end)
+            if e.AssetId and typeName then
+                table.insert(look.layered, { id = e.AssetId, t = typeName, o = e.Order })
+            end
+        end
+    end)
+    YYPersist.Data.avatar = look
+    YYPersistSchedule()
+end
+
+function YYAvatarRestoreLook()
+    local look = YYPersist.Data.avatar
+    if type(look) ~= "table" then return false end
+    local rig, humanoid = GetAvatarVisualHumanoid()
+    if not (rig and humanoid) then return false end
+    local ok, desc = pcall(function() return humanoid:GetAppliedDescription() end)
+    if not ok or not desc then return false end
+    for p, v in pairs(look.props or {}) do
+        pcall(function()
+            if table.find(YYAvatarListProps, p) then
+                desc[p] = tostring(v)
+            else
+                desc[p] = tonumber(v) or 0
+            end
+        end)
+    end
+    for p, c in pairs(look.colors or {}) do
+        pcall(function() desc[p] = Color3.new(c[1], c[2], c[3]) end)
+    end
+    for p, n in pairs(look.scales or {}) do
+        pcall(function() desc[p] = tonumber(n) end)
+    end
+    if type(look.layered) == "table" then
+        local list = {}
+        for i, e in ipairs(look.layered) do
+            local okT, accessoryType = pcall(function() return Enum.AccessoryType[e.t] end)
+            if okT and accessoryType then
+                list[#list + 1] = { AssetId = tonumber(e.id), AccessoryType = accessoryType, IsLayered = true, Order = tonumber(e.o) or i }
+            end
+        end
+        pcall(function() desc:SetAccessories(list, false) end)
+    end
+    if look.strip then pcall(AvatarStripRig, rig) end
+    local okApply = AvatarApplyDescriptionSafe(humanoid, desc)
+    return okApply == true
+end
+
+function YYAvatarWaitRig(timeout)
+    local waited = 0
+    while waited < timeout do
+        local ok, rig, humanoid = pcall(GetAvatarVisualHumanoid)
+        if ok and rig and humanoid then return true end
+        task.wait(1)
+        waited = waited + 1
+    end
+    return false
+end
+
+-- (arreglo de Hydra) cada cambio de avatar sube la versión y el rig donde se aplicó queda marcado con ella (atributo
+-- YYLook). El vigilante de YYAvatarBoot mira cada medio segundo el rig que se ve y, si no tiene la versión actual, se la pone.
+YYAvatarVersion = 1
+YYAvatarReapplying = false
+YYAvatarBusy = false
+YYAvatarCurrentRig = nil
+YYAvatarOwnDesc = nil
+function YYAvatarMark(rig)
+    if rig then pcall(function() rig:SetAttribute("YYLook", YYAvatarVersion) end) end
+end
+function YYAvatarBump(rig)
+    if YYAvatarReapplying then return end -- mientras se vuelve a poner todo, se marca una sola vez al final
+    YYAvatarVersion = YYAvatarVersion + 1
+    YYAvatarMark(rig or (GetAvatarVisualHumanoid()))
+end
+-- vuelve a correr los toggles de Avatar que estén prendidos (Korblox / Headless / Headless + Deleted)
+function YYAvatarReapplyToggles()
+    -- la pierna original se vuelve a leer del rig actual (no la de otro rig o de otro avatar)
+    if type(YYAvatarBodyOverrides) == "table" then YYAvatarBodyOverrides.RightLeg = nil end
+    local was = YYAvatarReapplying
+    YYAvatarReapplying = true
+    for _, item in ipairs(YYPersist.AvatarItems) do
+        local on = false
+        pcall(function() on = item.obj.GetValue() == true end)
+        if on then pcall(item.cb, true) end
+    end
+    YYAvatarReapplying = was
+end
+
+-- vuelve a poner el look guardado y después los toggles de Avatar que estén prendidos (Korblox / Headless)
+function YYAvatarReapply()
+    local rig, humanoid = GetAvatarVisualHumanoid()
+    if not (rig and humanoid) then return end
+    YYAvatarReapplying = true
+    if type(YYPersist.Data.avatar) == "table" then
+        pcall(YYAvatarRestoreLook)
+    elseif rig:GetAttribute("YYLook") ~= nil then
+        -- este rig tenía un look viejo y lo restableciste: vuelve tu avatar
+        if not YYAvatarOwnDesc then
+            local ok, desc = pcall(function() return Players:GetHumanoidDescriptionFromUserId(LocalPlayer.UserId) end)
+            if ok then YYAvatarOwnDesc = desc end
+        end
+        if YYAvatarOwnDesc then
+            pcall(AvatarStripRig, rig)
+            pcall(AvatarApplyDescriptionSafe, humanoid, YYAvatarOwnDesc)
+        end
+    end
+    pcall(YYAvatarReapplyToggles)
+    pcall(YYAvatarApplyRemoved, rig) -- v75
+    YYAvatarReapplying = false
+    YYAvatarMark(rig)
+end
+
+-- v75: objetos que quitaste del rig en el catálogo ("Puesto"). Se guardan por clase + nombre y se vuelven
+-- a quitar en cada rig nuevo (partida, menú, respawn) y al reabrir el script.
+function YYAvatarRememberRemoved(inst)
+    if typeof(inst) ~= "Instance" then return end
+    local list = type(YYPersist.Data.avatarRemoved) == "table" and YYPersist.Data.avatarRemoved or {}
+    for _, e in ipairs(list) do
+        if e.n == inst.Name and e.c == inst.ClassName then return end
+    end
+    table.insert(list, { n = inst.Name, c = inst.ClassName })
+    YYPersist.Data.avatarRemoved = list
+    YYPersistSchedule()
+end
+function YYAvatarApplyRemoved(rig)
+    local list = YYPersist.Data.avatarRemoved
+    if not rig or type(list) ~= "table" then return end
+    for _, e in ipairs(list) do
+        for _, ch in ipairs(rig:GetChildren()) do
+            if ch.Name == e.n and ch.ClassName == e.c then pcall(function() ch:Destroy() end) end
+        end
+    end
+end
+
+function YYAvatarHasSaved()
+    if type(YYPersist.Data.avatar) == "table" then return true end
+    if type(YYPersist.Data.avatarRemoved) == "table" and #YYPersist.Data.avatarRemoved > 0 then return true end
+    for key, value in pairs(YYPersist.Data.opts) do
+        if value == true and string.sub(key, 1, 9) == "Avatar|T|" then return true end
+    end
+    return false
+end
+
+function YYAvatarBoot()
+    -- (arreglo de Hydra) Evade cambia el rig que se ve (partida, menú, rigs guardados que reusa): cada medio segundo se
+    -- mira cuál se ve y, si no tiene la versión actual del look (o tenía uno viejo), se le vuelve a poner. Así sigue al
+    -- volver al menú y al entrar a otra partida.
+    task.spawn(function()
+        while true do
+            task.wait(0.5)
+            local okRig, rig = pcall(GetAvatarVisualHumanoid)
+            if not okRig then rig = nil end
+            YYAvatarCurrentRig = rig
+            if rig and not YYAvatarBusy and not YYAvatarResetBusy then
+                local mark = rig:GetAttribute("YYLook")
+                if mark ~= YYAvatarVersion and (YYAvatarHasSaved() or mark ~= nil) then
+                    task.wait(0.6) -- deja que el juego termine de vestirlo
+                    local okNow, now = pcall(GetAvatarVisualHumanoid)
+                    if okNow and now == rig and not YYAvatarBusy and not YYAvatarResetBusy then
+                        YYAvatarBusy = true
+                        pcall(YYAvatarReapply)
+                        YYAvatarBusy = false
+                    end
+                end
+            end
+        end
+    end)
+    if YYAvatarHasSaved() then
+        if not YYAvatarWaitRig(120) then
+            for _, item in ipairs(YYPersist.AvatarItems) do
+                pcall(function() item.obj.SetValue(false) end)
+            end
+        end
+    end
+end
+
+-- se llama una sola vez al final del script
+function YYPersistFlush()
+    task.spawn(function()
+        task.wait(1)
+        local queue = YYPersist.Pending
+        YYPersist.Pending = {}
+        for _, fn in ipairs(queue) do
+            task.spawn(function() pcall(fn) end)
+        end
+    end)
+    task.spawn(function() pcall(YYAvatarBoot) end)
+end
+
+-- ===== TIENDA PROPIA: botón "Pases" en la barra superior (reemplaza la bolsa de Roblox) =====
+-- Verificado en CoreGui (to_nick.zip): la bolsa es CoreGui.RobloxGui.Modules.Chrome.Integrations.InExperienceShop.ShopEntrypoint
+-- y se registra con ChromeUtils.setCoreGuiAvailability(..., Enum.CoreGuiType.ExperienceShop): escucha
+-- StarterGui.CoreGuiChangedSignal, así que StarterGui:SetCoreGuiEnabled(ExperienceShop, false) la oculta (API oficial).
+-- Pases (IDs tomados del propio código): Yin Yang Colors 2026508642 (este script) · Yin Yang Studio Logos 2025722662 (librería).
+-- Al comprar, los sistemas premium que ya existen escuchan PromptGamePassPurchaseFinished y se desbloquean solos.

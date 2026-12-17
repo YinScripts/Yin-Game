@@ -1,0 +1,624 @@
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupPassesShop()
+    local StarterGui = game:GetService("StarterGui")
+    local MPS = game:GetService("MarketplaceService")
+    local TS = game:GetService("TweenService")
+    local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+    local OWNERS = { "mousoza", "sephtis_morana" }
+    local PASSES = {
+        { Id = 2026508642, Name = "Yin Yang Colors",
+          Es = "Bordes animados y colores premium en la pestaña Color", En = "Animated borders and premium colors in the Color tab" },
+        { Id = 2025722662, Name = "Yin Yang Studio Logos",
+          Es = "Estudio de logos premium de la interfaz", En = "Premium logo studio for the interface" },
+    }
+    local State = {} -- [Id] = { owned = bool|nil, price = number|nil, icon = string|nil, name = string|nil }
+    local Cards = {} -- [Id] = function() (refresca la tarjeta si el panel está abierto)
+
+    -- ---------- ocultar la bolsa de Roblox ----------
+    -- Verificado en CoreGui.RobloxGui.Modules.TopBar.Components.Presentational.TopBarApp: además de la bolsa del
+    -- menú (Chrome) existe una bolsa SUELTA al lado del menú, creada con la clave "ShopGlobalIcon" (React usa la
+    -- clave como nombre de la instancia). Esa no depende de CoreGuiType: se oculta directo si el ejecutor deja ver CoreGui.
+    local shopIcons = setmetatable({}, { __mode = "k" })
+    local function hideGlobalShopIcon()
+        pcall(function()
+            local coreGui = game:GetService("CoreGui")
+            for _, d in ipairs(coreGui:GetDescendants()) do
+                if d.Name == "ShopGlobalIcon" and d:IsA("GuiObject") and not shopIcons[d] then
+                    shopIcons[d] = true
+                    d.Visible = false
+                    d:GetPropertyChangedSignal("Visible"):Connect(function()
+                        if d.Visible then d.Visible = false end
+                    end)
+                end
+            end
+        end)
+    end
+    local function hideRobloxShop()
+        pcall(function()
+            if StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.ExperienceShop) then
+                StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.ExperienceShop, false)
+            end
+        end)
+        hideGlobalShopIcon()
+    end
+    hideRobloxShop()
+
+    -- ---------- datos de los pases ----------
+    local function isOwnerAccount()
+        local me = string.lower(LocalPlayer.Name)
+        for _, n in ipairs(OWNERS) do
+            if string.lower(n) == me then return true end
+        end
+        return false
+    end
+    local function loadPass(pass)
+        local st = State[pass.Id] or {}
+        State[pass.Id] = st
+        local okInfo, info = pcall(function()
+            return MPS:GetProductInfo(pass.Id, Enum.InfoType.GamePass)
+        end)
+        if okInfo and type(info) == "table" then
+            st.price = tonumber(info.PriceInRobux)
+            st.name = type(info.Name) == "string" and info.Name ~= "" and info.Name or nil
+            if tonumber(info.IconImageAssetId) and tonumber(info.IconImageAssetId) > 0 then
+                st.icon = "rbxassetid://" .. tostring(info.IconImageAssetId)
+            end
+            local creator = info.Creator
+            if type(creator) == "table" and tonumber(creator.CreatorTargetId) == LocalPlayer.UserId then
+                st.owned = true
+            end
+        end
+        if st.owned ~= true then
+            if isOwnerAccount() then
+                st.owned = true
+            else
+                local okOwn, owns = pcall(function()
+                    return MPS:UserOwnsGamePassAsync(LocalPlayer.UserId, pass.Id)
+                end)
+                if okOwn then st.owned = owns == true end
+            end
+        end
+        st.loaded = true
+        if Cards[pass.Id] then pcall(Cards[pass.Id]) end
+    end
+    local function loadAll()
+        for _, pass in ipairs(PASSES) do
+            task.spawn(loadPass, pass)
+        end
+    end
+    pcall(function()
+        MPS.PromptGamePassPurchaseFinished:Connect(function(player, passId, purchased)
+            if player ~= LocalPlayer then return end
+            local st = State[tonumber(passId)]
+            if st then
+                st.buying = false
+                if purchased then st.owned = true end
+                if Cards[tonumber(passId)] then pcall(Cards[tonumber(passId)]) end
+            end
+        end)
+    end)
+
+    -- ---------- panel ----------
+    local Panel = { Gui = nil, Open = false }
+    local function make(class, props, parent)
+        return YYKitMake(class, props, parent)
+    end
+
+    local function closePanel()
+        local W = Panel.Win
+        if not W or W.Closed or not Panel.Open then return end
+        Panel.Open = false
+        W:Destroy() -- animación de salida de la librería (fondo y escala)
+        Cards = {}
+        Panel.Win, Panel.Gui = nil, nil
+    end
+
+    local function openPanel()
+        if Panel.Open then closePanel() return end
+        if Panel.Win then pcall(function() Panel.Win.Gui:Destroy() end) end
+        -- el panel lo arma la librería (YinYang.Kit.Window modal) con el tema activo; acá solo van los pases
+        local K = _G.YinYang and _G.YinYang.Kit
+        if not K or not K.Window then
+            warn("[Pases] La librería UI no tiene el kit de ventanas (actualizala)")
+            return
+        end
+        Panel.Open = true
+        -- ancho adaptable en celulares chicos (16 px de margen a cada lado)
+        local cam = Workspace.CurrentCamera
+        local vw = cam and cam.ViewportSize.X or 400
+        local W = K.Window({Name = "YYPassesPanel", DisplayOrder = 260, IgnoreGuiInset = true, Modal = true, FlatHeader = true,
+            Width = math.clamp(vw - 32, 240, 340), Radius = 20, Pad = 16, Gap = 10, TitleSize = 18,
+            Title = scriptText("Pases Yin Yang", "Yin Yang Passes"),
+            Subtitle = scriptText("Apoyá el script y desbloqueá extras", "Support the script and unlock extras"),
+            OnClose = function() closePanel() return true end})
+        Panel.Win, Panel.Gui = W, W.Gui
+
+        local status = nil
+        local function setStatus(es, en)
+            if status then status.Text = scriptText(es, en) end
+        end
+
+        -- tarjetas
+        for _, pass in ipairs(PASSES) do
+            local I = W:Item({Title = pass.Name, Desc = scriptText(pass.Es, pass.En), Button = "···"})
+
+            local function refresh()
+                if not I.Row.Parent then return end
+                local st = State[pass.Id] or {}
+                if st.name then I.Name.Text = st.name end
+                I.Icon.Image = st.icon or ("rbxthumb://type=GamePass&id=" .. tostring(pass.Id) .. "&w=150&h=150")
+                if st.owned == true then
+                    I:SetButton(scriptText("✓ Tuyo", "✓ Owned"), "muted")
+                elseif st.buying then
+                    I.Button.Text = "···"
+                elseif st.price then
+                    I:SetButton("R$ " .. tostring(st.price), "accent")
+                elseif st.loaded then
+                    I.Button.Text = scriptText("Ver", "View")
+                end
+            end
+            Cards[pass.Id] = refresh
+            refresh()
+
+            I.Button.Activated:Connect(function()
+                local st = State[pass.Id] or {}
+                State[pass.Id] = st
+                if st.owned == true or st.buying then return end
+                st.buying = true
+                refresh()
+                local link = "https://www.roblox.com/game-pass/" .. tostring(pass.Id)
+                local ok = pcall(function() MPS:PromptGamePassPurchase(LocalPlayer, pass.Id) end)
+                if type(setclipboard) == "function" then pcall(setclipboard, link) end
+                if ok then
+                    setStatus("Se abrió la compra de Roblox · el link también quedó copiado", "Roblox purchase opened · link also copied")
+                else
+                    st.buying = false
+                    setStatus("Link copiado: compralo en el navegador", "Link copied: buy it in your browser")
+                end
+                -- por si Roblox no avisa (compra cerrada sin respuesta), se libera el botón
+                task.delay(20, function()
+                    if st.buying then st.buying = false pcall(refresh) end
+                end)
+                refresh()
+            end)
+        end
+
+        status = W:Text("", {Dim = true, Size = 11, Height = 14, Wrap = true, Font = Enum.Font.Gotham, Align = Enum.TextXAlignment.Center})
+        loadAll() -- precios y "Tuyo" siempre frescos al abrir
+    end
+
+    -- ---------- botón de la barra (mismo estilo que Zoom / Cámara / Tabla) ----------
+    local Button = nil
+    local function findTargetParent()
+        local topbar = PlayerGui:FindFirstChild("TopbarStandard")
+        local main = topbar and topbar:FindFirstChild("Main")
+        local holders = main and main:FindFirstChild("Holders")
+        local left = holders and holders:FindFirstChild("Left")
+        if left then return left end
+        -- barra de respaldo que crea el script en celular si Evade no tiene la suya
+        return topbar and topbar:FindFirstChild("Right", true) or nil
+    end
+    local function ownParent()
+        local gui = PlayerGui:FindFirstChild("YYPassesTopbar")
+        if not gui then
+            gui = make("ScreenGui", { Name = "YYPassesTopbar", ResetOnSpawn = false, DisplayOrder = 100,
+                ScreenInsets = Enum.ScreenInsets.TopbarSafeInsets }, PlayerGui)
+            local holder = make("Frame", { Name = "Holder", Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1 }, gui)
+            make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center,
+                SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 12) }, holder)
+        end
+        return gui.Holder
+    end
+
+    local function createButton(parent)
+        -- el botón redondo (bolsa dibujada, YYRing, marca YYTopbar para la pestaña Color) lo da la librería
+        local K = _G.YinYang and _G.YinYang.Kit
+        if not K or not K.TopbarButton then
+            warn("[Pases] La librería UI no tiene el kit de ventanas (actualizala)")
+            return
+        end
+        local b = K.TopbarButton(parent, {Name = "YYPassesButton", LayoutOrder = 996, OnClick = function()
+            local ok, err = pcall(openPanel)
+            if not ok then warn("[Pases] " .. tostring(err)) end
+        end})
+        Button = b
+        if type(getgenv) == "function" and type(getgenv().YYTopbarRebind) == "function" then
+            task.defer(function() pcall(getgenv().YYTopbarRebind) end)
+        end
+    end
+
+    local function ensureButton()
+        if Button and Button.Parent and Button:IsDescendantOf(PlayerGui) then return end
+        local parent = findTargetParent() or ownParent()
+        local stale = parent:FindFirstChild("YYPassesButton")
+        if stale then stale:Destroy() end
+        createButton(parent)
+    end
+
+    -- espera la barra de Evade hasta 20 s (igual que los otros botones); si no aparece, usa una propia
+    local waited = 0
+    while not findTargetParent() and waited < 20 do
+        task.wait(0.5)
+        waited = waited + 0.5
+    end
+    ensureButton()
+    task.spawn(loadAll)
+
+    -- ---------- cerrar el hueco que deja la bolsa oculta (v2) ----------
+    -- La bolsa suelta sigue reservando su lugar aunque esté oculta, y la barra de Evade empieza después.
+    -- Objetivo: que nuestro primer botón empiece donde empezaba la bolsa. Se prueba, en orden, con verificación:
+    --   1) correr la barra de Evade (Holders.Left)  2) correr su contenedor (Holders)
+    --   3) si Evade no deja moverlas: pasar nuestros botones (marcados YYTopbar) a una barra propia ("YYTopbarDock")
+    --      ubicada justo donde estaba la bolsa (la pestaña Color también los busca ahí).
+    local Gap = { Mode = nil, Inst = nil, Base = nil, Shift = nil, Busy = false, Conn = nil, Dock = nil, Tried = {} }
+    local function evadeLeft()
+        local topbar = PlayerGui:FindFirstChild("TopbarStandard")
+        local main = topbar and topbar:FindFirstChild("Main")
+        local holders = main and main:FindFirstChild("Holders")
+        return holders and holders:FindFirstChild("Left") or nil, topbar
+    end
+    local function shopIcon()
+        for icon in pairs(shopIcons) do
+            if icon.Parent and icon.AbsoluteSize.X > 4 then return icon end
+        end
+        return nil
+    end
+    local function setOffset(inst, offset)
+        Gap.Busy = true
+        local pos = inst.Position
+        inst.Position = UDim2.new(pos.X.Scale, offset, pos.Y.Scale, pos.Y.Offset)
+        Gap.Busy = false
+    end
+    local function holdShift(inst)
+        if Gap.Conn then Gap.Conn:Disconnect() Gap.Conn = nil end
+        Gap.Conn = inst:GetPropertyChangedSignal("Position"):Connect(function()
+            if Gap.Busy or Gap.Inst ~= inst then return end
+            Gap.Base = inst.Position.X.Offset -- la movió Evade: nueva base
+            task.defer(function()
+                if Gap.Inst == inst then setOffset(inst, Gap.Base - Gap.Shift) end
+            end)
+        end)
+    end
+    local function tryMove(inst, need)
+        if not inst or Gap.Tried[inst] then return false end
+        Gap.Tried[inst] = true
+        local before = Button.AbsolutePosition.X
+        local base = inst.Position.X.Offset
+        setOffset(inst, base - need)
+        task.wait(0.15)
+        if math.abs((before - Button.AbsolutePosition.X) - need) <= 3 then
+            Gap.Mode, Gap.Inst, Gap.Base, Gap.Shift = "move", inst, base, need
+            holdShift(inst)
+            return true
+        end
+        setOffset(inst, base) -- no se movió: se deja como estaba
+        return false
+    end
+    local function dockButtons(shop)
+        local topbar = PlayerGui:FindFirstChild("TopbarStandard")
+        local inset = game:GetService("GuiService"):GetGuiInset()
+        local screenY = Button.AbsolutePosition.Y + ((topbar and topbar:IsA("ScreenGui") and not topbar.IgnoreGuiInset) and inset.Y or 0)
+        local dock = PlayerGui:FindFirstChild("YYTopbarDock")
+        if not dock then
+            dock = YYKitMake("ScreenGui")
+            dock.Name = "YYTopbarDock"
+            dock.ResetOnSpawn = false
+            dock.IgnoreGuiInset = true
+            dock.DisplayOrder = 100
+            pcall(function() dock.ScreenInsets = Enum.ScreenInsets.None end)
+            dock.Parent = PlayerGui
+            local holder = YYKitMake("Frame")
+            holder.Name = "Holder"
+            holder.BackgroundTransparency = 1
+            holder.Parent = dock
+            local layout = YYKitMake("UIListLayout")
+            layout.FillDirection = Enum.FillDirection.Horizontal
+            layout.VerticalAlignment = Enum.VerticalAlignment.Center
+            layout.SortOrder = Enum.SortOrder.LayoutOrder
+            layout.Padding = UDim.new(0, 12)
+            layout.Parent = holder
+        end
+        local holder = dock.Holder
+        holder.Position = UDim2.fromOffset(shop.AbsolutePosition.X, screenY)
+        holder.Size = UDim2.fromOffset(800, Button.AbsoluteSize.Y)
+        Gap.Mode, Gap.Dock = "dock", dock
+    end
+    local function closeShopGap()
+        if not (Button and Button.Parent) then return end
+        local shop = shopIcon()
+        if not shop then return end
+        if Gap.Mode == "dock" then
+            -- los botones que se recrean en la barra de Evade se vuelven a pasar a la propia
+            local left = evadeLeft()
+            if left and Gap.Dock and Gap.Dock:FindFirstChild("Holder") then
+                for _, child in ipairs(left:GetChildren()) do
+                    if child:IsA("GuiObject") and child:GetAttribute("YYTopbar") then
+                        child.Parent = Gap.Dock.Holder
+                    end
+                end
+            end
+            return
+        end
+        local need = Button.AbsolutePosition.X - shop.AbsolutePosition.X
+        if need <= 3 or need > shop.AbsoluteSize.X * 3 then return end -- ya está bien o la medida no tiene sentido
+        if Gap.Mode == "move" and Gap.Inst and Gap.Inst.Parent then
+            Gap.Shift = Gap.Shift + need
+            setOffset(Gap.Inst, Gap.Base - Gap.Shift)
+            return
+        end
+        local left = evadeLeft()
+        if tryMove(left, need) then return end
+        if tryMove(left and left.Parent, need) then return end
+        dockButtons(shop)
+        closeShopGap()
+    end
+
+    -- vigilante liviano: recrea el botón si la barra se reinicia y mantiene oculta la bolsa de Roblox
+    while true do
+        task.wait(3)
+        pcall(ensureButton)
+        hideRobloxShop()
+        pcall(closeShopGap)
+    end
+end
+task.spawn(function()
+    local ok, err = pcall(setupPassesShop)
+    if not ok then warn("[Pases] Error: " .. tostring(err)) end
+end)
+
+-- ===== HITBOX STUDIO (Extra · primera opción) =====
+-- Script "YinYang_HitboxStudio" integrado: toca un objeto del mapa y le crea una hitbox propia (parte local).
+-- Toggle "Hitbox studio" (primero de la pestaña Extra): al activarlo abre la ventana; al desactivarlo SOLO se oculta la
+-- ventana. Las hitbox ya creadas, el seguimiento de los objetos y la cola de carga siguen funcionando con la ventana
+-- cerrada. La UI es propia (no usa la librería): todo su estilo está dentro de esta función.
+-- "Salir del estudio (quita todo)" sí lo destruye todo y deja el toggle apagado.
+-- Funciones globales (no local) por el limite de 200 registros del chunk principal.
+function YYHitboxStudioCreate(onExit)
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local HttpService = game:GetService("HttpService")
+    local Workspace = game:GetService("Workspace")
+
+    -- si se vuelve a ejecutar, se limpia la instancia anterior
+    if _G.YinYangHitbox and type(_G.YinYangHitbox.Destroy) == "function" then
+        pcall(_G.YinYangHitbox.Destroy)
+    end
+
+    -- ==================== CONFIG ====================
+    local MULT_MIN, MULT_MAX = 1, 10
+    local MAX_SIZE = 2048
+    local MIN_SIZE = 0.05
+    local DEFAULT_COLOR = Color3.fromRGB(0, 170, 255)
+    local DEFAULT_TRANSPARENCY = 0.5
+    local SAVE_PREFIX = "YinYang_Hitbox_"
+
+    -- ==================== ESTADO ====================
+    local State = {
+        Alive = true,
+        Entries = {},
+        Pending = {},
+        Selected = nil,
+        Picking = false,
+        Sync = false,
+        PartToEntry = {},
+        NextId = 1,
+        Conns = {},
+        Folder = nil,
+        Dirty = false,
+        DirtyMap = nil,
+        LoadedMap = nil,
+    }
+    local Hooks = {}
+
+    -- ==================== UTILIDADES ====================
+    local function round(n, step)
+        return math.floor(n / step + 0.5) * step
+    end
+
+    local function num(x, default)
+        if type(x) == "number" and x == x then return x end
+        return default
+    end
+
+    local function v3(t)
+        return Vector3.new(t[1], t[2], t[3])
+    end
+
+    local function mapName()
+        local m = Workspace:FindFirstChild("Map")
+        if m then
+            local n = m:GetAttribute("MapName")
+            if type(n) == "string" and n ~= "" then return n end
+        end
+        return nil
+    end
+
+    local function filePath(name)
+        return SAVE_PREFIX .. (name:gsub("[^%w_%-]", "_")) .. ".json"
+    end
+
+    local function canFiles()
+        return type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+    end
+
+    -- Idioma: usa el mismo scriptText del script (es = español; otro idioma = ingles o lo que traduzca el juego).
+    -- Cada texto traducible se registra en Relabel para volver a traducirse si el usuario cambia de idioma.
+    local Relabel = {}
+    local function applyLang()
+        for _, fn in ipairs(Relabel) do pcall(fn) end
+    end
+    local function refreshLang()
+        -- espera un instante: asi syncScriptLanguage ya actualizo ScriptLanguage antes de volver a traducir
+        task.defer(function()
+            if State.Alive then applyLang() end
+        end)
+    end
+    pcall(function() _G.YinYang:OnLanguageChanged(refreshLang) end)
+
+    local function tr(obj, es, en)
+        obj.Text = scriptText(es, en)
+        Relabel[#Relabel + 1] = function() obj.Text = scriptText(es, en) end
+        return obj
+    end
+
+    local function say(es, en)
+        if Hooks.status then Hooks.status(es, en or es) end
+    end
+
+    -- Autoguardado: se marca "sucio" SOLO por acciones del usuario (nunca por el seguimiento automatico)
+    local function markDirty(e)
+        if not State.Alive then return end
+        State.Dirty = true
+        State.DirtyMap = (e and e.Map) or mapName()
+    end
+
+    -- ==================== RUTA + HUELLA DE UN OBJETO (para guardar/cargar) ====================
+    -- Los nombres se repiten mucho en el mapa, asi que se guarda la ruta con indice de hermano
+    -- y una huella (tamano + posicion) para reconocer el mismo objeto despues.
+    -- v69: también objetos fuera de Workspace.Map (puertas, pads, etc.): ruta desde Workspace con raíz "W"
+    local function buildPath(target)
+        local map = Workspace:FindFirstChild("Map")
+        local base, root = map, nil
+        if not map or not target:IsDescendantOf(map) then
+            if not target:IsDescendantOf(Workspace) then return nil end
+            base, root = Workspace, "W"
+        end
+        local chain = {}
+        local cur = target
+        while cur and cur ~= base do
+            local parent = cur.Parent
+            if not parent then return nil end
+            local idx, count = 0, 0
+            for _, sib in ipairs(parent:GetChildren()) do
+                if sib.Name == cur.Name then
+                    count = count + 1
+                    if sib == cur then idx = count end
+                end
+            end
+            table.insert(chain, 1, { n = cur.Name, i = idx })
+            cur = parent
+        end
+        return chain, root
+    end
+
+    local function fingerprint(target)
+        local s, p = target.Size, target.Position
+        return { size = { s.X, s.Y, s.Z }, pos = { p.X, p.Y, p.Z } }
+    end
+
+    local function resolvePath(path, fp, className, root)
+        local node = (root == "W") and Workspace or Workspace:FindFirstChild("Map")
+        if not node then return nil end
+        for s = 1, #path do
+            local seg = path[s]
+            local cands = {}
+            for _, ch in ipairs(node:GetChildren()) do
+                if ch.Name == seg.n then cands[#cands + 1] = ch end
+            end
+            if #cands == 0 then return nil end
+            if s == #path then
+                if not fp then return nil end
+                -- 1) mismo tamano y misma posicion
+                for _, c in ipairs(cands) do
+                    if c:IsA("BasePart") and (not className or c.ClassName == className)
+                        and (c.Size - v3(fp.size)).Magnitude < 0.05
+                        and (c.Position - v3(fp.pos)).Magnitude < 1 then
+                        return c
+                    end
+                end
+                -- 2) mismo indice y mismo tamano (por si el objeto se movio)
+                local byIndex = cands[seg.i]
+                if byIndex and byIndex:IsA("BasePart") and (not className or byIndex.ClassName == className)
+                    and (byIndex.Size - v3(fp.size)).Magnitude < 0.05 then
+                    return byIndex
+                end
+                return nil
+            else
+                node = cands[seg.i] or cands[1]
+            end
+        end
+        return nil
+    end
+
+    -- ==================== HITBOX (parte local) ====================
+    local function getFolder()
+        local f = State.Folder
+        if f and f.Parent == Workspace then return f end
+        f = Instance.new("Folder")
+        f.Name = "YYHitboxes"
+        f.Parent = Workspace
+        State.Folder = f
+        return f
+    end
+
+    local function applyEntry(e)
+        local t = e.Target
+        if not t or not t.Parent then return end
+        local p = e.Part
+        if not p or not p:IsDescendantOf(Workspace) then
+            if p then State.PartToEntry[p] = nil end
+            p = Instance.new("Part")
+            p.Name = "YYHitbox"
+            p.Anchored = true
+            p.CanTouch = false
+            p.CastShadow = false
+            p.Material = Enum.Material.SmoothPlastic
+            p.TopSurface = Enum.SurfaceType.Smooth
+            p.BottomSurface = Enum.SurfaceType.Smooth
+            e.Part = p
+            State.PartToEntry[p] = e
+            p.Parent = getFolder()
+        end
+        local s = t.Size
+        p.Size = Vector3.new(
+            math.clamp(s.X * e.Mult.X, MIN_SIZE, MAX_SIZE),
+            math.clamp(s.Y * e.Mult.Y, MIN_SIZE, MAX_SIZE),
+            math.clamp(s.Z * e.Mult.Z, MIN_SIZE, MAX_SIZE)
+        )
+        p.CFrame = t.CFrame
+        p.Color = e.Color
+        p.Transparency = e.Transp
+        p.CanCollide = e.Collide
+        e.LastSize = s
+        e.LastCF = t.CFrame
+    end
+
+    local function entryOf(target)
+        for _, e in ipairs(State.Entries) do
+            if e.Target == target then return e end
+        end
+        return nil
+    end
+
+    local function newEntry(target)
+        local e = {
+            Id = State.NextId,
+            Target = target,
+            Name = target.Name,
+            Class = target.ClassName,
+            Mult = Vector3.new(1, 1, 1),
+            Color = DEFAULT_COLOR,
+            Transp = DEFAULT_TRANSPARENCY,
+            Collide = true,
+            Fp = fingerprint(target),
+            Map = mapName(),
+        }
+        e.Path, e.Root = buildPath(target)
+        State.NextId = State.NextId + 1
+        table.insert(State.Entries, e)
+        applyEntry(e)
+        return e
+    end
+
+    local function entryToRecord(e)
+        return {
+            map = e.Map,
+            path = e.Path,
+            root = e.Root,
+            fp = e.Fp,
+            class = e.Class,
+            name = e.Name,
+            mult = { e.Mult.X, e.Mult.Y, e.Mult.Z },
+            color = {
+                math.floor(e.Color.R * 255 + 0.5),

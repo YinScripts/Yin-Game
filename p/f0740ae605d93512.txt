@@ -1,0 +1,535 @@
+        local H = K.Hud({ Name = "YYYinIA", DisplayOrder = 80, Buttons = { { Key = "pause", Text = "", Width = 60 }, { Key = "other", Text = scriptText("Otro", "Next"), Width = 52 } } })
+        local title, sub, pause, other = H.Title, H.Subtitle, H.Buttons.pause, H.Buttons.other
+        pause.Activated:Connect(function() IA.Paused = not IA.Paused end)
+        other.Activated:Connect(function()
+            IA.FollowKey = nil -- el próximo ciclo elige otro jugador
+            IA.Trail = {}
+        end)
+        local lastInfo = nil
+        IA.Hud = {
+            Gui = H.Gui,
+            Update = function()
+                local info = MODE_TEXT[IA.Mode] or MODE_TEXT.idle
+                local text = scriptText(info[1], info[2])
+                if IA.Paused then text, info = scriptText("Pausada", "Paused"), MODE_TEXT.idle end
+                if os.clock() < IA.ManualUntil then text = scriptText("Control manual", "Manual control") end
+                title.Text = "YIN IA  ·  " .. text
+                local extra = IA.Detail ~= "" and (IA.Detail .. "  ·  ") or ""
+                sub.Text = extra .. string.format("%d vel", math.floor(IA.Speed)) .. (IA.CamBlocked and scriptText("  ·  cámara fija", "  ·  camera locked") or "")
+                pause.Text = IA.Paused and scriptText("Seguir", "Resume") or scriptText("Pausa", "Pause")
+                other.Visible = IA.Follow
+                if lastInfo ~= info then
+                    lastInfo = info
+                    H:SetDot(info[3])
+                end
+            end,
+        }
+    end
+
+    -- ---------- encendido ----------
+    local loops = {}
+    local function stop()
+        pcall(setBoost, false)
+        IA.On = false
+        IA.MoveWorld, IA.Target, IA.Path, IA.Heading, IA.Mode = nil, nil, nil, nil, "idle"
+        for _, c in ipairs(loops) do pcall(function() c:Disconnect() end) end
+        loops = {}
+        pcall(function() RunService:UnbindFromRenderStep("YYYinIACamera") end)
+        if IA.PathFolder then IA.PathFolder:ClearAllChildren() end
+        if IA.Hud then pcall(function() IA.Hud.Gui:Destroy() end) IA.Hud = nil end
+    end
+    local function start()
+        if not hookControl() then warn("[Yin IA] No se pudo enganchar ControlModule:GetMoveVector") return false end
+        if not hookMovement() then warn("[Yin IA] No se pudo enganchar Movement.Update (saltos)") end
+        IA.On, IA.Paused, IA.CamBlocked, IA.CamWin, IA.Turn = true, false, false, nil, {}
+        pcall(buildHud)
+        log("encendida · Spherecast " .. (sphereOk == false and "no (usa rayos)" or "sí/por probar") .. " · CameraService " .. (IA.CameraService and "OK" or "NO"))
+        local acc, pathAcc = 0, 0
+        loops[#loops + 1] = RunService.Heartbeat:Connect(function(dt)
+            acc, pathAcc = acc + dt, pathAcc + dt
+            if acc >= 0.12 then
+                acc = 0
+                local ok, err = pcall(think)
+                if not ok then IA.Detail = "error: " .. tostring(err) log("ERROR think: " .. tostring(err)) end
+                if IA.Hud then pcall(IA.Hud.Update) end
+            end
+            local okD, errD = pcall(drive, dt)
+            if not okD then log("ERROR drive: " .. tostring(errD)) end
+            if pathAcc >= 0.3 then pathAcc = 0 pcall(drawPath) end
+        end)
+        pcall(function()
+            RunService:BindToRenderStep("YYYinIACamera", Enum.RenderPriority.Camera.Value + 1, function(dt)
+                local ok, err = pcall(cameraStep, dt)
+                if not ok then IA.CamBlocked = true log("ERROR cámara: " .. tostring(err)) end
+            end)
+        end)
+        loops[#loops + 1] = LocalPlayer.CharacterAdded:Connect(function()
+            IA.Target, IA.Path, IA.Heading, IA.SteerDir, IA.Movement = nil, nil, nil, nil, nil
+        end)
+        return true
+    end
+
+    YYSectionHeader(TabExtra, 7.50, "YIN IA", "YIN AI")
+    YYPlace(TabExtra, 7.51)
+    if isSolara then
+        TabExtra:CreateLabel("Yin IA: no disponible en Solara", "Yin AI: not available on Solara", 11)
+    end
+    IA.Toggle = TabExtra:CreateFloatingToggle("Yin IA", "Yin AI", false, function(enabled)
+        if enabled then
+            if isSolara or not start() then
+                stop()
+                task.defer(function() if IA.Toggle and IA.Toggle.SetValue then IA.Toggle.SetValue(false) end end)
+            end
+        else
+            stop()
+        end
+    end)
+    YYSliderNames["AI Danger"] = "Distancia peligro"
+    YYSliderNames["AI Revive Range"] = "Rango revivir"
+    YYSliderNames["AI Copy Delay"] = "Retraso imitar (s)"
+    YYPlace(TabExtra, 7.57)
+    TabExtra:CreateSlider("AI Danger", 20, 90, 42, function(v) IA.Danger = math.clamp(tonumber(v) or 42, 20, 90) end)
+    TabExtra:CreateSlider("AI Revive Range", 30, 250, 120, function(v) IA.ReviveRange = math.clamp(tonumber(v) or 120, 30, 250) end)
+    TabExtra:CreateSlider("AI Copy Delay", 1, 20, 4, function(v) IA.FollowDelay = math.clamp(tonumber(v) or 4, 1, 20) end)
+    YYSliderNames["AI Boost"] = "Velocidad extra IA"
+    TabExtra:CreateSlider("AI Boost", 1, 2, 1.35, function(v)
+        IA.Boost = math.clamp(tonumber(v) or 1.35, 1, 2)
+        if IA.Boosting == true then Config.SpeedMultiplierValue = IA.Boost end
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupYinIA)
+
+-- ===== GRABADOR DE MOVIMIENTO (v50) =====
+-- Graba lo que hacés (camino, cámara, saltos, agacharse/slide y la tecla de interactuar) y lo repite moviendo al
+-- personaje con los mismos controles que usa Yin IA (verificado en el código de Evade):
+--   * Movimiento: PlayerModule.ControlModule:GetMoveVector() (Evade lo pasa al mundo con CameraService:GetCFrame()).
+--     En el piso se sigue el camino grabado corrigiendo el rumbo; en el aire se repite la tecla grabada con la cámara
+--     grabada (air-strafe real de Evade).
+--   * Cámara: CameraService.CameraCFrame (la que lee Evade) + la cámara visible, igual que Yin IA.
+--   * Salto: Movement:JumpReact() al apretar y Movement.JumpHeldDown = false al soltar (lo mismo que hace
+--     InputService con el botón de salto). Se graba leyendo Movement.JumpHeldDown.
+--   * Agacharse / slide: Movement:KeyUsed({ Key = "Crouching", Down }) -> DataRegistry "CrouchKey". Se graba
+--     leyendo "CrouchKey".
+--   * Interactuar (revivir, puertas, escaleras): InteractionService:KeyUsed({ Keybind = "Interact", Down }).
+-- Respeta los tiempos grabados; si te quedás atrás (choque, empujón) el reloj espera a que alcances el camino.
+-- Las grabaciones duran solo la sesión. Si al darle Play estás lejos del inicio, primero camina hasta ahí.
+function setupMoveRecorder()
+    -- v52: usa los mismos módulos que Yin IA (ControlModule, Movement, CameraService, InteractionService). En Solara
+    -- require() crea copias y rompe el personaje al reaparecer, así que ahí queda desactivado (igual que Yin IA).
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    if isSolara then
+        YYSectionHeader(TabExtra, 7.70, "GRABADOR DE MOVIMIENTO", "MOVEMENT RECORDER")
+        YYPlace(TabExtra, 7.71)
+        TabExtra:CreateLabel("Grabador: no disponible en Solara", "Recorder: not available on Solara", 11)
+        TabExtra:CreateDivider()
+        return
+    end
+    local PathfindingService = game:GetService("PathfindingService")
+    local R = {
+        Recording = false, Playing = false, Mode = "idle", Loop = false, List = {}, Count = 0,
+        Cur = nil, Clock = 0, Idx = 1, EvIdx = 1, Behind = 0, MoveWorld = nil, MoveLocal = nil, Heading = nil,
+        LastInput = Vector3.zero, Movement = nil, CS = nil, IS = nil, Injecting = false, Gen = 0,
+        CtlHooked = false, MoveHooked = false, ISHooked = false, OrigGetMove = nil,
+        Toggle = nil, ListFrame = nil, Status = nil, Conn = nil, RecConn = nil,
+        HeldJump = false, HeldCrouch = false,
+    }
+    local SAMPLE_DT = 1 / 30
+    local MAX_SECONDS = 15 * 60
+
+    local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+    local function parts()
+        local char = LocalPlayer.Character
+        return char, char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
+    end
+    local function notify(es, en)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = scriptText("Grabador", "Recorder"), Text = scriptText(es, en), Duration = 4 })
+        end)
+    end
+    local function setStatus(es, en)
+        local l = R.Status
+        if not l then return end
+        pcall(function()
+            l:SetAttribute("TextSpanish", es)
+            l:SetAttribute("TextEnglish", en)
+            l.Text = scriptText(es, en)
+        end)
+    end
+    local function fmtTime(sec)
+        sec = math.floor(sec + 0.5)
+        return ("%d:%02d"):format(math.floor(sec / 60), sec % 60)
+    end
+    local function camCF()
+        local cs = R.CS
+        if cs then
+            local ok, cf = pcall(function() return cs:GetCFrame() end)
+            if ok and typeof(cf) == "CFrame" then return cf end
+            if typeof(cs.CameraCFrame) == "CFrame" then return cs.CameraCFrame end
+        end
+        return workspace.CurrentCamera and workspace.CurrentCamera.CFrame or CFrame.new()
+    end
+    local function grounded(root)
+        local char = LocalPlayer.Character
+        local attr = char and char:GetAttribute("Grounded")
+        if attr ~= nil then return attr == true end
+        local m = R.Movement
+        if m and m.DataRegistry then
+            local ok, v = pcall(function() return m.DataRegistry:Get("Grounded") end)
+            if ok and v ~= nil then return v == true end
+        end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { char }
+        return workspace:Raycast(root.Position, Vector3.new(0, -4, 0), params) ~= nil
+    end
+    local function crouchKey()
+        local m = R.Movement
+        if not (m and m.DataRegistry) then return false end
+        local ok, v = pcall(function() return m.DataRegistry:Get("CrouchKey") end)
+        return ok and v == true
+    end
+
+    -- ---------- hooks (encadenados: conviven con los de Yin IA) ----------
+    local function hookAll()
+        if not R.CtlHooked then
+            local ok, ctl = pcall(function()
+                return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule"))
+            end)
+            if ok and type(ctl) == "table" and type(ctl.GetMoveVector) == "function" then
+                R.OrigGetMove = ctl.GetMoveVector
+                R.CtlHooked = pcall(function()
+                    ctl.GetMoveVector = function(self, ...)
+                        local real = R.OrigGetMove(self, ...)
+                        if typeof(real) == "Vector3" then R.LastInput = real end
+                        if R.Mode == "idle" then return real end
+                        -- tocaste los controles: se corta la reproducción y manejás vos
+                        if typeof(real) == "Vector3" and real.Magnitude > 0.35 then
+                            R.Gen = R.Gen + 1
+                            R.Mode = "idle"
+                            task.defer(function()
+                                R.StopPlayback(true)
+                                notify("Reproducción detenida: tocaste los controles", "Playback stopped: you used the controls")
+                            end)
+                            return real
+                        end
+                        if R.MoveLocal then return R.MoveLocal end
+                        if R.MoveWorld then return camCF():VectorToObjectSpace(R.MoveWorld) end
+                        return Vector3.zero
+                    end
+                end)
+            end
+        end
+        if not R.MoveHooked then
+            local ok, Movement = pcall(function() return require(ReplicatedStorage.Objects.Game.Character.Client.Movement) end)
+            if ok and type(Movement) == "table" and type(Movement.Update) == "function" then
+                local old = Movement.Update
+                R.MoveHooked = pcall(function()
+                    Movement.Update = function(self, ...)
+                        old(self, ...)
+                        if self.Character and self.Character == LocalPlayer.Character then R.Movement = self end
+                    end
+                end)
+            end
+        end
+        if not R.CS then pcall(function() R.CS = require(ReplicatedStorage.Services.Client.CameraService) end) end
+        if not R.ISHooked then
+            local ok, IS = pcall(function() return require(ReplicatedStorage.Services.Asset.InteractionService) end)
+            if ok and type(IS) == "table" and type(IS.KeyUsed) == "function" then
+                R.IS = IS
+                local old = IS.KeyUsed
+                R.ISHooked = pcall(function()
+                    IS.KeyUsed = function(self, info, ...)
+                        if R.Recording and not R.Injecting and type(info) == "table" and info.Keybind == "Interact" and R.Cur then
+                            local ev = R.Cur.ev
+                            ev[#ev + 1] = { t = os.clock() - R.Cur.t0, k = "i", d = info.Down ~= false }
+                        end
+                        return old(self, info, ...)
+                    end
+                end)
+            end
+        end
+        return R.CtlHooked
+    end
+
+    -- ---------- grabar ----------
+    local function startRecording()
+        local _, root = parts()
+        if not root then notify("No hay personaje para grabar", "No character to record") return false end
+        if R.Playing then R.StopPlayback(false) end
+        R.Count = R.Count + 1
+        R.Cur = { name = "Grabación " .. R.Count, nameEn = "Recording " .. R.Count, s = {}, ev = {}, t0 = os.clock(), dist = 0 }
+        R.Recording = true
+        R.HeldJump = R.Movement and R.Movement.JumpHeldDown == true or false
+        R.HeldCrouch = crouchKey()
+        local lastSample = -1
+        local lastPos = root.Position
+        local char0 = LocalPlayer.Character
+        R.RecConn = RunService.Heartbeat:Connect(function()
+            local char, rootNow = parts()
+            if not R.Recording or not rootNow or char ~= char0 then
+                if R.Recording then R.StopRecording() end
+                return
+            end
+            local rec = R.Cur
+            local t = os.clock() - rec.t0
+            if t > MAX_SECONDS then R.StopRecording() return end
+            -- eventos: salto y agacharse (cada frame, para no perder toques cortos)
+            local m = R.Movement
+            local jump = m and m.JumpHeldDown == true or false
+            if jump ~= R.HeldJump then
+                R.HeldJump = jump
+                rec.ev[#rec.ev + 1] = { t = t, k = "j", d = jump }
+            end
+            local crouch = crouchKey()
+            if crouch ~= R.HeldCrouch then
+                R.HeldCrouch = crouch
+                rec.ev[#rec.ev + 1] = { t = t, k = "c", d = crouch }
+            end
+            if t - lastSample >= SAMPLE_DT then
+                lastSample = t
+                local p = rootNow.Position
+                rec.dist = rec.dist + flat(p - lastPos).Magnitude
+                lastPos = p
+                rec.s[#rec.s + 1] = { t = t, p = p, lk = camCF().LookVector, mv = R.LastInput, g = grounded(rootNow) }
+            end
+            setStatus(("● Grabando %s"):format(fmtTime(t)), ("● Recording %s"):format(fmtTime(t)))
+        end)
+        setStatus("● Grabando 0:00", "● Recording 0:00")
+        return true
+    end
+    function R.StopRecording()
+        if not R.Recording then return end
+        R.Recording = false
+        if R.RecConn then R.RecConn:Disconnect() R.RecConn = nil end
+        local rec = R.Cur
+        R.Cur = nil
+        if R.Toggle and R.Toggle.SetValue then task.defer(function() pcall(R.Toggle.SetValue, false) end) end
+        if not rec or #rec.s < 15 then
+            R.Count = math.max(R.Count - 1, 0)
+            setStatus("Grabación muy corta: descartada", "Recording too short: discarded")
+            return
+        end
+        rec.len = rec.s[#rec.s].t
+        table.insert(R.List, rec)
+        setStatus(("Guardada: %s (%s) · tocá ▶ abajo para reproducir"):format(rec.name, fmtTime(rec.len)),
+            ("Saved: %s (%s) · tap ▶ below to play"):format(rec.nameEn, fmtTime(rec.len)))
+        notify(("%s guardada: tocá ▶ en la lista (Extra → Grabador)"):format(rec.name), ("%s saved: tap ▶ in the list (Extra → Recorder)"):format(rec.nameEn))
+        R.Render()
+    end
+
+    -- ---------- reproducir ----------
+    local function sampleAt(rec, t)
+        local s = rec.s
+        local i = R.Idx
+        if i > #s or s[i].t > t then i = 1 end
+        while s[i + 1] and s[i + 1].t <= t do i = i + 1 end
+        R.Idx = i
+        local a, b = s[i], s[i + 1]
+        if not b then return a.p, a.lk, a.mv, a.g end
+        local f = math.clamp((t - a.t) / math.max(b.t - a.t, 1e-3), 0, 1)
+        return a.p:Lerp(b.p, f), a.lk:Lerp(b.lk, f), (f < 0.5 and a.mv or b.mv), (f < 0.5 and a.g or b.g)
+    end
+    local function aimCamera(look, dt, smooth)
+        local cs, cam = R.CS, workspace.CurrentCamera
+        if not cam or typeof(look) ~= "Vector3" or look.Magnitude < 0.05 then return end
+        look = look.Unit
+        local base = (cs and typeof(cs.CameraCFrame) == "CFrame") and cs.CameraCFrame or cam.CFrame
+        local cur = base.LookVector
+        local fc, fl = flat(cur), flat(look)
+        if fc.Magnitude < 0.05 or fl.Magnitude < 0.05 then return end
+        fc, fl = fc.Unit, fl.Unit
+        local yaw = math.atan2(fc:Cross(fl).Y, fc:Dot(fl))
+        local pitch = math.asin(math.clamp(look.Y, -0.99, 0.99)) - math.asin(math.clamp(cur.Y, -0.99, 0.99))
+        if smooth then
+            yaw = math.clamp(yaw * 4.5, -5, 5) * dt
+            pitch = 0
+        end
+        local _, root = parts()
+        local focus = (cs and typeof(cs.CameraFocus) == "CFrame") and cs.CameraFocus.Position
+            or (root and root.Position + Vector3.new(0, 1.5, 0)) or base.Position
+        local right = base.RightVector
+        local rot = CFrame.new(focus) * CFrame.Angles(0, yaw, 0) * CFrame.fromAxisAngle(right, pitch) * CFrame.new(-focus)
+        if cs and typeof(cs.CameraCFrame) == "CFrame" then cs.CameraCFrame = rot * cs.CameraCFrame end
+        cam.CFrame = rot * cam.CFrame
+    end
+    local function inject(k, down)
+        local m = R.Movement
+        if k == "j" then
+            if not m then return end
+            if down then
+                task.spawn(function() pcall(function() m:JumpReact() end) end)
+            else
+                m.JumpHeldDown = false
+            end
+            R.HeldJump = down
+        elseif k == "c" then
+            if not m then return end
+            pcall(function() m:KeyUsed({ Key = "Crouching", Keybind = "Crouching", Down = down }) end)
+            R.HeldCrouch = down
+        elseif k == "i" then
+            local IS = R.IS
+            if not IS then return end
+            R.Injecting = true
+            pcall(function() IS:KeyUsed({ Keybind = "Interact", Key = "Interact", Down = down }) end)
+            R.Injecting = false
+        end
+    end
+    local function releaseAll()
+        if R.HeldJump then inject("j", false) end
+        if R.HeldCrouch then inject("c", false) end
+        R.HeldJump, R.HeldCrouch = false, false
+    end
+    function R.StopPlayback(silent)
+        R.Gen = R.Gen + 1
+        local was = R.Playing
+        R.Playing, R.Mode = false, "idle"
+        R.MoveWorld, R.MoveLocal = nil, nil
+        if R.Conn then R.Conn:Disconnect() R.Conn = nil end
+        if R.Done then pcall(function() R.Done:Fire() end) end -- despierta a la reproducción que esperaba
+        releaseAll()
+        if was then
+            if not silent then setStatus("Reproducción detenida", "Playback stopped") end
+            R.Render()
+        end
+    end
+
+    -- caminar hasta un punto (Pathfinding; si falla, en línea recta). Devuelve true al llegar.
+    local function walkTo(target, gen)
+        local _, root = parts()
+        if not root then return false end
+        local points = { target }
+        pcall(function()
+            local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 6 })
+            path:ComputeAsync(root.Position, target)
+            if path.Status == Enum.PathStatus.Success then
+                points = {}
+                for _, w in ipairs(path:GetWaypoints()) do
+                    points[#points + 1] = { p = w.Position, jump = w.Action == Enum.PathWaypointAction.Jump }
+                end
+            end
+        end)
+        R.Mode = "walk"
+        local i, t0, lastProgress, best = 1, os.clock(), os.clock(), math.huge
+        while gen == R.Gen and R.Mode == "walk" do
+            local dt = RunService.Heartbeat:Wait()
+            local _, r = parts()
+            if not r then return false end
+            local pos = r.Position
+            if flat(target - pos).Magnitude < 3 and math.abs(target.Y - pos.Y) < 6 then return true end
+            local wp = points[i]
+            local wpPos = typeof(wp) == "Vector3" and wp or wp.p
+            local d = flat(wpPos - pos)
+            if d.Magnitude < 2.5 and points[i + 1] then
+                i = i + 1
+                if type(points[i]) == "table" and points[i].jump and R.Movement then pcall(function() R.Movement:AttemptJump() end) end
+            elseif d.Magnitude > 0.1 then
+                R.MoveWorld = d.Unit
+                R.Heading = d.Unit
+                aimCamera(d.Unit, dt, true)
+            end
+            local remaining = flat(target - pos).Magnitude
+            if remaining < best - 1 then best, lastProgress = remaining, os.clock() end
+            if os.clock() - lastProgress > 6 or os.clock() - t0 > 45 then return false end
+        end
+        return false
+    end
+
+    local function playOnce(rec, gen)
+        local _, root = parts()
+        if not root then return "dead" end
+        local s = rec.s
+        if flat(s[1].p - root.Position).Magnitude > 5 or math.abs(s[1].p.Y - root.Position.Y) > 8 then
+            setStatus(("Yendo al inicio de %s..."):format(rec.name), ("Walking to the start of %s..."):format(rec.nameEn))
+            if not walkTo(s[1].p, gen) then return gen == R.Gen and "far" or "stop" end
+        end
+        if gen ~= R.Gen then return "stop" end
+        R.MoveWorld = nil
+        R.Mode = "play"
+        R.Clock, R.Idx, R.EvIdx, R.Behind = 0, 1, 1, 0
+        -- la cámara arranca mirando como en la grabación
+        aimCamera(s[1].lk, 0, false)
+        local finished = nil
+        local done = Instance.new("BindableEvent")
+        R.Done = done
+        R.Conn = RunService.Heartbeat:Connect(function(dt)
+            if gen ~= R.Gen then return end
+            local _, r, hum = parts()
+            if not r or (hum and hum.Health <= 0) then finished = "dead" done:Fire() return end
+            local pos = r.Position
+            local target = sampleAt(rec, R.Clock)
+            local err = flat(target - pos).Magnitude
+            -- reloj: a tiempo real; si te quedaste atrás, espera a que alcances el camino
+            local speed = err < 4 and 1 or (err < 10 and 0.5 or 0)
+            if speed == 0 then
+                R.Behind = R.Behind + dt
+                if R.Behind > 6 then finished = "lost" done:Fire() return end
+            else
+                R.Behind = 0
+            end
+            R.Clock = math.min(R.Clock + dt * speed, rec.len)
+            local p, lk, mv, g = sampleAt(rec, R.Clock)
+            -- eventos (saltos, agacharse, interactuar) en su momento exacto
+            local ev = rec.ev
+            while ev[R.EvIdx] and ev[R.EvIdx].t <= R.Clock do
+                local e = ev[R.EvIdx]
+                inject(e.k, e.d)
+                R.EvIdx = R.EvIdx + 1
+            end
+            aimCamera(lk, dt, false)
+            if g and grounded(r) then
+                -- en el piso: seguir el camino grabado un poco más adelante
+                local ahead = sampleAt(rec, math.min(R.Clock + 0.25, rec.len))
+                local want = flat(ahead - pos)
+                R.MoveLocal = nil
+                if want.Magnitude < 0.4 and (typeof(mv) ~= "Vector3" or mv.Magnitude < 0.1) then
+                    R.MoveWorld = Vector3.zero
+                else
+                    R.MoveWorld = want.Magnitude > 0.05 and want.Unit or Vector3.zero
+                end
+            else
+                -- en el aire: la tecla grabada con la cámara grabada (air-strafe de Evade)
+                R.MoveWorld = nil
+                R.MoveLocal = typeof(mv) == "Vector3" and mv or Vector3.zero
+            end
+            if R.Clock >= rec.len then finished = "ok" done:Fire() end
+            setStatus(("▶ %s  %s / %s"):format(rec.name, fmtTime(R.Clock), fmtTime(rec.len)),
+                ("▶ %s  %s / %s"):format(rec.nameEn, fmtTime(R.Clock), fmtTime(rec.len)))
+        end)
+        while not finished and gen == R.Gen do done.Event:Wait() end
+        if R.Done == done then R.Done = nil end
+        done:Destroy()
+        if R.Conn then R.Conn:Disconnect() R.Conn = nil end
+        R.MoveWorld, R.MoveLocal = nil, nil
+        releaseAll()
+        return finished or "stop"
+    end
+
+    function R.Play(rec)
+        if R.Recording then R.StopRecording() end
+        R.StopPlayback(true)
+        if not hookAll() then
+            notify("No disponible en este executor (no se pudo enganchar el control)", "Not available on this executor (control hook failed)")
+            return
+        end
+        R.Gen = R.Gen + 1
+        local gen = R.Gen
+        R.Playing = true
+        R.Cur = nil
+        R.PlayingRec = rec
+        R.Render()
+        task.spawn(function()
+            local result
+            repeat
+                result = playOnce(rec, gen)
+            until result ~= "ok" or not R.Loop or gen ~= R.Gen
+            if gen ~= R.Gen then return end
+            R.Playing, R.Mode, R.PlayingRec = false, "idle", nil
+            local msg = ({
+                ok = { "Reproducción terminada", "Playback finished" },

@@ -1,0 +1,585 @@
+            SesTime = sesTime, SesXP = sesXP, SesTokens = sesTokens, SesPoints = sesPoints, SesWins = sesWins,
+        }
+    end
+
+    -- valores con "+N" verde cuando suben
+    local function setTile(key, value, text)
+        local t = Card and Card.Tiles[key]
+        if not t then return end
+        t.value.Text = text or short(value)
+        if t.last and value > t.last and key ~= "ToLevel" then
+            t.pop.Text = "+" .. short(value - t.last)
+            t.pop.TextTransparency = 0
+            TweenService:Create(t.pop, TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 1 }):Play()
+        end
+        t.last = value
+    end
+    local function updateAccount()
+        if not Card then return end
+        setTile("Tokens", currency("Tokens"))
+        setTile("Points", currency("Points"))
+        setTile("Tickets", tonumber(call("useEvent", "Balance")) or 0)
+        setTile("Survivals", counter("Survivals"))
+        setTile("Streak", counter("Streak"))
+    end
+    local function updateLevel()
+        if not Card then return end
+        local level = tonumber(call("useProgression", "Level")) or 1
+        local xp = tonumber(call("useProgression", "XP")) or 0
+        local req = tonumber(call("useProgression", "RequiredXP", level)) or math.max(level * 100, 1)
+        local progress = math.clamp(tonumber(call("useProgression", "Progress")) or (xp / math.max(req, 1)), 0, 1)
+        -- XP ganada en la sesión (cuenta también las subidas de nivel)
+        if session then
+            if session.lvl and session.xp then
+                if level == session.lvl then
+                    session.xpGained = session.xpGained + math.max(0, xp - session.xp)
+                elseif level > session.lvl then
+                    session.xpGained = session.xpGained + math.max(0, (session.req or 0) - session.xp) + xp
+                end
+            end
+            session.lvl, session.xp, session.req = level, xp, req
+        end
+        Card.Level.Text = scriptText("NV ", "LV ") .. level
+        Card.XPLeft.Text = "XP " .. fmt(xp) .. " / " .. fmt(req)
+        Card.XPRight.Text = math.floor(progress * 100) .. "%"
+        TweenService:Create(Card.Fill, TweenInfo.new(0.4, Enum.EasingStyle.Quad), { Size = UDim2.fromScale(progress, 1) }):Play()
+        setTile("ToLevel", math.max(req - xp, 0), short(math.max(req - xp, 0)) .. " XP")
+    end
+    local STATES = {
+        run = { "Corriendo", "Running", Color3.fromRGB(110, 170, 255) },
+        idle = { "Quieto", "Idle", Color3.fromRGB(160, 160, 170) },
+        air = { "En el aire", "In the air", Color3.fromRGB(180, 140, 255) },
+        downed = { "Derribado", "Downed", Color3.fromRGB(255, 85, 85) },
+        carried = { "Te llevan", "Being carried", Color3.fromRGB(70, 70, 80) },
+        carrying = { "Cargando", "Carrying", Color3.fromRGB(80, 230, 130) },
+        none = { "Sin personaje", "No character", Color3.fromRGB(120, 120, 130) },
+    }
+    local function updateLive()
+        if not Card then return end
+        local mine, bots = localChar()
+        local stateKey, speed, item = "none", 0, nil
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if mine then
+            local okS, st = pcall(function() return mine.State and mine.State.State end)
+            local reg = mine.DataRegistry
+            local function get(k)
+                if not reg then return nil end
+                local ok, v = pcall(function() return reg:Get(k) end)
+                return ok and v or nil
+            end
+            speed = tonumber(get("Speed")) or (root and Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude) or 0
+            item = get("EquippedName")
+            local carrying = get("Carrying")
+            if okS and st == "Downed" then stateKey = "downed"
+            elseif okS and st == "Carried" then stateKey = "carried"
+            elseif carrying ~= nil and carrying ~= false and carrying ~= 0 then stateKey = "carrying"
+            elseif char and char:GetAttribute("Grounded") == false then stateKey = "air"
+            elseif speed > 1 then stateKey = "run"
+            else stateKey = "idle" end
+        end
+        local s = STATES[stateKey]
+        Card.StateChip.Text = scriptText(s[1], s[2])
+        Card.StateChip.TextColor3 = s[3]:Lerp(Color3.new(1, 1, 1), 0.35)
+        Card.StateStroke.Color = s[3]
+        Card.Speed.Text = string.format("%d", math.floor(speed + 0.5)) .. scriptText(" vel", " spd")
+        Card.SpeedFill.Size = UDim2.fromScale(math.clamp(speed / 80, 0, 1), 1)
+        Card.Item.Text = mine and pretty(item) or "-"
+        local best, bestDist = nil, math.huge
+        if root then
+            for _, b in ipairs(bots) do
+                local d = (b.PrimaryPart.Position - root.Position).Magnitude
+                if d < bestDist then best, bestDist = b, d end
+            end
+        end
+        if best then
+            local name = (best.Model and best.Model.Name) or "Bot"
+            Card.Bot.Text = string.format("%s · %d m", name, math.floor(bestDist))
+            Card.Bot.TextColor3 = bestDist < 30 and Color3.fromRGB(255, 90, 90) or (bestDist < 70 and Color3.fromRGB(255, 200, 90) or Color3.fromRGB(120, 230, 140))
+        else
+            Card.Bot.Text = scriptText("Ninguno", "None")
+            Card.Bot.TextColor3 = Color3.fromRGB(120, 230, 140)
+        end
+    end
+    local function updateSession()
+        if not Card or not session then return end
+        local mins = math.max((os.clock() - session.t0) / 60, 1 / 60)
+        local secs = math.floor(os.clock() - session.t0)
+        Card.SesTime.Text = string.format("%d:%02d", math.floor(secs / 60), secs % 60)
+        local tokens = currency("Tokens") - session.tokens
+        local points = currency("Points") - session.points
+        local wins = counter("Survivals") - session.wins
+        Card.SesXP.Text = string.format("+%s  ·  %s/min", short(session.xpGained), short(session.xpGained / mins))
+        Card.SesTokens.Text = string.format("%s%s  ·  %s/min", tokens >= 0 and "+" or "", short(tokens), short(tokens / mins))
+        Card.SesPoints.Text = string.format("%s%s  ·  %s/min", points >= 0 and "+" or "", short(points), short(points / mins))
+        Card.SesWins.Text = (wins >= 0 and "+" or "") .. short(wins)
+    end
+
+    local function enable()
+        local ok, err = pcall(function()
+            local folder = ReplicatedStorage.Client.Services.UserData
+            for _, name in ipairs({ "useCurrency", "useProgression", "useEvent", "useCounters" }) do
+                local okH, h = pcall(function() return require(folder:FindFirstChild((string.gsub(name, "^use", "")))) end)
+                hooks[name] = okH and h or nil
+            end
+        end)
+        if not ok or not hooks.useCurrency or not hooks.useProgression then
+            warn("[Ver stats] No se pudieron cargar los datos del juego: " .. tostring(err))
+            return
+        end
+        destroyCard()
+        buildCard()
+        session = { t0 = os.clock(), tokens = currency("Tokens"), points = currency("Points"), wins = counter("Survivals"), xpGained = 0 }
+        for name, fn in pairs({ useCurrency = updateAccount, useEvent = updateAccount, useCounters = updateAccount, useProgression = updateLevel }) do
+            local h = hooks[name]
+            if h and type(h.Observe) == "function" then
+                local okO, disconnect = pcall(h.Observe, function() pcall(fn) end)
+                if okO and type(disconnect) == "function" then observers[#observers + 1] = disconnect end
+            end
+        end
+        local acc, accS = 0, 0
+        local conn = RunService.Heartbeat:Connect(function(dt)
+            acc, accS = acc + dt, accS + dt
+            if acc >= 0.2 then acc = 0 pcall(updateLive) end
+            if accS >= 1 then accS = 0 pcall(updateSession) end
+        end)
+        observers[#observers + 1] = function() conn:Disconnect() end
+        pcall(updateAccount)
+        pcall(updateLevel)
+        pcall(updateLive)
+        pcall(updateSession)
+    end
+
+    TabExtra:CreateFloatingToggle("Ver stats", "Show Stats", false, function(state)
+        if state then enable() else destroyCard() session = nil end
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupStatsCard)
+
+-- orden visual: asigna lo que quede creado y repasa por si algo se crea un poco después
+for _, yyTab in ipairs({ TabMove, TabMap, TabExtra }) do
+    pcall(YYFlushOrder, yyTab)
+end
+task.delay(2, function()
+    for _, yyTab in ipairs({ TabMove, TabMap, TabExtra }) do pcall(YYFlushOrder, yyTab) end
+end)
+task.delay(8, function()
+    for _, yyTab in ipairs({ TabMove, TabMap, TabExtra }) do pcall(YYFlushOrder, yyTab) end
+end)
+
+print("OK EXTRA: Tab completed")
+
+print("\nConfiguring Emote tab...")
+
+local EMOTES = {
+    { label = "RockinStride",       animId = "rbxassetid://111570274714712", soundId = "rbxassetid://114846968069031", emoteName = "RockinStride" },
+    { label = "ZombieStride 1",     animId = "rbxassetid://125497596837433", soundId = "", emoteName = "ZombieStride", emoteKey = "ZombieStride1" },
+    { label = "ZombieStride 2",     animId = "rbxassetid://84248734120911",  soundId = "", emoteName = "ZombieStride", emoteKey = "ZombieStride2" },
+    { label = "ZombieStride 3",     animId = "rbxassetid://73383479205643",  soundId = "", emoteName = "ZombieStride", emoteKey = "ZombieStride3" },
+    { label = "Ghoulish Galleon",   animId = "rbxassetid://119226805386886", soundId = "", emoteName = "GhoulishGalleon", emoteKey = "GhoulishGalleon" },
+    { label = "Solar Slayer 1",      animId = "rbxassetid://117293869950361", soundId = "", emoteName = "SolarSlayer", emoteKey = "SolarSlayer1", selectionVariant = "1" },
+    { label = "Solar Slayer 2",      animId = "rbxassetid://111930618562488", soundId = "", emoteName = "SolarSlayer", emoteKey = "SolarSlayer2", selectionVariant = "2" },
+    { label = "Solar Combine",       animId = "rbxassetid://117293869950361", soundId = "", emoteName = "SolarSlayer", emoteKey = "SolarCombine", selectionVariants = {"1", "2"} },
+    { label = "Griddy",             animId = "rbxassetid://82579103193493",  soundId = "", emoteName = "Griddy" },
+    { label = "BananaDance",  animId = "rbxassetid://76664554569994",  soundId = "", emoteName = "BananaDance" },
+    { label = "OiiaOiia",     animId = "rbxassetid://82698079573413",  soundId = "", emoteName = "OiiaOiia" },
+    { label = "Writhing",     animId = "rbxassetid://118337616190939", soundId = "", emoteName = "Writhing" },
+    { label = "AstroSlide",   animId = "rbxassetid://103095884226031", soundId = "", emoteName = "AstroSlide" },
+    { label = "Popular",      animId = "rbxassetid://126396646825215", soundId = "", emoteName = "Popular" },
+    { label = "Moonwalk",     animId = "rbxassetid://97074392214454",  soundId = "", emoteName = "Moonwalk" },
+    { label = "Golpeador",    animId = "",                             soundId = "", emoteName = "Golpeador" },
+    { label = "Headless Baller", animId = "rbxassetid://113685905137377", soundId = "", emoteName = "HeadlessBaller" },
+    { label = "Banger",          animId = "rbxassetid://89805417778763",  soundId = "", emoteName = "Banger"         },
+    { label = "Broom of Doom",   animId = "rbxassetid://112692937680187", soundId = "", emoteName = "Broom"          },
+    { label = "Bold March",      animId = "rbxassetid://89755710041366",  soundId = "", emoteName = "BoldMarch"      },
+}
+
+local IDLE_IDS = {
+    ["rbxassetid://17418770762"] = true,
+    ["rbxassetid://17418484618"] = true,
+    ["rbxassetid://17418691532"] = true,
+    ["rbxassetid://17418712872"] = true,
+    ["rbxassetid://17418485963"] = true,
+    ["rbxassetid://17418788540"] = true,
+    ["rbxassetid://17418483149"] = true,
+    ["rbxassetid://17524391617"] = true,
+}
+
+local EmoteState = {
+    enabled  = true,
+    emoteIdx = nil,
+}
+
+local activeVisualTrack = nil
+local activeVisualTrackRestarting = false
+local activeProps       = {}
+local activeSound       = nil
+local activeSoundKillerConn = nil
+local substituting      = false
+local emoteGeneration  = 0
+local emoteConnections  = {}
+local emoteLifecycleConnections = {}
+local roundCleanupConnections = {}
+local inEvadeEmote      = false
+
+function disconnectEmoteConnections(list)
+    for _, connection in ipairs(list) do
+        pcall(function() connection:Disconnect() end)
+    end
+    table.clear(list)
+end
+
+local emoteModuleCache = {}
+function buildEmoteCache()
+    local items = ReplicatedStorage:FindFirstChild("Items")
+    if not items then return end
+
+    local roots = {}
+    local packs = items:FindFirstChild("ItemPacks")
+    if packs then table.insert(roots, packs) end
+    local baseItems = items:FindFirstChild("BaseItems")
+    if baseItems then table.insert(roots, baseItems) end
+
+    -- Optimizacion: antes se hacia un GetDescendants() completo de cada raiz POR CADA emote.
+    -- Ahora cada raiz se recorre una sola vez y se indexan los ModuleScript por nombre, guardando
+    -- su posicion para respetar el mismo orden de busqueda (misma raiz primero, primer resultado).
+    local indexByRoot = {}
+    for r, root in ipairs(roots) do
+        local byName = {}
+        for i, inst in ipairs(root:GetDescendants()) do
+            if inst.ClassName == "ModuleScript" then
+                local list = byName[inst.Name]
+                if not list then
+                    list = {}
+                    byName[inst.Name] = list
+                end
+                list[#list + 1] = { i, inst }
+            end
+        end
+        indexByRoot[r] = byName
+    end
+
+    for _, emote in ipairs(EMOTES) do
+        local acceptedNames = { emote.emoteName }
+        if emote.emoteName == "Broom" then
+            acceptedNames[#acceptedNames + 1] = "BroomOfDoom"
+            acceptedNames[#acceptedNames + 1] = "Broom of Doom"
+        end
+
+        for r = 1, #roots do
+            local candidates = {}
+            for _, name in ipairs(acceptedNames) do
+                for _, entry in ipairs(indexByRoot[r][name] or {}) do
+                    candidates[#candidates + 1] = entry
+                end
+            end
+            if #acceptedNames > 1 then
+                table.sort(candidates, function(a, b) return a[1] < b[1] end)
+            end
+            local found = false
+            for _, entry in ipairs(candidates) do
+                local inst = entry[2]
+                local hasEmoteModel = emote.emoteName == "Broom" and (inst:FindFirstChild("CharacterClassic", true)
+                    or inst:FindFirstChild("EmoteModel", true))
+                if emote.emoteName ~= "Broom" or hasEmoteModel then
+                    emoteModuleCache[emote.emoteKey or emote.emoteName] = inst
+                    found = true
+                    break
+                end
+            end
+            if found then break end
+        end
+    end
+
+    if not emoteModuleCache.Broom then
+        for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
+            if inst.ClassName == "ModuleScript"
+            and (inst.Name == "Broom" or inst.Name == "BroomOfDoom" or inst.Name == "Broom of Doom") then
+                local hasEmoteModel = inst:FindFirstChild("CharacterClassic", true)
+                    or inst:FindFirstChild("EmoteModel", true)
+                if hasEmoteModel then
+                    emoteModuleCache.Broom = inst
+                    break
+                end
+            end
+        end
+    end
+end
+
+function cleanupActiveEmote()
+    emoteGeneration = emoteGeneration + 1
+    if activeVisualTrack then
+        local track = activeVisualTrack
+        activeVisualTrack = nil
+        activeVisualTrackRestarting = false
+        pcall(function() track:Stop(0) end)
+    end
+    for _, obj in ipairs(activeProps) do
+        pcall(function() obj:Destroy() end)
+    end
+    activeProps = {}
+    if activeSound then
+        pcall(function() activeSound:Stop(); activeSound:Destroy() end)
+        activeSound = nil
+    end
+    if activeSoundKillerConn then
+        pcall(function() activeSoundKillerConn:Disconnect() end)
+        activeSoundKillerConn = nil
+    end
+end
+
+function resetEmoteRuntime()
+    cleanupActiveEmote()
+    inEvadeEmote = false
+    substituting = false
+end
+
+function bindEmoteCharacterLifecycle(char)
+    disconnectEmoteConnections(emoteLifecycleConnections)
+    if not char then return end
+
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        table.insert(emoteLifecycleConnections, humanoid.Died:Connect(resetEmoteRuntime))
+    end
+
+    table.insert(emoteLifecycleConnections, char.AncestryChanged:Connect(function(_, parent)
+        if not parent then
+            resetEmoteRuntime()
+        end
+    end))
+end
+
+function setupRoundCleanupWatchers()
+    disconnectEmoteConnections(roundCleanupConnections)
+    local updateMapBound = false
+    local stateBound = false
+
+    task.spawn(function()
+        for _ = 1, 90 do
+            local updateMap = YYGetRemote("Session", "UpdateMap") -- antes: Events.UpdateMap (ya no existe)
+            if not updateMapBound and updateMap and updateMap:IsA("RemoteEvent") then
+                updateMapBound = true
+                table.insert(roundCleanupConnections, updateMap.OnClientEvent:Connect(resetEmoteRuntime))
+            end
+
+            local services = ReplicatedStorage:FindFirstChild("Services")
+            local data = services and services:FindFirstChild("Data")
+            local registry = data and data:FindFirstChild("ServerStateRegistryService")
+            local changedEvent = registry and registry:FindFirstChild("ChangedEvent")
+            if not stateBound and changedEvent and changedEvent:IsA("BindableEvent") then
+                stateBound = true
+                table.insert(roundCleanupConnections, changedEvent.Event:Connect(function(key, value)
+                    if (key == "MapLoading" and value == true)
+                    or (key == "Voting" and value == true) then
+                        resetEmoteRuntime()
+                    end
+                end))
+            end
+            -- Evade 5073: ServerStateRegistryService ya no tiene el BindableEvent "ChangedEvent"; ahora expone .Changed (Signal) con (key, value)
+            if not stateBound and registry and registry:IsA("ModuleScript") then
+                local okReg, regModule = pcall(require, registry)
+                local changedSignal = okReg and type(regModule) == "table" and regModule.Changed or nil
+                if changedSignal then
+                    stateBound = true
+                    table.insert(roundCleanupConnections, changedSignal:Connect(function(key, value)
+                        if (key == "MapLoading" and value == true)
+                        or (key == "Voting" and value == true) then
+                            resetEmoteRuntime()
+                        end
+                    end))
+                end
+            end
+
+            if updateMapBound and stateBound then break end
+            task.wait(1)
+        end
+    end)
+end
+
+function rebindRockinExternalJointPart(part, clonedEM, rig)
+    if not part or clonedEM:IsAncestorOf(part) then
+        return part
+    end
+
+    local rigPart = rig:FindFirstChild(part.Name, true)
+    if rigPart and not clonedEM:IsAncestorOf(rigPart) then
+        return rigPart
+    end
+
+    return part
+end
+
+function getRelativeInstancePath(inst, root)
+    if not inst or not root then return nil end
+
+    local ok, instFull = pcall(function() return inst:GetFullName() end)
+    local okRoot, rootFull = pcall(function() return root:GetFullName() end)
+    if not ok or not okRoot then return nil end
+
+    local prefix = rootFull .. "."
+    if instFull:sub(1, #prefix) ~= prefix then return nil end
+    return instFull:sub(#prefix + 1)
+end
+
+function findGhoulishJointPart(part, sourceModel, clonedModel, rig)
+    if not part then return nil end
+    if clonedModel:IsAncestorOf(part) then return part end
+
+    local relativePath = getRelativeInstancePath(part, sourceModel)
+    if relativePath then
+        local clonePart = clonedModel
+        for segment in string.gmatch(relativePath, "[^%.]+") do
+            clonePart = clonePart:FindFirstChild(segment)
+            if not clonePart then break end
+        end
+        if clonePart and clonePart:IsA("BasePart") then
+            return clonePart
+        end
+    end
+
+    local rigPart = rig:FindFirstChild(part.Name, true)
+    if rigPart and not clonedModel:IsAncestorOf(rigPart) then
+        return rigPart
+    end
+
+    return part
+end
+
+local GHOULISH_ROOT_OFFSET = CFrame.new(0, -4.1, 3)
+
+function spawnEmoteProps(emote, rig)
+    local cacheKey = emote.emoteKey or emote.emoteName
+    local mod = emoteModuleCache[cacheKey]
+    if not mod and emote.emoteName == "Broom" then
+        buildEmoteCache()
+        mod = emoteModuleCache[cacheKey]
+    end
+    if not mod then return end
+
+    local cc, emoteModel
+    if emote.selectionVariant then
+        local selection = mod:FindFirstChild("Selection")
+        local variant = selection and selection:FindFirstChild(emote.selectionVariant)
+        cc = variant and variant:FindFirstChild("CharacterClassic")
+        emoteModel = cc and cc:FindFirstChild("EmoteModel")
+    end
+    if not emoteModel then
+        cc = mod:FindFirstChild("CharacterClassic")
+        emoteModel = cc and cc:FindFirstChild("EmoteModel")
+    end
+    if not emoteModel and emote.emoteName == "Broom" then
+        for _, inst in ipairs(mod:GetDescendants()) do
+            if inst.Name == "EmoteModel" then
+                emoteModel = inst
+                break
+            end
+        end
+    end
+    if not emoteModel and not emote.selectionVariants then return end
+
+    local propsParent = rig
+    if emote.emoteName == "SolarSlayer" then
+        local solarFolder = rig:FindFirstChild("__YY_SolarSlayerProps")
+        if not solarFolder then
+            solarFolder = Instance.new("Folder")
+            solarFolder.Name = "__YY_SolarSlayerProps"
+            solarFolder.Parent = rig
+        end
+        propsParent = solarFolder
+    end
+
+    if emote.selectionVariants and emote.emoteName == "SolarSlayer" then
+        local selection = mod:FindFirstChild("Selection")
+        if selection then
+            for _, variantId in ipairs(emote.selectionVariants) do
+                local variant = selection:FindFirstChild(variantId)
+                local variantCC = variant and variant:FindFirstChild("CharacterClassic")
+                local variantModel = variantCC and variantCC:FindFirstChild("EmoteModel")
+                if variantModel then
+                    local combinedProp = variantModel:Clone()
+                    combinedProp.Parent = propsParent
+                    table.insert(activeProps, combinedProp)
+                    for _, prop in ipairs(combinedProp:GetDescendants()) do
+                        if prop:IsA("BasePart") then
+                            pcall(function()
+                                prop.CanCollide = false
+                                prop.CanTouch = false
+                                prop.CanQuery = false
+                                prop.Massless = true
+                            end)
+                        end
+                    end
+                    for _, motor in ipairs(combinedProp:GetDescendants()) do
+                        if motor:IsA("Motor6D") or motor:IsA("Weld") or motor:IsA("WeldConstraint") then
+                            local sourcePart0 = motor.Part0
+                            if sourcePart0 and not combinedProp:IsAncestorOf(sourcePart0) then
+                                local rigPart = rig:FindFirstChild(sourcePart0.Name)
+                                if rigPart and rigPart:IsA("BasePart") then motor.Part0 = rigPart end
+                            end
+                            local sourcePart1 = motor.Part1
+                            if sourcePart1 and not combinedProp:IsAncestorOf(sourcePart1) then
+                                local rigPart = rig:FindFirstChild(sourcePart1.Name)
+                                if rigPart and rigPart:IsA("BasePart") then motor.Part1 = rigPart end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return
+    end
+
+    local clonedEM = emoteModel:Clone()
+    clonedEM.Parent = propsParent
+    table.insert(activeProps, clonedEM)
+
+    if emote.emoteName == "SolarSlayer"
+    or emote.emoteName == "GhoulishGalleon"
+    or emote.emoteName == "Broom" then
+        for _, prop in ipairs(clonedEM:GetDescendants()) do
+            if prop:IsA("BasePart") then
+                pcall(function() prop.CanCollide = false end)
+                pcall(function() prop.CanTouch = false end)
+                pcall(function() prop.CanQuery = false end)
+                pcall(function() prop.Massless = true end)
+            end
+        end
+    end
+
+    if emote.emoteName == "GhoulishGalleon" then
+        local rigRoot = rig:FindFirstChild("HumanoidRootPart", true)
+            or rig:FindFirstChild("Torso", true)
+        local rootMotor = nil
+        local hull = nil
+
+        for _, joint in ipairs(clonedEM:GetDescendants()) do
+            if joint:IsA("Motor6D")
+            and joint.Name == "Hull"
+            and joint.Parent == clonedEM then
+                rootMotor = joint
+            end
+            if joint:IsA("BasePart") and joint.Name == "Hull" then
+                hull = hull or joint
+            end
+        end
+
+        local targetCFrame = hull and hull.CFrame or nil
+        if rootMotor and rigRoot then
+            local okC0, c0 = pcall(function() return rootMotor.C0 end)
+            local okC1, c1 = pcall(function() return rootMotor.C1 end)
+            if okC0 and okC1 and typeof(c0) == "CFrame" and typeof(c1) == "CFrame" then
+                targetCFrame = rigRoot.CFrame
+                    * GHOULISH_ROOT_OFFSET
+                    * c0
+                    * c1:Inverse()
+            end
+        end
+        if hull and targetCFrame then
+            pcall(function() hull.CFrame = targetCFrame end)
+        end
+
+        for _, joint in ipairs(clonedEM:GetDescendants()) do
+            if joint ~= rootMotor
+            and (joint:IsA("Motor6D") or joint:IsA("Weld")) then

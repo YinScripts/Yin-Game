@@ -1,0 +1,601 @@
+function AvatarStripRig(rig)
+    local removed = 0
+    if not rig then return removed end
+    for _, d in ipairs(rig:GetDescendants()) do
+        if d:IsA("Accoutrement") or d:IsA("Clothing") or d:IsA("ShirtGraphic") then
+            local joints = rig:FindFirstChild("Joints")
+            if not (joints and d:IsDescendantOf(joints)) then
+                pcall(function() d:Destroy() end)
+                removed = removed + 1
+            end
+        end
+    end
+    return removed
+end
+
+function ApplyAvatarByUsername()
+    local username = tostring(AvatarUsernameInput.Text or ""):match("^%s*(.-)%s*$")
+    if username == "" then
+        SetAvatarStatus("Escribe un nombre de usuario.", "Enter a username.", Color3.fromRGB(255, 135, 135))
+        return
+    end
+
+    local visualRig, visualHumanoid = GetAvatarVisualHumanoid()
+    if not visualRig or not visualHumanoid then
+        SetAvatarStatus("No se encontró el rig visual (entrá a una partida).", "The visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
+        return
+    end
+    -- R6 y R15: Evade pone los dos en Workspace.Rigs.<jugador> (RigService); se aplica con AvatarApplyDescriptionSafe
+
+    SetAvatarStatus("Cargando avatar de " .. username .. "...", "Loading " .. username .. "'s avatar...", Color3.fromRGB(195, 215, 255))
+    local okUser, userIdOrError = pcall(function()
+        return Players:GetUserIdFromNameAsync(username)
+    end)
+    if not okUser then
+        SetAvatarStatus("No se encontró ese usuario.", "That user was not found.", Color3.fromRGB(255, 135, 135))
+        return
+    end
+
+    local okDescription, descriptionOrError = pcall(function()
+        return Players:GetHumanoidDescriptionFromUserId(userIdOrError)
+    end)
+    if not okDescription then
+        SetAvatarStatus("No se pudo cargar el avatar.", "The avatar could not be loaded.", Color3.fromRGB(255, 135, 135))
+        return
+    end
+
+    pcall(AvatarStripRig, visualRig)
+    local okApply, applyError = AvatarApplyDescriptionSafe(visualHumanoid, descriptionOrError)
+    if not okApply then
+        SetAvatarStatus("No se pudo aplicar el avatar: " .. AvatarShortError(applyError),
+            "The avatar could not be applied: " .. AvatarShortError(applyError), Color3.fromRGB(255, 135, 135))
+        return
+    end
+
+    if type(YYAvatarBodyOverrides) == "table" then YYAvatarBodyOverrides.RightLeg = nil end
+    pcall(YYAvatarRemember, descriptionOrError, true)
+    pcall(YYAvatarReapplyToggles) -- Korblox / Headless + Deleted siguen puestos sobre el avatar nuevo
+    pcall(YYAvatarBump, visualRig)
+    SetAvatarStatus(
+        "Avatar de " .. username .. " aplicado. Escribe otro nombre para cambiarlo.",
+        username .. "'s avatar was applied. Enter another name to change it.",
+        Color3.fromRGB(145, 255, 180)
+    )
+end
+
+AvatarApplyButton.MouseButton1Click:Connect(ApplyAvatarByUsername)
+AvatarUsernameInput.FocusLost:Connect(function(enterPressed)
+    if enterPressed then
+        ApplyAvatarByUsername()
+    end
+end)
+
+-- ===== VISTA PREVIA DEL AVATAR (al escribir un nombre, antes de aplicar) =====
+-- Mientras escribís, después de una pausa corta busca el usuario y muestra su avatar de cuerpo entero
+-- (miniatura oficial rbxthumb de Roblox), su nombre visible y su @usuario. No cambia nada hasta tocar APLICAR.
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupAvatarPreview()
+    local UserService = game:GetService("UserService")
+    local P = { Gen = 0, Cache = {} } -- Cache[nombre en minúsculas] = { id, user, display } o false (no existe)
+
+    -- la tarjeta (foto con aro animado, nombre, @usuario, id y chip) la arma la librería (YinYang.Kit.Page.Profile);
+    -- acá queda la búsqueda del usuario y qué texto mostrar
+    local V = YYKit().Page.Profile(TabAvatar.Page, { Name = "AvatarPreviewCard", LayoutOrder = -29, OpenHeight = 132 })
+    local card = V.Card
+
+    local function show(open)
+        V:Show(open)
+    end
+
+    local function setChip(es, en, color)
+        V:SetChip(scriptText(es, en), color)
+    end
+
+    local function setLoading(name)
+        V:Loading(name, scriptText("Buscando…", "Searching…"))
+    end
+
+    local function setFound(info)
+        V:Found(info.id, info.display or info.user, "@" .. info.user, "ID " .. tostring(info.id), scriptText("✓ Listo para aplicar", "✓ Ready to apply"))
+    end
+
+    local function setMissing(name)
+        V:Missing(name, scriptText("No existe ese usuario", "That user doesn't exist"), scriptText("✕ Revisá el nombre", "✕ Check the name"))
+    end
+
+    local function lookup(name, gen)
+        local key = string.lower(name)
+        local cached = P.Cache[key]
+        if cached == nil then
+            local okId, id = pcall(function() return Players:GetUserIdFromNameAsync(name) end)
+            if not okId or not id then
+                cached = false
+            else
+                local info = { id = id, user = name, display = nil }
+                pcall(function()
+                    local list = UserService:GetUserInfosByUserIdsAsync({ id })
+                    local u = list and list[1]
+                    if u then
+                        info.user = u.Username or name
+                        info.display = u.DisplayName
+                    end
+                end)
+                if not info.display then
+                    pcall(function() info.user = Players:GetNameFromUserIdAsync(id) or name end)
+                end
+                cached = info
+            end
+            P.Cache[key] = cached
+        end
+        if gen ~= P.Gen then return end -- ya escribió otra cosa
+        if cached then setFound(cached) else setMissing(name) end
+    end
+
+    AvatarUsernameInput:GetPropertyChangedSignal("Text"):Connect(function()
+        P.Gen = P.Gen + 1
+        local gen = P.Gen
+        local name = tostring(AvatarUsernameInput.Text or ""):match("^%s*(.-)%s*$")
+        -- los nombres de Roblox tienen 3 a 20 caracteres: letras, números y _
+        if #name < 3 or #name > 20 or name:find("[^%w_]") then
+            show(false)
+            return
+        end
+        task.delay(0.55, function()
+            if gen ~= P.Gen then return end
+            setLoading(name)
+            lookup(name, gen)
+        end)
+    end)
+
+    -- al aplicar con éxito, el chip lo confirma
+    AvatarStatus:GetPropertyChangedSignal("Text"):Connect(function()
+        if card.Visible and AvatarStatus:GetAttribute("TextSpanish") and string.find(AvatarStatus:GetAttribute("TextSpanish"), "aplicado", 1, true) then
+            setChip("✓ Aplicado", "✓ Applied", AvatarAdaptStatusColor(Color3.fromRGB(145, 255, 180)))
+        end
+    end)
+end
+pcall(setupAvatarPreview)
+
+function RefreshAvatarThemeIcons()
+    local textColor = AvatarHeaderTitle.TextColor3
+    AvatarHeaderIcon.ImageColor3 = textColor
+    AvatarInputIcon.ImageColor3 = textColor
+end
+RefreshAvatarThemeIcons()
+AvatarHeaderTitle:GetPropertyChangedSignal("TextColor3"):Connect(RefreshAvatarThemeIcons)
+
+function RefreshAvatarThemeDesign()
+    local palette = GetAvatarPalette()
+    local onAccent = AvatarContrastColor(palette.Accent)
+    AvatarApplyLabel.TextColor3 = onAccent
+    AvatarApplyArrow.TextColor3 = onAccent
+    AvatarUsernameInput.PlaceholderColor3 = palette.TextDim
+    AvatarStatus.TextColor3 = AvatarAdaptStatusColor(avatarStatusColor)
+    AvatarStatusIcon.ImageColor3 = AvatarAdaptStatusColor(avatarStatusColor)
+end
+RefreshAvatarThemeDesign()
+AvatarApplyHolder:GetPropertyChangedSignal("BackgroundColor3"):Connect(RefreshAvatarThemeDesign)
+AvatarDescription:GetPropertyChangedSignal("TextColor3"):Connect(RefreshAvatarThemeDesign)
+AvatarHeader:GetPropertyChangedSignal("BackgroundColor3"):Connect(RefreshAvatarThemeDesign)
+
+-- ===== CATÁLOGO DE AVATAR: ventana con vista previa del avatar + catálogo de Roblox + partes del cuerpo =====
+-- Busca con AvatarEditorService:SearchCatalogAsync (no pide permiso) y aplica al rig visual (R6 o R15)
+-- (Workspace.Rigs.<jugador>), igual que "Aplicar avatar": es solo visual.
+-- La vista previa se arma con Players:CreateHumanoidModelFromDescriptionAsync (no depende del rig del juego).
+-- Nada corre por frame: todo se arma al abrir y cada búsqueda/vista previa es bajo demanda.
+function setupAvatarCatalog()
+local AvatarEditorService = game:GetService("AvatarEditorService")
+local AC = {
+    Built = false,
+    Mode = "catalog",     -- "catalog" | "body" | "worn"
+    Category = { catalog = "All", body = "Bundles" },
+    Pages = nil,
+    Token = 0,
+    PreviewToken = 0,
+    Tiles = {},
+    Original = nil,       -- HumanoidDescription al abrir (para "Restablecer")
+    Angle = 20,
+    Busy = false,
+    SkinTarget = "All",
+    -- v79 (pedido de Nick): ajustes visuales propios del catálogo (botón ⚙), guardados en su archivo
+    Visual = { Preview = "M", Zoom = "Normal", Spin = true, SpinSpeed = "Normal", Backdrop = "None", Cards = "Normal", HD = true, V80 = true },
+    VisualFile = "YinYang_CatalogVisual.json",
+}
+pcall(function()
+    if type(isfile) == "function" and isfile(AC.VisualFile) then
+        local data = game:GetService("HttpService"):JSONDecode(readfile(AC.VisualFile))
+        if type(data) == "table" then
+            for k, v in pairs(data) do
+                if AC.Visual[k] ~= nil and type(v) == type(AC.Visual[k]) then AC.Visual[k] = v end
+            end
+            -- v80 (pedido de Nick): sin el fondo transparente detrás del personaje (una sola vez para configs viejas)
+            if data.V80 == nil then AC.Visual.Backdrop = "None" end
+        end
+    end
+end)
+function AC.SaveVisual()
+    pcall(function()
+        if type(writefile) == "function" then
+            writefile(AC.VisualFile, game:GetService("HttpService"):JSONEncode(AC.Visual))
+        end
+    end)
+end
+
+-- AvatarAssetType -> { propiedad de HumanoidDescription, esLista }
+local ASSET_PROPS = {
+    Hat = { "HatAccessory", true },
+    HairAccessory = { "HairAccessory", true },
+    FaceAccessory = { "FaceAccessory", true },
+    NeckAccessory = { "NeckAccessory", true },
+    ShoulderAccessory = { "ShouldersAccessory", true },
+    FrontAccessory = { "FrontAccessory", true },
+    BackAccessory = { "BackAccessory", true },
+    WaistAccessory = { "WaistAccessory", true },
+    Shirt = { "Shirt", false },
+    Pants = { "Pants", false },
+    TShirt = { "GraphicTShirt", false },
+    Face = { "Face", false },
+    Head = { "Head", false },
+    Torso = { "Torso", false },
+    LeftArm = { "LeftArm", false },
+    RightArm = { "RightArm", false },
+    LeftLeg = { "LeftLeg", false },
+    RightLeg = { "RightLeg", false },
+}
+local BODY_PARTS = { "Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg" }
+-- Ropa en capas (solo R15): AvatarAssetType -> Enum.AccessoryType. Va en AccessoryBlob via Get/SetAccessories.
+local LAYERED = {
+    TShirtAccessory = "TShirt", ShirtAccessory = "Shirt", PantsAccessory = "Pants", JacketAccessory = "Jacket",
+    SweaterAccessory = "Sweater", ShortsAccessory = "Shorts", LeftShoeAccessory = "LeftShoe",
+    RightShoeAccessory = "RightShoe", DressSkirtAccessory = "DressSkirt",
+}
+local TYPE_NAMES = {
+    Hat = { "Sombrero", "Hat" }, HairAccessory = { "Pelo", "Hair" }, FaceAccessory = { "Cara", "Face" },
+    NeckAccessory = { "Cuello", "Neck" }, ShoulderAccessory = { "Hombros", "Shoulders" }, FrontAccessory = { "Frente", "Front" },
+    BackAccessory = { "Espalda", "Back" }, WaistAccessory = { "Cintura", "Waist" }, Shirt = { "Camisa", "Shirt" },
+    Pants = { "Pantalón", "Pants" }, TShirt = { "Remera", "T-Shirt" }, Face = { "Cara", "Face" },
+    Head = { "Cabeza", "Head" }, Torso = { "Torso", "Torso" }, LeftArm = { "Brazo izq.", "Left arm" },
+    RightArm = { "Brazo der.", "Right arm" }, LeftLeg = { "Pierna izq.", "Left leg" }, RightLeg = { "Pierna der.", "Right leg" },
+    TShirtAccessory = { "Remera 3D", "3D T-Shirt" }, ShirtAccessory = { "Camisa 3D", "3D Shirt" }, PantsAccessory = { "Pantalón 3D", "3D Pants" },
+    JacketAccessory = { "Campera", "Jacket" }, SweaterAccessory = { "Buzo", "Sweater" }, ShortsAccessory = { "Short", "Shorts" },
+    LeftShoeAccessory = { "Zapato izq.", "Left shoe" }, RightShoeAccessory = { "Zapato der.", "Right shoe" }, DressSkirtAccessory = { "Pollera", "Skirt" },
+}
+
+-- { clave, es, en, AssetTypes, BundleTypes }
+local CATEGORIES = {
+    catalog = {
+        { "All", "Todo", "All", { "Hat", "HairAccessory", "FaceAccessory", "NeckAccessory", "ShoulderAccessory", "FrontAccessory", "BackAccessory", "WaistAccessory", "Shirt", "Pants", "TShirt", "Face" } },
+        { "Hat", "Sombreros", "Hats", { "Hat" } },
+        { "Hair", "Pelo", "Hair", { "HairAccessory" } },
+        { "Shirt", "Camisas", "Shirts", { "Shirt" } },
+        { "Pants", "Pantalones", "Pants", { "Pants" } },
+        { "TShirt", "Remeras", "T-Shirts", { "TShirt" } },
+        { "Face", "Caras", "Faces", { "Face" } },
+        { "FaceAcc", "Cara (acc.)", "Face acc.", { "FaceAccessory" } },
+        { "Neck", "Cuello", "Neck", { "NeckAccessory" } },
+        { "Shoulder", "Hombros", "Shoulders", { "ShoulderAccessory" } },
+        { "Front", "Frente", "Front", { "FrontAccessory" } },
+        { "Back", "Espalda", "Back", { "BackAccessory" } },
+        { "Waist", "Cintura", "Waist", { "WaistAccessory" } },
+        { "Layered", "Ropa 3D (R15)", "3D clothing (R15)", { "TShirtAccessory", "ShirtAccessory", "PantsAccessory", "JacketAccessory", "SweaterAccessory", "ShortsAccessory", "DressSkirtAccessory", "LeftShoeAccessory", "RightShoeAccessory" } },
+    },
+    body = {
+        -- Roblox no vende cabezas/torsos/brazos/piernas sueltos en el catalogo: vienen dentro de paquetes.
+        -- Cada categoria busca paquetes de cuerpo y aplica SOLO esas partes (6to campo).
+        { "Bundles", "Paquete completo", "Full package", nil, { "BodyParts" }, { "Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg" } },
+        { "Head", "Cabezas", "Heads", nil, { "BodyParts" }, { "Head" } },
+        { "Torso", "Torsos", "Torsos", nil, { "BodyParts" }, { "Torso" } },
+        { "Arms", "Brazos", "Arms", nil, { "BodyParts" }, { "LeftArm", "RightArm" } },
+        { "Legs", "Piernas", "Legs", nil, { "BodyParts" }, { "LeftLeg", "RightLeg" } },
+    },
+}
+
+local SKIN_TONES = {
+    Color3.fromRGB(255, 224, 189), Color3.fromRGB(255, 205, 148), Color3.fromRGB(234, 184, 146),
+    Color3.fromRGB(224, 172, 105), Color3.fromRGB(198, 134, 66), Color3.fromRGB(160, 95, 53),
+    Color3.fromRGB(124, 70, 40), Color3.fromRGB(86, 50, 30), Color3.fromRGB(245, 245, 245),
+    Color3.fromRGB(99, 95, 98), Color3.fromRGB(253, 234, 141), Color3.fromRGB(110, 153, 202),
+    Color3.fromRGB(152, 194, 219), Color3.fromRGB(255, 152, 220), Color3.fromRGB(161, 196, 140),
+    Color3.fromRGB(196, 40, 28),
+}
+local SKIN_TARGETS = {
+    { "All", "Todo", "All", { "HeadColor", "TorsoColor", "LeftArmColor", "RightArmColor", "LeftLegColor", "RightLegColor" } },
+    { "Head", "Cabeza", "Head", { "HeadColor" } },
+    { "Torso", "Torso", "Torso", { "TorsoColor" } },
+    { "Arms", "Brazos", "Arms", { "LeftArmColor", "RightArmColor" } },
+    { "Legs", "Piernas", "Legs", { "LeftLegColor", "RightLegColor" } },
+}
+
+local function pal()
+    return GetAvatarPalette()
+end
+
+local function new(class, props, parent)
+    local o = YYKitMake(class)
+    for k, v in pairs(props) do
+        o[k] = v
+    end
+    if parent then
+        o.Parent = parent
+    end
+    return o
+end
+
+local function corner(parent, r)
+    return new("UICorner", { CornerRadius = UDim.new(0, r) }, parent)
+end
+
+local function text(parent, es, en, size, font, role, props)
+    local l = new("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = scriptText(es, en),
+        TextColor3 = pal()[role or "Text"],
+        TextSize = size,
+        Font = font,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 282,
+    }, parent)
+    l:SetAttribute("ThemeTextRole", role or "Text")
+    l:SetAttribute("IgnoreTextEffect", true)
+    l:SetAttribute("TextSpanish", es)
+    l:SetAttribute("TextEnglish", en)
+    for k, v in pairs(props or {}) do
+        l[k] = v
+    end
+    return l
+end
+
+local function assetTypeName(value)
+    if typeof(value) == "EnumItem" then
+        return value.Name
+    end
+    if type(value) == "number" then
+        local name = nil
+        pcall(function()
+            for _, item in ipairs(Enum.AvatarAssetType:GetEnumItems()) do
+                if item.Value == value then
+                    name = item.Name
+                end
+            end
+        end)
+        return name
+    end
+    return value and tostring(value) or nil
+end
+
+local function getVisualHumanoid()
+    local _, humanoid = GetAvatarVisualHumanoid()
+    return humanoid
+end
+
+local function currentDescription()
+    local humanoid = getVisualHumanoid()
+    if not humanoid then
+        return nil
+    end
+    local ok, desc = pcall(function()
+        return humanoid:GetAppliedDescription()
+    end)
+    return ok and desc or nil
+end
+
+local function currentRigType()
+    local humanoid = getVisualHumanoid()
+    local ok, rigType = pcall(function() return humanoid and humanoid.RigType end)
+    return (ok and rigType) or Enum.HumanoidRigType.R6
+end
+
+local function isR15()
+    return currentRigType() == Enum.HumanoidRigType.R15
+end
+
+local function layeredList(desc)
+    local ok, list = pcall(function() return desc:GetAccessories(false) end)
+    return (ok and type(list) == "table") and list or {}
+end
+
+local function idList(value)
+    local list = {}
+    for id in tostring(value or ""):gmatch("%d+") do
+        list[#list + 1] = id
+    end
+    return list
+end
+
+local function isEquipped(desc, assetType, id)
+    if desc and LAYERED[assetType] then
+        for _, entry in ipairs(layeredList(desc)) do
+            if tostring(entry.AssetId) == tostring(id) then
+                return true
+            end
+        end
+        return false
+    end
+    local map = ASSET_PROPS[assetType]
+    if not (desc and map) then
+        return false
+    end
+    local value = desc[map[1]]
+    if map[2] then
+        return table.find(idList(value), tostring(id)) ~= nil
+    end
+    return tonumber(value) == tonumber(id)
+end
+
+-- ---------- ventana ----------
+local W = {}
+
+local function setStatus(es, en, color)
+    if not W.Status then return end
+    W.Status:SetAttribute("TextSpanish", es)
+    W.Status:SetAttribute("TextEnglish", en)
+    W.Status.Text = scriptText(es, en)
+    W.Status.TextColor3 = AvatarAdaptStatusColor(color or Color3.fromRGB(180, 180, 190))
+end
+
+-- El cuerpo se centra por el torso (no por la caja de todo el modelo: si el modelo trae partes extra
+-- lejos del cuerpo, la caja crece y el personaje queda chiquito en una esquina).
+local function corePart(model)
+    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso")
+        or model:FindFirstChild("UpperTorso") or model.PrimaryPart
+end
+
+local function placePreview()
+    local model = W.PreviewModel
+    if not model then return end
+    pcall(function()
+        -- el torso queda en (0,0,0) y gira sobre si mismo
+        model:PivotTo(CFrame.Angles(0, math.rad(AC.Angle), 0) * (W.CoreOffset or CFrame.new()))
+    end)
+end
+
+local function framePreview()
+    -- encuadre fijo de un cuerpo (R6/R15: cabeza a pies ~5 studs + margen para sombreros), centrado en el torso
+    -- v79: Zoom del ajuste visual (Lejos / Normal / Cerca: cerca encuadra de la cintura para arriba)
+    local zoom = AC.Visual.Zoom
+    local center = zoom == "Close" and Vector3.new(0, 0.9, 0) or Vector3.new(0, -0.35, 0)
+    local height = (zoom == "Far" and 7.6) or (zoom == "Close" and 3.9) or 6.0
+    local distance = (height * 0.5) / math.tan(math.rad(W.Camera.FieldOfView * 0.5))
+    -- los personajes de Roblox miran hacia -Z: la camara va de ese lado para verlos de frente
+    W.Camera.CFrame = CFrame.new(center + Vector3.new(0, 0.4, -distance), center)
+end
+
+-- v80: la copia del rig traía la pose del juego (derribado, animación). Se rearma el cuerpo en pose de pie
+-- usando las uniones (C0/C1 sin la animación) desde el torso, derecho. Weld/WeldConstraint/accesorios conservan
+-- su posición relativa. También se quita el ocultado de primera persona (LocalTransparencyModifier).
+function W.StandPose(model)
+    local root = model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("HumanoidRootPart")
+    if not (root and root:IsA("BasePart")) then return end
+    local links = {}
+    local function link(a, b, rel) -- b.CFrame = a.CFrame * rel
+        if a and b and a ~= b and a:IsA("BasePart") and b:IsA("BasePart") and a:IsDescendantOf(model) and b:IsDescendantOf(model) then
+            links[a] = links[a] or {}
+            links[b] = links[b] or {}
+            table.insert(links[a], { b, rel })
+            table.insert(links[b], { a, rel:Inverse() })
+        end
+    end
+    for _, d in ipairs(model:GetDescendants()) do
+        pcall(function()
+            if d:IsA("BasePart") then
+                d.LocalTransparencyModifier = 0
+            elseif d:IsA("Decal") then
+                d.LocalTransparencyModifier = 0
+            end
+        end)
+        pcall(function()
+            if d:IsA("Motor6D") or d:IsA("Weld") or d:IsA("ManualWeld") or d:IsA("Snap") then
+                link(d.Part0, d.Part1, d.C0 * d.C1:Inverse())
+            elseif d:IsA("WeldConstraint") or d:IsA("RigidConstraint") then
+                local p0 = d.Part0 or (d.Attachment0 and d.Attachment0.Parent)
+                local p1 = d.Part1 or (d.Attachment1 and d.Attachment1.Parent)
+                if p0 and p1 then link(p0, p1, p0.CFrame:ToObjectSpace(p1.CFrame)) end
+            elseif d:IsA("AnimationConstraint") or d:IsA("BallSocketConstraint") then
+                local a0, a1 = d.Attachment0, d.Attachment1
+                if a0 and a1 and d:IsA("AnimationConstraint") then link(a0.Parent, a1.Parent, a0.CFrame * a1.CFrame:Inverse()) end
+            end
+        end)
+    end
+    -- también accesorios sueltos sin unión: quedan donde estaban respecto de la cabeza
+    local head = model:FindFirstChild("Head")
+    local headBefore = head and head:IsA("BasePart") and head.CFrame
+    local before = {}
+    for _, d in ipairs(model:GetDescendants()) do
+        if d:IsA("BasePart") then before[d] = d.CFrame end
+    end
+    local placed = { [root] = true }
+    root.CFrame = CFrame.new(root.Position)
+    local queue = { root }
+    local i = 1
+    while queue[i] do
+        local a = queue[i]
+        i += 1
+        for _, l in ipairs(links[a] or {}) do
+            local b = l[1]
+            if not placed[b] then
+                placed[b] = true
+                b.CFrame = a.CFrame * l[2]
+                table.insert(queue, b)
+            end
+        end
+    end
+    if head and headBefore and placed[head] then
+        for part, cf in pairs(before) do
+            if not placed[part] then
+                pcall(function() part.CFrame = head.CFrame * headBefore:ToObjectSpace(cf) end)
+            end
+        end
+    end
+end
+
+-- v80: el pelo/accesorios del rig del juego pueden llegar después de abrir el catálogo: si al rig se le agrega
+-- o quita un accesorio o ropa mientras el catálogo está a la vista, se rehace la vista previa (con espera corta).
+function W.WatchRig(rig)
+    if W.WatchedRig == rig then return end
+    for _, c in ipairs(W.RigConns or {}) do pcall(function() c:Disconnect() end) end
+    W.RigConns, W.WatchedRig = {}, rig
+    if not rig then return end
+    local pending = false
+    local function onChange(child)
+        if pending or AC.Busy then return end
+        if not (child:IsA("Accessory") or child:IsA("Clothing") or child:IsA("ShirtGraphic") or child:IsA("BodyColors")) then return end
+        pending = true
+        task.delay(0.35, function()
+            pending = false
+            local shown = false
+            pcall(function()
+                if W.Embedded then shown = TabAvatar.Page.Visible else shown = W.Overlay and W.Overlay.Visible end
+            end)
+            if shown and W.RefreshPreview then W.RefreshPreview() end
+        end)
+    end
+    table.insert(W.RigConns, rig.ChildAdded:Connect(onChange))
+    table.insert(W.RigConns, rig.ChildRemoved:Connect(onChange))
+end
+
+-- Vista previa: modelo armado desde la descripcion actual (se rehace solo cuando cambia algo)
+local function refreshPreview()
+    if not W.Viewport then return end
+    AC.PreviewToken += 1
+    local token = AC.PreviewToken
+    W.Loading.Visible = true
+    task.spawn(function()
+        local desc = currentDescription()
+        -- 1) copia del rig visual del juego: muestra exactamente lo que tenes puesto (pelo, accesorios, cosmeticos).
+        -- Roblox no copia los objetos con Archivable = false (por eso faltaban los accesorios): se activa un
+        -- momento en todo el rig, se copia y se deja como estaba.
+        local model = nil
+        local rig = GetAvatarVisualHumanoid()
+        pcall(W.WatchRig, rig)
+        if rig then
+            local changed = {}
+            pcall(function()
+                if not rig.Archivable then
+                    changed[#changed + 1] = rig
+                    rig.Archivable = true
+                end
+                for _, d in ipairs(rig:GetDescendants()) do
+                    if not d.Archivable then
+                        changed[#changed + 1] = d
+                        d.Archivable = true
+                    end
+                end
+            end)
+            local okClone, cloned = pcall(function() return rig:Clone() end)
+            for _, inst in ipairs(changed) do
+                pcall(function() inst.Archivable = false end)
+            end
+            if okClone and typeof(cloned) == "Instance" then
+                model = cloned
+                pcall(W.StandPose, model)
+            end
+        end
+        -- 2) respaldo: modelo armado desde la descripcion
+        if not model and desc then
+            local ok, result = pcall(function()
+                -- en una Instance, leer un metodo que no existe tira error (no devuelve nil)
+                local hasAsync = pcall(function() return Players.CreateHumanoidModelFromDescriptionAsync end)
+                if hasAsync then
+                    return Players:CreateHumanoidModelFromDescriptionAsync(desc, currentRigType())
+                end

@@ -1,0 +1,548 @@
+    end
+    local function setOrienter(enabled)
+        local hrp = root()
+        local att = hrp and hrp:FindFirstChild("OrienterAttachment")
+        local o = att and att:FindFirstChild("Orienter")
+        if o then
+            pcall(function() o.Enabled = enabled end)
+            Spin.Orienter = (not enabled) and o or nil
+        end
+        if enabled and Spin.Orienter then
+            pcall(function() Spin.Orienter.Enabled = true end)
+            Spin.Orienter = nil
+        end
+    end
+    local function apply()
+        local hrp = root()
+        if not hrp then return end
+        hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, Spin.Angle, 0)
+    end
+    -- Por qué antes solo giraba con Gravedad cero: en los estados normales Evade (RootPartOrienter, cliente) vuelve a
+    -- poner la raíz mirando a la cámara en CADA frame con SetCFrame; en el estado Grappling no (orientación "None").
+    -- Fuera de Solara se envuelve RootPartOrienter.SetCFrame: si el giro está prendido, a TU raíz se le pone el ángulo
+    -- del giro en vez del de la cámara (solo la rotación: la posición es la que manda el juego). Así funciona con la
+    -- gravedad normal y se combina con Dara Trimp, Salto frontal, Impulso de salto, etc. (ellos usan la cámara, no la raíz).
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    env.YYSpinState = env.YYSpinState or { On = false, Angle = 0 }
+    local Shared = env.YYSpinState
+    local function hookOrienter()
+        if isSolara or env.YYSpinHooked then return end
+        local ok, mod = pcall(function()
+            return require(ReplicatedStorage.Objects.Game.Character.Client.Movement.RootPartOrienter)
+        end)
+        if not ok or type(mod) ~= "table" or type(mod.SetCFrame) ~= "function" then return end
+        local original = env.YYSpinOriginalSetCFrame or mod.SetCFrame
+        env.YYSpinOriginalSetCFrame = original
+        mod.SetCFrame = function(self, cf, ...)
+            local st = env.YYSpinState
+            if st and st.On and typeof(cf) == "CFrame" and self and self.Character == LocalPlayer.Character then
+                cf = CFrame.new(cf.Position) * CFrame.Angles(0, st.Angle, 0)
+            end
+            return original(self, cf, ...)
+        end
+        env.YYSpinHooked = true
+    end
+    -- el Humanoid también gira solo hacia donde caminás (AutoRotate): se apaga mientras gira
+    local function setAutoRotate(on)
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        if not on then
+            if Spin.AutoRotateWas == nil then Spin.AutoRotateWas = hum.AutoRotate end
+            hum.AutoRotate = false
+        elseif Spin.AutoRotateWas ~= nil then
+            hum.AutoRotate = Spin.AutoRotateWas
+            Spin.AutoRotateWas = nil
+        end
+    end
+
+    local function stop()
+        for _, c in ipairs(Spin.Conns) do pcall(function() c:Disconnect() end) end
+        Spin.Conns = {}
+        Shared.On = false
+        setOrienter(true)
+        pcall(setAutoRotate, true)
+    end
+
+    YYPlace(TabExtra, 6.15)
+    local spinToggle
+    spinToggle = TabExtra:CreateFloatingToggle("Giro 360", "Spin 360", false, function(enabled)
+        Spin.On = enabled
+        stop()
+        if not enabled then return end
+        hookOrienter()
+        Shared.On = true
+        table.insert(Spin.Conns, RunService.Stepped:Connect(function(_, dt)
+            Spin.Angle = (Spin.Angle + dt * Spin.Speed * math.pi * 2) % (math.pi * 2)
+            Shared.Angle = Spin.Angle
+            setOrienter(false)
+            pcall(setAutoRotate, false)
+            pcall(apply)
+        end))
+        table.insert(Spin.Conns, RunService.RenderStepped:Connect(function()
+            pcall(apply)
+        end))
+    end)
+    TabExtra:CreateSlider("Spin Speed", 0.2, 6, Spin.Speed, function(value)
+        Spin.Speed = tonumber(value) or 1.5
+    end)
+    TabExtra:CreateDivider()
+end
+YYSliderNames["Spin Speed"] = "Vueltas/seg"
+pcall(setupSpinSection)
+
+-- ===== EDITOR DE EFECTOS (Extra · Visual) =====
+-- v117 (pedido de Nick): cambia el color de los efectos equipados (auras, alas, coronas...) desde una mini ventana
+-- como el creador de temas; cada color se elige en su propia ventana de selector (mismo estilo que el de Color).
+-- Evade pone los efectos en el cuerpo visible (workspace.Rigs.<jugador>) y algunos en el personaje
+-- (workspace.Players.<jugador>). Un mismo efecto puede tener varias texturas a la vez (varios ParticleEmitter,
+-- Trail, Beam, luces): se buscan TODAS en los dos modelos, se agrupan por nombre y se vuelven a buscar cuando el
+-- juego rearma el cuerpo (ronda nueva, reaparecer, cambio de efecto). Solo en el cliente; guarda los originales.
+-- Probado en vivo (YinExec, 8 dic): el aura de prueba tenía 10 ParticleEmitter + 2 Trail en Rigs.<jugador>.Head.
+-- Las partículas de salto y slide del juego (HumanoidRootPart.JumpPos / Slide) quedan afuera salvo que se activen.
+-- Los colores elegidos se guardan en YinYang_EffectColors.json (por nombre de parte) y se aplican solos.
+YYFX = {
+    File = "YinYang_EffectColors.json",
+    Colors = {},          -- [grupo] = Color3 elegido · grupo "*" = todo el efecto
+    Rainbow = false, Speed = 1, Mode = "Tint", Movement = false,
+    Orig = setmetatable({}, { __mode = "k" }),
+    Groups = {}, Order = {}, Dirty = true, Hue = 0,
+    Conns = {}, RigConns = {}, Loop = nil, OnScan = nil,
+}
+YYFX.PROPS = {
+    ParticleEmitter = { "Color" }, Beam = { "Color" }, Trail = { "Color" },
+    PointLight = { "Color" }, SpotLight = { "Color" }, SurfaceLight = { "Color" },
+    Fire = { "Color", "SecondaryColor" }, Smoke = { "Color" }, Sparkles = { "SparkleColor" },
+}
+YYFX.KIND = {
+    ParticleEmitter = { "Partícula", "Particle" }, Beam = { "Rayo", "Beam" }, Trail = { "Estela", "Trail" },
+    PointLight = { "Luz", "Light" }, SpotLight = { "Luz", "Light" }, SurfaceLight = { "Luz", "Light" },
+    Fire = { "Fuego", "Fire" }, Smoke = { "Humo", "Smoke" }, Sparkles = { "Brillos", "Sparkles" },
+}
+
+function setupEffectEngine()
+    local FX = YYFX
+    local MOVEMENT = { JumpPos = true, Slide = true, SlidePos = true }
+    local HttpService = game:GetService("HttpService")
+
+    local function models()
+        local list = {}
+        for _, folder in ipairs({ "Rigs", "Players" }) do
+            local f = Workspace:FindFirstChild(folder)
+            local m = f and f:FindFirstChild(LocalPlayer.Name)
+            if m then list[#list + 1] = m end
+        end
+        if LocalPlayer.Character and not table.find(list, LocalPlayer.Character) then
+            list[#list + 1] = LocalPlayer.Character
+        end
+        return list
+    end
+
+    local function isMovementFx(inst, model)
+        local p = inst.Parent
+        while p and p ~= model do
+            if MOVEMENT[p.Name] and p.Parent and p.Parent.Name == "HumanoidRootPart" then return true end
+            p = p.Parent
+        end
+        return false
+    end
+
+    function FX.GroupKey(inst)
+        return inst.Name .. "|" .. inst.ClassName
+    end
+
+    function FX.Scan()
+        local groups, order = {}, {}
+        for _, m in ipairs(models()) do
+            for _, d in ipairs(m:GetDescendants()) do
+                if FX.PROPS[d.ClassName] and (FX.Movement or not isMovementFx(d, m)) then
+                    local key = FX.GroupKey(d)
+                    local g = groups[key]
+                    if not g then
+                        g = { Key = key, Name = d.Name, Class = d.ClassName, Items = {} }
+                        groups[key] = g
+                        order[#order + 1] = g
+                    end
+                    g.Items[#g.Items + 1] = d
+                end
+            end
+        end
+        table.sort(order, function(a, b)
+            if a.Class ~= b.Class then return a.Class < b.Class end
+            return a.Name < b.Name
+        end)
+        FX.Groups, FX.Order, FX.Dirty = groups, order, false
+        if FX.OnScan then pcall(FX.OnScan) end
+    end
+
+    local function remember(inst)
+        if FX.Orig[inst] then return FX.Orig[inst] end
+        local saved = {}
+        for _, prop in ipairs(FX.PROPS[inst.ClassName]) do
+            local ok, v = pcall(function() return inst[prop] end)
+            if ok then saved[prop] = v end
+        end
+        FX.Orig[inst] = saved
+        return saved
+    end
+
+    -- color "original" de un grupo para mostrarlo (primer punto del primer efecto)
+    function FX.OriginalColor(g)
+        local inst = g and g.Items[1]
+        if not inst then return Color3.new(1, 1, 1) end
+        local saved = FX.Orig[inst] or remember(inst)
+        local v = saved[FX.PROPS[inst.ClassName][1]]
+        if typeof(v) == "ColorSequence" then return v.Keypoints[1].Value end
+        if typeof(v) == "Color3" then return v end
+        return Color3.new(1, 1, 1)
+    end
+
+    function FX.Wanted(g)
+        if FX.Rainbow then return Color3.fromHSV(FX.Hue, 1, 1) end
+        return FX.Colors[g.Key] or FX.Colors["*"]
+    end
+
+    function FX.Shown(g)
+        return FX.Wanted(g) or FX.OriginalColor(g)
+    end
+
+    local function mixed(orig, want)
+        if FX.Mode == "Solid" then return want end
+        -- Teñir: el tono y la saturación del color elegido, respetando lo claro/oscuro de cada punto del original
+        local h, s, v = want:ToHSV()
+        local _, _, ov = orig:ToHSV()
+        return Color3.fromHSV(h, s, math.clamp(ov * v, 0, 1))
+    end
+
+    local function paint(inst, want)
+        local saved = remember(inst)
+        for _, prop in ipairs(FX.PROPS[inst.ClassName]) do
+            local orig = saved[prop]
+            if want == nil then
+                if orig ~= nil then pcall(function() inst[prop] = orig end) end
+            elseif typeof(orig) == "ColorSequence" then
+                local kps = {}
+                for i, kp in ipairs(orig.Keypoints) do
+                    kps[i] = ColorSequenceKeypoint.new(kp.Time, mixed(kp.Value, want))
+                end
+                pcall(function() inst[prop] = ColorSequence.new(kps) end)
+            elseif typeof(orig) == "Color3" then
+                local c = mixed(orig, want)
+                pcall(function() inst[prop] = c end)
+            end
+        end
+    end
+
+    function FX.PaintGroup(g, want)
+        for _, inst in ipairs(g.Items) do
+            if inst.Parent then paint(inst, want) end
+        end
+    end
+
+    function FX.ApplyAll()
+        if FX.Dirty then FX.Scan() end
+        for _, g in ipairs(FX.Order) do
+            local want = FX.Wanted(g)
+            -- sin color elegido: solo se devuelve el original si alguna vez se pintó
+            if want ~= nil or FX.Orig[g.Items[1]] then FX.PaintGroup(g, want) end
+        end
+    end
+
+    function FX.RestoreAll()
+        for inst, saved in pairs(FX.Orig) do
+            if inst.Parent then
+                for prop, v in pairs(saved) do pcall(function() inst[prop] = v end) end
+            end
+        end
+    end
+
+    function FX.Save()
+        pcall(function()
+            if type(writefile) ~= "function" then return end
+            local out = { colors = {}, rainbow = FX.Rainbow, speed = FX.Speed, mode = FX.Mode, movement = FX.Movement }
+            for k, c in pairs(FX.Colors) do
+                out.colors[k] = string.format("%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+            end
+            writefile(FX.File, HttpService:JSONEncode(out))
+        end)
+    end
+
+    local function load()
+        pcall(function()
+            if type(isfile) ~= "function" or not isfile(FX.File) then return end
+            local data = HttpService:JSONDecode(readfile(FX.File))
+            if type(data) ~= "table" then return end
+            for k, hex in pairs(type(data.colors) == "table" and data.colors or {}) do
+                if type(hex) == "string" and hex:match("^%x%x%x%x%x%x$") then
+                    FX.Colors[k] = Color3.fromRGB(tonumber(hex:sub(1, 2), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16))
+                end
+            end
+            FX.Rainbow = data.rainbow == true
+            FX.Speed = tonumber(data.speed) or 1
+            FX.Mode = data.mode == "Solid" and "Solid" or "Tint"
+            FX.Movement = data.movement == true
+        end)
+    end
+
+    function FX.Active()
+        return FX.Rainbow or next(FX.Colors) ~= nil
+    end
+
+    local function watchModels()
+        for _, c in ipairs(FX.RigConns) do pcall(function() c:Disconnect() end) end
+        FX.RigConns = {}
+        for _, m in ipairs(models()) do
+            table.insert(FX.RigConns, m.DescendantAdded:Connect(function(d)
+                if FX.PROPS[d.ClassName] then FX.Dirty = true end
+            end))
+        end
+    end
+    FX.WatchModels = watchModels
+
+    for _, folder in ipairs({ "Rigs", "Players" }) do
+        task.spawn(function()
+            local f = Workspace:WaitForChild(folder, 30)
+            if not f then return end
+            f.ChildAdded:Connect(function(m)
+                if m.Name ~= LocalPlayer.Name then return end
+                task.wait(0.5)
+                watchModels()
+                FX.Dirty = true
+            end)
+        end)
+    end
+    LocalPlayer.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        watchModels()
+        FX.Dirty = true
+    end)
+
+    -- un solo bucle liviano: repinta cuando aparece algo nuevo y anima el arcoíris
+    local acc = 0
+    FX.Loop = RunService.Heartbeat:Connect(function(dt)
+        acc = acc + dt
+        if acc < 0.06 then return end
+        local step = acc
+        acc = 0
+        if FX.Rainbow then
+            FX.Hue = (FX.Hue + step * FX.Speed * 0.15) % 1
+            pcall(FX.ApplyAll)
+            if FX.OnRainbow then pcall(FX.OnRainbow) end
+        elseif FX.Dirty and FX.Active() then
+            pcall(FX.ApplyAll)
+        end
+    end)
+
+    load()
+    watchModels()
+    task.delay(2, function() FX.Dirty = true end)
+end
+pcall(setupEffectEngine)
+
+function setupEffectEditor()
+    local FX = YYFX
+    local WHITE = Color3.new(1, 1, 1)
+    local mainFrame -- se busca al abrir (la ventana ya existe)
+    local Ed = { Built = false }
+    local Pk = { H = 0, S = 0, V = 1, Drag = nil, Group = nil, Before = nil }
+
+    local function pal() return GetAvatarPalette() end
+    local function new(class, props, parent)
+        local o = YYKitMake(class)
+        for k, v in pairs(props) do o[k] = v end
+        if parent then o.Parent = parent end
+        return o
+    end
+    local function corner(parent, r) return new("UICorner", { CornerRadius = UDim.new(0, r) }, parent) end
+    local function themed(o, role, textRole)
+        if role then o:SetAttribute("ThemeRole", role) end
+        if textRole then o:SetAttribute("ThemeTextRole", textRole) end
+        return o
+    end
+    local function textLabel(parent, es, en, size, font, role, props)
+        local l = new("TextLabel", {
+            BackgroundTransparency = 1, Text = scriptText(es, en), TextColor3 = pal()[role or "Text"],
+            TextSize = size, Font = font, TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 12,
+        }, parent)
+        l:SetAttribute("ThemeTextRole", role or "Text")
+        l:SetAttribute("IgnoreTextEffect", true)
+        l:SetAttribute("TextSpanish", es)
+        l:SetAttribute("TextEnglish", en)
+        for k, v in pairs(props or {}) do l[k] = v end
+        return l
+    end
+    local function setBilingual(label, es, en)
+        label:SetAttribute("TextSpanish", es)
+        label:SetAttribute("TextEnglish", en)
+        label.Text = scriptText(es, en)
+    end
+    local function button(parent, es, en, role, textRole, props)
+        local b = new("TextButton", {
+            BackgroundColor3 = pal()[role], BorderSizePixel = 0, AutoButtonColor = false,
+            Text = scriptText(es, en), TextColor3 = pal()[textRole or ""] or AvatarContrastColor(pal()[role]),
+            TextSize = 12, Font = Enum.Font.GothamBold,
+        }, parent)
+        themed(b, role, textRole)
+        b:SetAttribute("TextSpanish", es)
+        b:SetAttribute("TextEnglish", en)
+        b:SetAttribute("IgnoreTextEffect", true)
+        for k, v in pairs(props or {}) do b[k] = v end
+        corner(b, 8)
+        return b
+    end
+    local function toHex(c)
+        return string.format("%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+    end
+    local function fromHex(s)
+        s = tostring(s or ""):gsub("#", ""):gsub("%s", "")
+        if not s:match("^%x%x%x%x%x%x$") then return nil end
+        return Color3.fromRGB(tonumber(s:sub(1, 2), 16), tonumber(s:sub(3, 4), 16), tonumber(s:sub(5, 6), 16))
+    end
+    local function isPress(input)
+        return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+    end
+
+    -- ================= ventana del editor =================
+    local function buildEditor()
+        local overlay = new("Frame", {
+            Name = "EffectEditorOverlay", Active = true, Size = UDim2.new(1, 0, 1, 0),
+            BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.35, BorderSizePixel = 0,
+            Visible = false, ZIndex = 250,
+        }, mainFrame)
+        local panel = themed(new("Frame", {
+            Size = UDim2.new(0.9, 0, 0.9, 0), Position = UDim2.new(0.5, 0, 0.5, 0), AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundColor3 = pal().Background, BorderSizePixel = 0, Active = true, ZIndex = 251,
+        }, overlay), "Background")
+        corner(panel, 16)
+        themed(new("UIStroke", { Color = pal().Stroke, Thickness = 1.5, Transparency = 0.2 }, panel), "Stroke")
+
+        local badge = themed(new("Frame", {
+            Size = UDim2.fromOffset(30, 30), Position = UDim2.fromOffset(14, 10),
+            BackgroundColor3 = pal().Accent, BorderSizePixel = 0, ZIndex = 252,
+        }, panel), "Accent")
+        corner(badge, 9)
+        new("UIGradient", { Rotation = 45, Color = ColorSequence.new(WHITE, Color3.fromRGB(150, 150, 150)) }, badge)
+        textLabel(panel, "Editor de efectos", "Effect Editor", 17, Enum.Font.GothamBlack, "Text", {
+            Size = UDim2.new(1, -120, 0, 22), Position = UDim2.fromOffset(54, 8), ZIndex = 252,
+        })
+        textLabel(panel, "Tocá una parte para cambiar su color · se ve en vivo, solo vos lo ves",
+            "Tap a part to change its color · live preview, only you see it", 10, Enum.Font.GothamMedium, "TextDim", {
+            Size = UDim2.new(1, -120, 0, 14), Position = UDim2.fromOffset(54, 30), ZIndex = 252,
+        })
+        local close = button(panel, "×", "×", "Secondary", "Text", {
+            Size = UDim2.fromOffset(30, 30), Position = UDim2.new(1, -42, 0, 10), TextSize = 20, ZIndex = 253,
+        })
+        themed(new("Frame", {
+            Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 50),
+            BackgroundColor3 = pal().Stroke, BackgroundTransparency = 0.5, BorderSizePixel = 0, ZIndex = 252,
+        }, panel), "Stroke")
+
+        local content = new("ScrollingFrame", {
+            Size = UDim2.new(1, -24, 1, -112), Position = UDim2.fromOffset(12, 58),
+            BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 252,
+        }, panel)
+        new("UIListLayout", { Padding = UDim.new(0, 9), SortOrder = Enum.SortOrder.LayoutOrder }, content)
+
+        -- tarjeta de resumen: efecto encontrado + color de todo el efecto
+        local summary = themed(new("Frame", {
+            Size = UDim2.new(1, -4, 0, 74), BackgroundColor3 = pal().Secondary, BackgroundTransparency = 0.4,
+            BorderSizePixel = 0, LayoutOrder = 0, ZIndex = 252,
+        }, content), "Secondary")
+        corner(summary, 12)
+        local pill = themed(textLabel(summary, "EFECTO EQUIPADO", "EQUIPPED EFFECT", 9, Enum.Font.GothamBlack, "TextDim", {
+            Size = UDim2.fromOffset(0, 18), AutomaticSize = Enum.AutomaticSize.X, Position = UDim2.fromOffset(10, 8),
+            BackgroundTransparency = 0.2, BackgroundColor3 = pal().Background, TextTruncate = Enum.TextTruncate.None,
+            ZIndex = 253,
+        }), "Background")
+        corner(pill, 999)
+        new("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) }, pill)
+        Ed.Count = textLabel(summary, "Buscando…", "Searching…", 12, Enum.Font.GothamBold, "Text", {
+            Size = UDim2.new(1, -150, 0, 18), Position = UDim2.fromOffset(12, 32), ZIndex = 253,
+        })
+        Ed.CountSub = textLabel(summary, "", "", 10, Enum.Font.GothamMedium, "TextDim", {
+            Size = UDim2.new(1, -150, 0, 14), Position = UDim2.fromOffset(12, 51), ZIndex = 253,
+        })
+        local allBtn = button(summary, "", "", "Background", "Text", {
+            Size = UDim2.fromOffset(124, 54), Position = UDim2.new(1, -134, 0, 10), BackgroundTransparency = 0.2, ZIndex = 253,
+        })
+        Ed.AllDot = new("Frame", { Size = UDim2.fromOffset(28, 28), Position = UDim2.fromOffset(10, 13), BorderSizePixel = 0, ZIndex = 254 }, allBtn)
+        corner(Ed.AllDot, 999)
+        new("UIStroke", { Color = WHITE, Thickness = 2, Transparency = 0.5 }, Ed.AllDot)
+        textLabel(allBtn, "Todo el efecto", "Whole effect", 11, Enum.Font.GothamBold, "Text", {
+            Size = UDim2.new(1, -50, 0, 16), Position = UDim2.fromOffset(44, 11), ZIndex = 254,
+        })
+        textLabel(allBtn, "Un color para todo", "One color for all", 9, Enum.Font.GothamMedium, "TextDim", {
+            Size = UDim2.new(1, -50, 0, 14), Position = UDim2.fromOffset(44, 28), ZIndex = 254,
+        })
+        allBtn.Activated:Connect(function() Ed.OpenPicker(nil) end)
+
+        -- partes del efecto (una tarjeta por grupo de nombre igual)
+        local partsTitle = textLabel(content, "PARTES DEL EFECTO", "EFFECT PARTS", 10, Enum.Font.GothamBlack, "TextDim", {
+            Size = UDim2.new(1, -4, 0, 16), LayoutOrder = 1, ZIndex = 252,
+        })
+        partsTitle.TextXAlignment = Enum.TextXAlignment.Left
+        Ed.Grid = new("Frame", {
+            Size = UDim2.new(1, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+            LayoutOrder = 2, ZIndex = 252,
+        }, content)
+        new("UIGridLayout", {
+            CellSize = UDim2.new(0.25, -6, 0, 92), CellPadding = UDim2.fromOffset(8, 8),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }, Ed.Grid)
+        Ed.Empty = textLabel(content, "No se encontró ningún efecto. Equipá uno en el juego y tocá Buscar.",
+            "No effect found. Equip one in the game and tap Search.", 11, Enum.Font.GothamMedium, "TextDim", {
+            Size = UDim2.new(1, -4, 0, 30), TextWrapped = true, LayoutOrder = 3, ZIndex = 252, Visible = false,
+        })
+
+        -- opciones
+        textLabel(content, "OPCIONES", "OPTIONS", 10, Enum.Font.GothamBlack, "TextDim", {
+            Size = UDim2.new(1, -4, 0, 16), LayoutOrder = 4, ZIndex = 252,
+        })
+        local opts = new("Frame", {
+            Size = UDim2.new(1, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+            LayoutOrder = 5, ZIndex = 252,
+        }, content)
+        new("UIGridLayout", { CellSize = UDim2.new(0.5, -4, 0, 50), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, opts)
+        Ed.Opts = {}
+        local function option(order, es, en, subEs, subEn, onTap)
+            local b = button(opts, "", "", "Secondary", "Text", { BackgroundTransparency = 0.4, LayoutOrder = order, ZIndex = 253 })
+            local st = themed(new("UIStroke", { Color = pal().Accent, Thickness = 1.5, Transparency = 1 }, b), "Accent")
+            textLabel(b, es, en, 12, Enum.Font.GothamBold, "Text", { Size = UDim2.new(1, -70, 0, 18), Position = UDim2.fromOffset(12, 8), ZIndex = 254 })
+            local sub = textLabel(b, subEs, subEn, 9, Enum.Font.GothamMedium, "TextDim", { Size = UDim2.new(1, -70, 0, 14), Position = UDim2.fromOffset(12, 27), ZIndex = 254 })
+            local track = themed(new("Frame", { Size = UDim2.fromOffset(38, 20), Position = UDim2.new(1, -50, 0.5, -10), BackgroundColor3 = pal().AccentOff, BorderSizePixel = 0, ZIndex = 254 }, b), "AccentOff")
+            corner(track, 999)
+            local knob = new("Frame", { Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(3, 3), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 255 }, track)
+            corner(knob, 999)
+            local o = { Stroke = st, Track = track, Knob = knob, Sub = sub }
+            function o.Set(on)
+                st.Transparency = on and 0 or 1
+                track.BackgroundColor3 = on and pal().Accent or pal().AccentOff
+                track:SetAttribute("ThemeRole", on and "Accent" or "AccentOff")
+                knob.Position = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
+            end
+            b.Activated:Connect(function() onTap(o) end)
+            return o
+        end
+        Ed.Opts.Rainbow = option(1, "Arcoíris", "Rainbow", "Todos los colores en ciclo", "All colors cycling", function(o)
+            FX.Rainbow = not FX.Rainbow
+            if not FX.Rainbow then FX.Dirty = true; FX.RestoreAll(); FX.ApplyAll() end
+            FX.Save(); Ed.Refresh()
+        end)
+        Ed.Opts.Solid = option(2, "Color sólido", "Solid color", "Apagado: tiñe y respeta sombras", "Off: tints and keeps shading", function(o)
+            FX.Mode = FX.Mode == "Solid" and "Tint" or "Solid"
+            FX.ApplyAll(); FX.Save(); Ed.Refresh()
+        end)
+        Ed.Opts.Movement = option(3, "Salto y slide", "Jump and slide", "Incluir efectos del movimiento", "Include movement effects", function(o)
+            FX.Movement = not FX.Movement
+            FX.RestoreAll(); FX.Dirty = true; FX.ApplyAll(); FX.Save(); Ed.Refresh()
+        end)
+        Ed.Opts.Speed = option(4, "Velocidad arcoíris", "Rainbow speed", "Normal", "Normal", function(o)
+            FX.Speed = FX.Speed >= 3 and 0.5 or (FX.Speed < 1 and 1 or (FX.Speed < 2 and 2 or 3))

@@ -1,0 +1,550 @@
+            end
+        end
+        if not any then return nil end
+        return { min = { minCell.X, minCell.Y, minCell.Z }, mats = mats, slabs = slabs }
+    end
+    local function writeTerrain(td, cs)
+        local spanX = 0
+        for _, sl in ipairs(td.slabs) do
+            local tokens = {}
+            for tok in string.gmatch(sl.d, "[^,]+") do tokens[#tokens + 1] = tok end
+            local ti, left, curM, curO = 1, 0, Enum.Material.Air, 0
+            local function nextVal()
+                while left == 0 do
+                    local tok = tokens[ti]
+                    ti = ti + 1
+                    if not tok then return Enum.Material.Air, 0 end
+                    local key, n = tok:match("^(.-)x(%d+)$")
+                    left = tonumber(n) or 1
+                    if key == "0" then
+                        curM, curO = Enum.Material.Air, 0
+                    else
+                        local id, q = key:match("^(%d+)%.(%d+)$")
+                        local okM, mat = pcall(function() return Enum.Material[td.mats[tonumber(id)]] end)
+                        curM, curO = (okM and mat) or Enum.Material.Ground, (tonumber(q) or 15) / 15
+                    end
+                end
+                left = left - 1
+                return curM, curO
+            end
+            local mats, occ = {}, {}
+            for ix = 1, sl.sx do
+                mats[ix], occ[ix] = {}, {}
+                for iy = 1, sl.sy do
+                    local mr, orow = {}, {}
+                    for iz = 1, sl.sz do mr[iz], orow[iz] = nextVal() end
+                    mats[ix][iy], occ[ix][iy] = mr, orow
+                end
+            end
+            local corner = Vector3.new(td.min[1] + sl.x + cs.X, td.min[2] + cs.Y, td.min[3] + cs.Z) * 4
+            local region = Region3.new(corner, corner + Vector3.new(sl.sx, sl.sy, sl.sz) * 4)
+            pcall(function() workspace.Terrain:WriteVoxels(region, 4, mats, occ) end)
+            spanX = math.max(spanX, sl.x + sl.sx)
+            task.wait()
+        end
+        local first = td.slabs[1]
+        local tMin = Vector3int16.new(td.min[1] + cs.X, td.min[2] + cs.Y, td.min[3] + cs.Z)
+        local tMax = Vector3int16.new(tMin.X + spanX - 1, tMin.Y + (first and first.sy or 1) - 1, tMin.Z + (first and first.sz or 1) - 1)
+        return tMin, tMax
+    end
+
+    local function saveMapFile(name, model, minCell, maxCell)
+        if not (writefile and makefolder) then return false end
+        local parts = {}
+        for i, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BasePart") and d.Transparency < 1 then
+                local comps = { d.CFrame:GetComponents() }
+                for k = 1, 12 do comps[k] = r4(comps[k]) end
+                local e = { c = d.ClassName, s = { r4(d.Size.X), r4(d.Size.Y), r4(d.Size.Z) }, cf = comps,
+                    col = { r4(d.Color.R), r4(d.Color.G), r4(d.Color.B) }, m = d.Material.Name,
+                    t = r4(d.Transparency) }
+                if d:IsA("Part") then e.sh = d.Shape.Name end
+                if d:IsA("MeshPart") then
+                    e.mesh = d.MeshId
+                    e.tex = d.TextureID
+                    local okS, ms = pcall(function() return d.MeshSize end)
+                    if okS and typeof(ms) == "Vector3" then e.ms = { r4(ms.X), r4(ms.Y), r4(ms.Z) } end
+                end
+                local sm = d:FindFirstChildOfClass("SpecialMesh")
+                if sm then
+                    e.sm = { sm.MeshType.Name, sm.MeshId, sm.TextureId, r4(sm.Scale.X), r4(sm.Scale.Y), r4(sm.Scale.Z) }
+                end
+                parts[#parts + 1] = e
+            end
+            if i % CHUNK == 0 then task.wait() end
+        end
+        local ok = pcall(function()
+            if not (isfolder and isfolder(MAPS_FOLDER)) then makefolder(MAPS_FOLDER) end
+            writefile(mapFile(name), HttpService:JSONEncode({ name = name, version = 2, parts = parts,
+                terrain = readTerrain(minCell, maxCell) }))
+        end)
+        return ok, #parts
+    end
+    -- arma el mapa desde el archivo (las MeshPart se rehacen con Part + SpecialMesh: MeshId no se puede asignar)
+    local function loadMapFile(name)
+        local okR, data = pcall(function() return HttpService:JSONDecode(readfile(mapFile(name))) end)
+        if not okR or type(data) ~= "table" or type(data.parts) ~= "table" then return nil end
+        local model = Instance.new("Model")
+        model.Name = name
+        for i, e in ipairs(data.parts) do
+            pcall(function()
+                local cls = (e.c == "WedgePart" or e.c == "CornerWedgePart" or e.c == "TrussPart") and e.c or "Part"
+                local p = Instance.new(cls)
+                p.Anchored = true
+                p.Size = Vector3.new(e.s[1], e.s[2], e.s[3])
+                p.CFrame = CFrame.new(table.unpack(e.cf))
+                p.Color = Color3.new(e.col[1], e.col[2], e.col[3])
+                pcall(function() p.Material = Enum.Material[e.m] end)
+                p.Transparency = e.t or 0
+                if e.sh and p:IsA("Part") then pcall(function() p.Shape = Enum.PartType[e.sh] end) end
+                if e.mesh and e.mesh ~= "" then
+                    local sm = Instance.new("SpecialMesh")
+                    sm.MeshType = Enum.MeshType.FileMesh
+                    sm.MeshId = e.mesh
+                    sm.TextureId = e.tex or ""
+                    if e.ms then
+                        sm.Scale = Vector3.new(e.s[1] / math.max(e.ms[1], 1e-3), e.s[2] / math.max(e.ms[2], 1e-3), e.s[3] / math.max(e.ms[3], 1e-3))
+                    end
+                    sm.Parent = p
+                elseif e.sm then
+                    local sm = Instance.new("SpecialMesh")
+                    pcall(function() sm.MeshType = Enum.MeshType[e.sm[1]] end)
+                    sm.MeshId = e.sm[2]
+                    sm.TextureId = e.sm[3]
+                    sm.Scale = Vector3.new(e.sm[4], e.sm[5], e.sm[6])
+                    sm.Parent = p
+                end
+                p.Parent = model
+            end)
+            if i % CHUNK == 0 then task.wait() end
+        end
+        return model, data.terrain
+    end
+
+    local function capture(silent)
+        if ML.busy then return false end
+        local map = workspace:FindFirstChild("Map")
+        if not map then if not silent then notify("No hay mapa en juego") end return false end
+        ML.busy = true
+        local name = tostring(map:GetAttribute("MapName") or map.Name)
+        setStatus("Capturando " .. name .. "…", "Capturing " .. name .. "…")
+        local ok = pcall(function()
+            -- streaming activo: pedir todas las zonas del mapa antes de copiar
+            local minV, maxV = partBounds(map)
+            local streaming = false
+            pcall(function() streaming = workspace.StreamingEnabled end)
+            if streaming and minV then
+                local points = {}
+                local y = (minV.Y + maxV.Y) / 2
+                for x = minV.X - 250, maxV.X + 250, 220 do
+                    for z = minV.Z - 250, maxV.Z + 250, 220 do points[#points + 1] = Vector3.new(x, y, z) end
+                end
+                for i = 1, math.min(#points, 80) do
+                    pcall(function() LocalPlayer:RequestStreamAroundAsync(points[i], 5) end)
+                end
+                minV, maxV = partBounds(map)
+            end
+            for i, d in ipairs(map:GetDescendants()) do
+                pcall(function() d.Archivable = true end)
+                if i % CHUNK == 0 then task.wait() end
+            end
+            local oldArch = map.Archivable
+            map.Archivable = true
+            local copy = map:Clone()
+            map.Archivable = oldArch
+            local model = Instance.new("Model")
+            model.Name = name
+            for _, ch in ipairs(copy:GetChildren()) do ch.Parent = model end
+            copy:Destroy()
+            for i, d in ipairs(model:GetDescendants()) do
+                if d:IsA("LuaSourceContainer") or d:IsA("Sound") then pcall(function() d:Destroy() end)
+                elseif d:IsA("BasePart") then d.Anchored = true end
+                if i % CHUNK == 0 then task.wait() end
+            end
+            -- terreno de la zona del mapa (algunos mapas usan Terrain como suelo)
+            local terrain, minCell, maxCell
+            if minV then
+                minCell = Vector3int16.new(math.floor((minV.X - 40) / 4), math.floor((minV.Y - 60) / 4), math.floor((minV.Z - 40) / 4))
+                maxCell = Vector3int16.new(math.floor((maxV.X + 40) / 4), math.floor((maxV.Y + 20) / 4), math.floor((maxV.Z + 40) / 4))
+                local okT, region = pcall(function()
+                    return workspace.Terrain:CopyRegion(Region3int16.new(minCell, maxCell))
+                end)
+                if okT and region then terrain = region end
+            end
+            if ML.captured[name] and ML.captured[name].model then ML.captured[name].model:Destroy() end
+            ML.captured[name] = { model = model, terrain = terrain, minCell = minCell, maxCell = maxCell }
+            local okF, count = saveMapFile(name, model, minCell, maxCell)
+            if okF then setStatus("Guardado en Mapas/: " .. name .. " (" .. tostring(count) .. " piezas)",
+                "Saved to Mapas/: " .. name .. " (" .. tostring(count) .. " parts)") end
+        end)
+        ML.busy = false
+        if ok then
+            setStatus("Capturado: " .. name, "Captured: " .. name)
+            if not silent then notify("Mapa capturado: " .. name, "Map captured: " .. name) end
+        else
+            setStatus("No se pudo capturar " .. name, "Could not capture " .. name)
+        end
+        return ok
+    end
+
+    local function unload()
+        local L = ML.loaded
+        ML.loaded = nil
+        if not L then return end
+        pcall(function() L.model:Destroy() end)
+        if L.tMin and L.tMax then
+            pcall(function()
+                local region = Region3.new(Vector3.new(L.tMin.X, L.tMin.Y, L.tMin.Z) * 4,
+                    (Vector3.new(L.tMax.X, L.tMax.Y, L.tMax.Z) + Vector3.one) * 4)
+                workspace.Terrain:FillRegion(region:ExpandToGrid(4), 4, Enum.Material.Air)
+            end)
+        end
+    end
+
+    local function findSpawn(model)
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("SpawnLocation") then return d.CFrame + Vector3.new(0, 4, 0) end
+        end
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BasePart") and string.find(string.lower(d.Name), "spawn", 1, true) then
+                return d.CFrame + Vector3.new(0, 4, 0)
+            end
+        end
+        local cf, size = model:GetBoundingBox()
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { LocalPlayer.Character }
+        local hit = workspace:Raycast(cf.Position + Vector3.new(0, size.Y / 2 + 50, 0), Vector3.new(0, -size.Y - 300, 0), params)
+        return CFrame.new((hit and hit.Position or cf.Position) + Vector3.new(0, 4, 0))
+    end
+
+    local function load(name)
+        local C = ML.captured[name]
+        if not C and hasMapFile(name) then
+            setStatus("Leyendo Mapas/" .. name .. "…", "Reading Mapas/" .. name .. "…")
+            local model, tdata = loadMapFile(name)
+            if model then
+                C = { model = model, tdata = tdata }
+                ML.captured[name] = C
+            end
+        end
+        if not C then notify("Primero capturá " .. name .. " (jugalo y tocá Capturar)", "Capture " .. name .. " first") return end
+        if ML.busy then return end
+        ML.busy = true
+        unload()
+        setStatus("Armando " .. name .. "…", "Building " .. name .. "…")
+        local ok, err = pcall(function()
+            local model = C.model:Clone()
+            local center = model:GetBoundingBox().Position
+            local d = FAR - center
+            -- desplazamiento múltiplo de 4 para que el terreno (celdas de 4 studs) quede alineado con las piezas
+            local shift = Vector3.new(math.floor(d.X / 4) * 4, math.floor(d.Y / 4) * 4, math.floor(d.Z / 4) * 4)
+            model:PivotTo(model:GetPivot() + shift)
+            model.Parent = workspace
+            local L = { name = name, model = model }
+            if C.terrain and C.minCell then
+                local cs = Vector3int16.new(shift.X / 4, shift.Y / 4, shift.Z / 4)
+                local corner = C.minCell + cs
+                workspace.Terrain:PasteRegion(C.terrain, corner, true)
+                L.tMin, L.tMax = corner, C.maxCell + cs
+            elseif type(C.tdata) == "table" and type(C.tdata.slabs) == "table" then
+                -- v67: terreno leído del archivo de Mapas/
+                local cs = Vector3int16.new(shift.X / 4, shift.Y / 4, shift.Z / 4)
+                L.tMin, L.tMax = writeTerrain(C.tdata, cs)
+            end
+            L.spawn = findSpawn(model)
+            ML.loaded = L
+        end)
+        ML.busy = false
+        if ok then
+            setStatus(name .. " listo · tocá Ir", name .. " ready · tap Go")
+        else
+            setStatus("Error al armar: " .. tostring(err):sub(1, 60), "Build error")
+        end
+    end
+
+    local function rootPart()
+        local c = LocalPlayer.Character
+        return c and c:FindFirstChild("HumanoidRootPart")
+    end
+
+    -- auto-capturar: cada mapa nuevo que empieza y no está en la biblioteca
+    local function setAuto(on)
+        ML.auto = on
+        if ML.autoConn then ML.autoConn:Disconnect() ML.autoConn = nil end
+        if not on then return end
+        local lastName
+        ML.autoConn = RunService.Heartbeat:Connect(function()
+            if ML.busy then return end
+            local map = workspace:FindFirstChild("Map")
+            local name = map and map:GetAttribute("MapName")
+            if name and name ~= lastName then
+                lastName = name
+                if not ML.captured[name] and not hasMapFile(name) then
+                    task.delay(4, function()
+                        local now = workspace:FindFirstChild("Map")
+                        if ML.auto and now and now:GetAttribute("MapName") == name and not ML.captured[name] then
+                            capture(true)
+                        end
+                    end)
+                end
+            end
+        end)
+    end
+
+    YYSectionHeader(TabExtra, 6.60, "MAPAS LOCALES", "LOCAL MAPS")
+    YYPlace(TabExtra, 6.61)
+    statusLabel = TabExtra:CreateLabel("Capturá un mapa mientras se juega para poder cargarlo después.",
+        "Capture a map while it is being played to load it later.", 11)
+    TabExtra:CreateDropdown("Mapa", "Map", mapNames, nil, function(value) ML.selected = value end)
+    TabExtra:CreateButton("Capturar mapa actual", "Capture current map", function() task.spawn(capture, false) end)
+    TabExtra:CreateToggle("Auto-capturar mapas", "Auto-capture maps", true, function(enabled) setAuto(enabled) end)
+    setAuto(true)
+    TabExtra:CreateButton("Cargar mapa elegido", "Load selected map", function()
+        if not ML.selected then notify("Elegí un mapa en la lista", "Pick a map") return end
+        task.spawn(load, ML.selected)
+    end)
+    TabExtra:CreateButton("Ir al mapa cargado", "Go to loaded map", function()
+        local root = rootPart()
+        if not ML.loaded or not root then notify("Primero cargá un mapa", "Load a map first") return end
+        if not ML.returnCF then ML.returnCF = root.CFrame end
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.CFrame = ML.loaded.spawn
+    end)
+    TabExtra:CreateButton("Volver al mapa real", "Back to real map", function()
+        local root = rootPart()
+        if not root or not ML.returnCF then return end
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.CFrame = ML.returnCF
+        ML.returnCF = nil
+    end)
+    TabExtra:CreateButton("Quitar mapa cargado", "Remove loaded map", function()
+        unload()
+        setStatus("Mapa local quitado.", "Local map removed.")
+    end)
+    TabExtra:CreateDivider()
+
+    -- ===== espectar =====
+    local SP = { on = false, index = 0, target = nil, tag = nil, conn = nil, oldMax = nil, oldMin = nil }
+    local spLabel
+    local function focus(action, tag)
+        pcall(function()
+            local ev = ReplicatedStorage.Remotes:FindFirstChild("Spectate")
+            ev = ev and ev:FindFirstChild("StreamFocus")
+            if ev and ev:IsA("RemoteEvent") then
+                if tag ~= nil then ev:FireServer(action, tag) else ev:FireServer(action) end
+            end
+        end)
+    end
+    local function candidates()
+        local out = {}
+        local folder = workspace:FindFirstChild("Players")
+        if not folder then return out end
+        for _, m in ipairs(folder:GetChildren()) do
+            if m:IsA("Model") and m ~= LocalPlayer.Character and m.PrimaryPart and m:GetAttribute("Team") ~= "Menu" then
+                out[#out + 1] = m
+            end
+        end
+        table.sort(out, function(a, b) return a.Name < b.Name end)
+        return out
+    end
+    local function describe(m)
+        local team = m:GetAttribute("Team")
+        return m.Name .. ((team == "Nextbot") and " (nextbot)" or "")
+    end
+    local function stopSpectate()
+        SP.on = false
+        if SP.conn then SP.conn:Disconnect() SP.conn = nil end
+        if SP.tag ~= nil then focus("Unwatch") end
+        SP.target, SP.tag = nil, nil
+        pcall(function()
+            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum then workspace.CurrentCamera.CameraSubject = hum end
+        end)
+        if SP.oldMax then
+            pcall(function()
+                LocalPlayer.CameraMaxZoomDistance = SP.oldMax
+                LocalPlayer.CameraMinZoomDistance = SP.oldMin
+            end)
+            SP.oldMax, SP.oldMin = nil, nil
+        end
+        if spLabel then pcall(function() spLabel.Text = scriptText("Espectando: nadie", "Spectating: nobody") end) end
+    end
+    local function watch(step)
+        local list = candidates()
+        if #list == 0 then
+            notify("No hay a quién espectar", "Nobody to spectate")
+            if SP.on then stopSpectate() end
+            return
+        end
+        SP.index = ((SP.index - 1 + step) % #list) + 1
+        local m = list[SP.index]
+        SP.target = m
+        local tag = m:GetAttribute("Tag")
+        if tag ~= nil and tag ~= SP.tag then
+            SP.tag = tag
+            focus("Watch", tag)
+        end
+        if not SP.oldMax then
+            SP.oldMax, SP.oldMin = LocalPlayer.CameraMaxZoomDistance, LocalPlayer.CameraMinZoomDistance
+        end
+        pcall(function()
+            LocalPlayer.CameraMaxZoomDistance = 15
+            LocalPlayer.CameraMinZoomDistance = 6
+        end)
+        if spLabel then pcall(function() spLabel.Text = scriptText("Espectando: ", "Spectating: ") .. describe(m) end) end
+        -- el juego puede devolver la cámara a tu personaje: se reafirma mientras esté activo
+        if not SP.conn then
+            SP.conn = RunService.RenderStepped:Connect(function()
+                local t = SP.target
+                if not SP.on then return end
+                if not t or not t.Parent then watch(1) return end
+                local subject = t:FindFirstChildOfClass("Humanoid") or t.PrimaryPart
+                if subject and workspace.CurrentCamera.CameraSubject ~= subject then
+                    workspace.CurrentCamera.CameraSubject = subject
+                end
+            end)
+        end
+    end
+
+    YYSectionHeader(TabExtra, 6.70, "ESPECTAR", "SPECTATE")
+    YYPlace(TabExtra, 6.71)
+    spLabel = TabExtra:CreateLabel("Espectando: nadie", "Spectating: nobody", 11)
+    TabExtra:CreateToggle("Espectar", "Spectate", false, function(enabled)
+        if enabled then SP.on = true; SP.index = 0; watch(1) else stopSpectate() end
+    end)
+    TabExtra:CreateButton("◀ Anterior", "◀ Previous", function() if SP.on then watch(-1) end end)
+    TabExtra:CreateButton("Siguiente ▶", "Next ▶", function() if SP.on then watch(1) end end)
+    TabExtra:CreateDivider()
+end
+pcall(setupLocalMapsAndSpectate)
+
+-- ===== MI RECORRIDO CON MI PERSONAJE (v65) =====
+-- Graba tu cuerpo visible (workspace.Rigs.<vos>, mismo atributo Tag que workspace.Players.<vos>; verificado en la
+-- extracción de Esquivar v5100) pieza por pieza, y lo repite con una copia exacta de tu personaje (ropa, accesorios
+-- y animaciones tal cual, sin transparencia). Todo local: la copia la ves solo vos. Guarda el mejor por mapa (sesión).
+function setupRunReplay()
+    local RR = { recording = false, rec = nil, recConn = nil, last = {}, best = {}, clone = nil, playConn = nil, loop = true }
+    local statusLabel
+    local SAMPLE = 1 / 30
+    local MAX_SECONDS = 600
+
+    local function setStatus(es, en)
+        if statusLabel then pcall(function() statusLabel.Text = scriptText(es, en or es) end) end
+    end
+    local function notify(es, en) pcall(notifyLoadStatus, es, 4, en or es) end
+    local function mapName()
+        local m = workspace:FindFirstChild("Map")
+        return tostring(m and m:GetAttribute("MapName") or "?")
+    end
+    local function myRig()
+        local char = LocalPlayer.Character
+        local tag = char and char:GetAttribute("Tag")
+        local rigs = workspace:FindFirstChild("Rigs")
+        if tag == nil or not rigs then return nil end
+        for _, r in ipairs(rigs:GetChildren()) do
+            if r:IsA("Model") and r:GetAttribute("Tag") == tag then return r end
+        end
+        return nil
+    end
+    -- clave estable de cada pieza dentro del rig (ej. "Torso", "Accessory (hat)/Handle")
+    local function keyOf(rig, part)
+        local names, p = {}, part
+        while p and p ~= rig do
+            table.insert(names, 1, p.Name)
+            p = p.Parent
+        end
+        return table.concat(names, "/")
+    end
+
+    local function stopRecording()
+        if RR.recConn then RR.recConn:Disconnect() RR.recConn = nil end
+        RR.recording = false
+        local rec = RR.rec
+        RR.rec = nil
+        if rec and #rec.frames > 5 then
+            rec.duration = rec.frames[#rec.frames].t
+            RR.last[rec.map] = rec
+            setStatus(("Grabado en %s: %.1f s. Podés guardarlo como mejor."):format(rec.map, rec.duration),
+                ("Recorded on %s: %.1f s. You can save it as best."):format(rec.map, rec.duration))
+        else
+            setStatus("No se grabó nada.", "Nothing was recorded.")
+        end
+    end
+
+    local function startRecording()
+        local rig = myRig()
+        if not rig then notify("No se encontró tu personaje visible (Rigs)", "Your visible character was not found") return false end
+        local parts = {}
+        for _, d in ipairs(rig:GetDescendants()) do
+            if d:IsA("BasePart") then parts[#parts + 1] = { part = d, key = keyOf(rig, d) } end
+        end
+        RR.rec = { map = mapName(), frames = {}, duration = 0 }
+        RR.recording = true
+        local t0, lastT = os.clock(), -1
+        RR.recConn = RunService.RenderStepped:Connect(function()
+            local t = os.clock() - t0
+            if t - lastT < SAMPLE then return end
+            lastT = t
+            if t > MAX_SECONDS or not rig.Parent then stopRecording() return end
+            local cfs = {}
+            for _, e in ipairs(parts) do
+                if e.part.Parent then cfs[e.key] = e.part.CFrame end
+            end
+            RR.rec.frames[#RR.rec.frames + 1] = { t = t, cfs = cfs }
+        end)
+        setStatus("Grabando tu recorrido…", "Recording your run…")
+        return true
+    end
+
+    local function stopPlayback()
+        if RR.playConn then RR.playConn:Disconnect() RR.playConn = nil end
+        if RR.clone then pcall(function() RR.clone:Destroy() end) RR.clone = nil end
+    end
+
+    local function play(rec)
+        stopPlayback()
+        local rig = myRig()
+        if not rig then notify("No se encontró tu personaje visible (Rigs)", "Your visible character was not found") return false end
+        local oldArch = rig.Archivable
+        rig.Archivable = true
+        for _, d in ipairs(rig:GetDescendants()) do pcall(function() d.Archivable = true end) end
+        local ok, clone = pcall(function() return rig:Clone() end)
+        rig.Archivable = oldArch
+        if not ok or not clone then notify("No se pudo copiar tu personaje", "Could not copy your character") return false end
+        clone.Name = "YYMiRecorrido"
+        -- copia quieta: sin scripts ni uniones, piezas ancladas y sin colisión (no molesta a nadie)
+        local byKey = {}
+        for _, d in ipairs(clone:GetDescendants()) do
+            if d:IsA("LuaSourceContainer") or d:IsA("JointInstance") or d:IsA("Constraint") or d:IsA("WeldConstraint") then
+                pcall(function() d:Destroy() end)
+            end
+        end
+        for _, d in ipairs(clone:GetDescendants()) do
+            if d:IsA("BasePart") then
+                d.Anchored = true
+                d.CanCollide = false
+                pcall(function() d.CanQuery = false; d.CanTouch = false end)
+                byKey[keyOf(clone, d)] = d
+            end
+        end
+        local hum = clone:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end) end
+        -- piezas que no estaban en la grabación (cambiaste de avatar): se ocultan
+        local first = rec.frames[1].cfs
+        for key, part in pairs(byKey) do
+            if not first[key] then part.Transparency = 1 end
+        end
+        clone.Parent = workspace
+        RR.clone = clone
+        local frames, n = rec.frames, #rec.frames
+        local start, idx = os.clock(), 1
+        RR.playConn = RunService.RenderStepped:Connect(function()
+            if not clone.Parent then stopPlayback() return end
+            local t = os.clock() - start
+            if t > rec.duration then
+                if RR.loop then start, idx, t = os.clock(), 1, 0 else stopPlayback() return end
+            end
+            while idx < n - 1 and frames[idx + 1].t <= t do idx = idx + 1 end
+            local a, b = frames[idx], frames[math.min(idx + 1, n)]
+            local alpha = (b.t > a.t) and math.clamp((t - a.t) / (b.t - a.t), 0, 1) or 0

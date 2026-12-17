@@ -1,0 +1,756 @@
+        ImageTransparency = 0.35,
+        ScaleType = Enum.ScaleType.Crop,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 2,
+    }, panel)
+    K.corner(art, 20)
+    local veil = K.new("Frame", {
+        BackgroundColor3 = T.Background,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 2,
+    }, panel)
+    K.corner(veil, 20)
+    K.new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.55),
+            NumberSequenceKeypoint.new(0.45, 0.18),
+            NumberSequenceKeypoint.new(1, 0.04),
+        }),
+    }, veil)
+
+    -- Cabecera
+    local brandTile = K.new("Frame", {
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.9,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(18, 18),
+        Size = UDim2.fromOffset(40, 40),
+        ZIndex = 3,
+    }, panel)
+    K.corner(brandTile, 12)
+    K.new("UIStroke", {Color = Color3.new(1, 1, 1), Transparency = 0.8, Thickness = 1}, brandTile)
+    K.new("ImageLabel", {
+        BackgroundTransparency = 1,
+        Image = "rbxassetid://113137557066757",
+        ImageColor3 = T.Text,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(24, 24),
+        ZIndex = 4,
+    }, brandTile)
+
+    K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBlack,
+        Text = "YIN YANG KEY",
+        TextColor3 = T.Text,
+        TextSize = 15,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Position = UDim2.fromOffset(70, 20),
+        Size = UDim2.new(1, -130, 0, 18),
+        ZIndex = 3,
+    }, panel)
+    local brandSub = K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamMedium,
+        Text = keyText("brand_sub"),
+        TextColor3 = T.TextDim,
+        TextSize = 10,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Position = UDim2.fromOffset(70, 40),
+        Size = UDim2.new(1, -130, 0, 14),
+        ZIndex = 3,
+    }, panel)
+
+    local close = K.new("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.92,
+        BorderSizePixel = 0,
+        Font = Enum.Font.GothamBold,
+        Text = "×",
+        TextColor3 = T.TextDim,
+        TextSize = 20,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -16, 0, 22),
+        Size = UDim2.fromOffset(32, 32),
+        ZIndex = 4,
+    }, panel)
+    K.corner(close, 999)
+    K.new("UIStroke", {Color = Color3.new(1, 1, 1), Transparency = 0.82}, close)
+    K.pressable(close)
+
+    local divider = K.new("Frame", {
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(18, 72),
+        Size = UDim2.new(1, -36, 0, 1),
+        ZIndex = 3,
+    }, panel)
+    K.new("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.5, 0.55),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, divider)
+
+    -- Titulo
+    local title = K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBlack,
+        Text = keyText("title"),
+        TextColor3 = T.Text,
+        TextSize = 20,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Position = UDim2.fromOffset(18, 86),
+        Size = UDim2.new(1, -36, 0, 24),
+        ZIndex = 3,
+    }, panel)
+    local subtitle = K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamMedium,
+        Text = keyText("subtitle"),
+        TextColor3 = T.TextDim,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Position = UDim2.fromOffset(18, 111),
+        Size = UDim2.new(1, -36, 0, 15),
+        ZIndex = 3,
+    }, panel)
+
+    -- Pasos 1-2-3
+    local steps = K.new("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(18, 136),
+        Size = UDim2.new(1, -36, 0, 22),
+        ZIndex = 3,
+    }, panel)
+    K.new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 6),
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, steps)
+    local stepLabels, stepNums = {}, {}
+    for i = 1, 3 do
+        local chip = K.new("Frame", {
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BackgroundTransparency = 0.93,
+            BorderSizePixel = 0,
+            AutomaticSize = Enum.AutomaticSize.X,
+            Size = UDim2.new(0, 0, 1, 0),
+            LayoutOrder = i,
+            ZIndex = 3,
+        }, steps)
+        K.corner(chip, 999)
+        K.new("UIPadding", {PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 9)}, chip)
+        K.new("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            Padding = UDim.new(0, 5),
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }, chip)
+        local num = K.new("TextLabel", {
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BackgroundTransparency = 0.8,
+            Font = Enum.Font.GothamBlack,
+            Text = tostring(i),
+            TextColor3 = T.Text,
+            TextSize = 9,
+            Size = UDim2.fromOffset(16, 16),
+            LayoutOrder = 0,
+            ZIndex = 4,
+        }, chip)
+        K.corner(num, 999)
+        local lbl = K.new("TextLabel", {
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamBold,
+            Text = keyText("step" .. i),
+            TextColor3 = T.TextDim,
+            TextSize = 9,
+            AutomaticSize = Enum.AutomaticSize.X,
+            Size = UDim2.new(0, 0, 1, 0),
+            LayoutOrder = 1,
+            ZIndex = 4,
+        }, chip)
+        stepLabels[i] = lbl
+        stepNums[i] = num
+    end
+    local function markSteps(n)
+        for i, num in ipairs(stepNums) do
+            local done = i <= n
+            num.BackgroundTransparency = done and 0 or 0.8
+            num.TextColor3 = done and T.Background or T.Text
+        end
+    end
+
+    -- Campo de la clave
+    local field = K.new("Frame", {
+        BackgroundColor3 = T.Surface,
+        BackgroundTransparency = 0.05,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(18, 170),
+        Size = UDim2.new(1, -36, 0, 52),
+        ZIndex = 3,
+    }, panel)
+    K.corner(field, 14)
+    local fieldStroke = K.new("UIStroke", {Color = T.Accent, Transparency = 0.6, Thickness = 1.2}, field)
+    local keyTile = K.new("Frame", {
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.92,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 8, 0.5, -18),
+        Size = UDim2.fromOffset(36, 36),
+        ZIndex = 4,
+    }, field)
+    K.corner(keyTile, 10)
+    K.new("ImageLabel", {
+        BackgroundTransparency = 1,
+        Image = "rbxassetid://82339297204572",
+        ImageColor3 = T.Text,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(18, 18),
+        ZIndex = 5,
+    }, keyTile)
+
+    local input = K.new("TextBox", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        Font = Enum.Font.Code,
+        PlaceholderColor3 = T.TextDim,
+        PlaceholderText = "YINYANG-XXX-XXX-XXX-XXX-XXX",
+        Text = "",
+        TextColor3 = T.Text,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.new(0, 54, 0, 0),
+        Size = UDim2.new(1, -118, 1, 0),
+        ZIndex = 4,
+    }, field)
+
+    local formatChip = K.new("Frame", {
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.93,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -10, 0.5, 0),
+        Size = UDim2.fromOffset(52, 24),
+        ZIndex = 4,
+    }, field)
+    K.corner(formatChip, 999)
+    local formatDot = K.new("Frame", {
+        BackgroundColor3 = T.TextDim,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 9, 0.5, -3),
+        Size = UDim2.fromOffset(6, 6),
+        ZIndex = 5,
+    }, formatChip)
+    K.corner(formatDot, 999)
+    local formatText = K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBlack,
+        Text = "0/5",
+        TextColor3 = T.TextDim,
+        TextSize = 10,
+        Position = UDim2.fromOffset(18, 0),
+        Size = UDim2.new(1, -22, 1, 0),
+        ZIndex = 5,
+    }, formatChip)
+
+    local function refreshFormat()
+        local key = normalizeAccessKey(input.Text)
+        local blocks = 0
+        local rest = key:match("^YINYANG%-(.*)$")
+        if rest then
+            for part in rest:gmatch("[^%-]+") do
+                if part:match("^%w%w%w$") then blocks = blocks + 1 end
+            end
+        end
+        local ready = isAccessKeyFormat(key)
+        formatText.Text = math.min(blocks, 5) .. "/5"
+        formatText.TextColor3 = ready and K.OK or T.TextDim
+        formatDot.BackgroundColor3 = ready and K.OK or (key ~= "" and K.WORK or T.TextDim)
+        markSteps(ready and 3 or (key ~= "" and 2 or 1))
+    end
+    input:GetPropertyChangedSignal("Text"):Connect(refreshFormat)
+    input.Focused:Connect(function()
+        K.tween(fieldStroke, 0.18, {Transparency = 0.15, Thickness = 1.6})
+    end)
+    input.FocusLost:Connect(function()
+        K.tween(fieldStroke, 0.25, {Transparency = 0.78, Thickness = 1.2})
+    end)
+
+    -- Boton principal (blanco) con spinner
+    local checkButton = K.new("TextButton", {
+        Name = "CheckKey",
+        AutoButtonColor = false,
+        BackgroundColor3 = T.Accent,
+        BorderSizePixel = 0,
+        Font = Enum.Font.GothamBlack,
+        Text = keyText("check"),
+        TextColor3 = T.AccentText,
+        TextSize = 13,
+        Position = UDim2.fromOffset(18, 234),
+        Size = UDim2.new(1, -36, 0, 48),
+        ZIndex = 3,
+    }, panel)
+    K.corner(checkButton, 14)
+    K.new("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(205, 205, 205)),
+    }, checkButton)
+    K.pressable(checkButton)
+    local spinner = K.new("Frame", {
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 16, 0.5, 0),
+        Size = UDim2.fromOffset(18, 18),
+        Visible = false,
+        ZIndex = 4,
+    }, checkButton)
+    K.corner(spinner, 999)
+    local spinnerStroke = K.new("UIStroke", {Color = T.AccentText, Thickness = 2.5}, spinner)
+    local spinnerGrad = K.new("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(0.7, 0.9),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, spinnerStroke)
+    local spinnerTween = KeyTweenService:Create(spinnerGrad, TweenInfo.new(0.8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false), {Rotation = 360})
+    local function setSpinner(on)
+        spinner.Visible = on
+        if on then spinnerTween:Play() else spinnerTween:Pause() end
+    end
+
+    -- Boton secundario (enlace)
+    local linkButton = K.new("TextButton", {
+        Name = "GetLink",
+        AutoButtonColor = false,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.93,
+        BorderSizePixel = 0,
+        Font = Enum.Font.GothamBold,
+        Text = keyText("link"),
+        TextColor3 = T.Text,
+        TextSize = 11,
+        Position = UDim2.fromOffset(18, 292),
+        Size = UDim2.new(1, -36, 0, 38),
+        ZIndex = 3,
+    }, panel)
+    K.corner(linkButton, 12)
+    K.new("UIStroke", {Color = Color3.new(1, 1, 1), Transparency = 0.8}, linkButton)
+    K.new("UIPadding", {PaddingLeft = UDim.new(0, 22)}, linkButton)
+    K.new("ImageLabel", {
+        BackgroundTransparency = 1,
+        Image = "rbxassetid://125248903248905",
+        ImageColor3 = T.Text,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(0.5, -46, 0.5, 0),
+        Size = UDim2.fromOffset(16, 16),
+        ZIndex = 4,
+    }, linkButton)
+    K.pressable(linkButton)
+
+    -- Estado
+    local statusPill = K.new("Frame", {
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.94,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(18, 340),
+        Size = UDim2.new(1, -36, 0, 28),
+        ZIndex = 3,
+    }, panel)
+    K.corner(statusPill, 999)
+    local statusDot = K.new("Frame", {
+        BackgroundColor3 = T.TextDim,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 12, 0.5, -3),
+        Size = UDim2.fromOffset(7, 7),
+        ZIndex = 4,
+    }, statusPill)
+    K.corner(statusDot, 999)
+    local status = K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = keyText("secure"),
+        TextColor3 = T.TextDim,
+        TextSize = 10,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(28, 0),
+        Size = UDim2.new(1, -38, 1, 0),
+        ZIndex = 4,
+    }, statusPill)
+
+    local authorized = false
+    local closed = false
+    local busy = false
+    local currentStatusKind = "secure"
+
+    local function renderKeyStatus(kind)
+        if kind == "secure" then return keyText("secure") end
+        if kind == "revalidating" then return keyText("revalidating") end
+        if kind == "contacting" then return keyText("contacting") end
+        if kind == "accepted" then return keyText("accepted") .. " — " .. keyText("loading") end
+        if kind == "link_copied" then return keyText("link_copied") .. " — " .. KEY_PORTAL_URL end
+        if kind == "portal" then return keyText("portal") .. ": " .. KEY_PORTAL_URL end
+        if kind == "no_file_support" then return keyText("no_file_support") end
+        if kind == "invalid_format" then return keyText("invalid_format") end
+        if kind == "server_unavailable" then return keyText("server_unavailable") end
+        if kind == "invalid_response" then return keyText("invalid_response") end
+        if kind == "invalid_expired" then return keyText("invalid_expired") end
+        if kind == "invalid_expired_removed" then return keyText("invalid_expired") .. " — " .. keyText("saved_removed") end
+        return keyText("secure")
+    end
+
+    local function setKeyStatus(kind, color)
+        currentStatusKind = kind
+        status.Text = renderKeyStatus(kind)
+        status.TextColor3 = color
+        statusDot.BackgroundColor3 = color
+        statusPill.BackgroundColor3 = color
+        statusPill.BackgroundTransparency = (kind == "secure") and 0.94 or 0.88
+    end
+
+    local function refreshKeyLanguage()
+        brandSub.Text = keyText("brand_sub")
+        title.Text = keyText("title")
+        subtitle.Text = keyText("subtitle")
+        for i, lbl in ipairs(stepLabels) do
+            lbl.Text = keyText("step" .. i)
+        end
+        if busy then
+            checkButton.Text = keyText("checking")
+        elseif authorized then
+            checkButton.Text = keyText("access_granted")
+        else
+            checkButton.Text = keyText("check")
+        end
+        linkButton.Text = keyText("link")
+        status.Text = renderKeyStatus(currentStatusKind)
+    end
+
+    local function setKeyLanguageFromLocale(localeId)
+        KeyLanguage = getKeyLanguage(localeId)
+        refreshKeyLanguage()
+    end
+
+    pcall(function()
+        local systemLocale = LocalizationService.SystemLocaleId
+        if systemLocale and systemLocale ~= "" then
+            setKeyLanguageFromLocale(systemLocale)
+        end
+    end)
+
+    task.spawn(function()
+        local ok, translator = pcall(function()
+            return LocalizationService:GetTranslatorForPlayerAsync(LocalPlayer)
+        end)
+        if ok and translator then
+            local function updateFromTranslator()
+                setKeyLanguageFromLocale(translator.LocaleId)
+            end
+            updateFromTranslator()
+            pcall(function()
+                translator:GetPropertyChangedSignal("LocaleId"):Connect(updateFromTranslator)
+            end)
+        end
+    end)
+
+    local function shake()
+        local base = panel.Position
+        for _, dx in ipairs({10, -8, 6, -4, 0}) do
+            K.tween(panel, 0.05, {Position = UDim2.new(base.X.Scale, base.X.Offset + dx, base.Y.Scale, base.Y.Offset)}, Enum.EasingStyle.Sine)
+            task.wait(0.05)
+        end
+        panel.Position = base
+    end
+
+    local function dismiss()
+        pcall(function() ringSpin:Cancel() end)
+        pcall(function() spinnerTween:Cancel() end)
+        if gui.Parent then
+            gui:Destroy()
+        end
+    end
+
+    function tryAccess(value, fromCache)
+        if busy or closed then
+            return
+        end
+
+        busy = true
+        input.Text = normalizeAccessKey(value)
+        checkButton.Text = keyText("checking")
+        setSpinner(true)
+        setKeyStatus(fromCache and "revalidating" or "contacting", K.WORK)
+
+        local valid, message = validateAccessKey(input.Text)
+        setSpinner(false)
+        if valid then
+            saveCachedKey(input.Text)
+            authorized = true
+            getgenv().EvadeBetaKeyValidated = true
+            setKeyStatus("accepted", K.OK)
+            checkButton.Text = keyText("access_granted")
+            K.tween(checkButton, 0.25, {BackgroundColor3 = K.OK})
+            markSteps(3)
+            task.wait(0.45)
+            dismiss()
+        else
+            local statusKind =
+                message == "INVALID FORMAT" and "invalid_format"
+                or message == "SERVER UNAVAILABLE" and "server_unavailable"
+                or message == "INVALID RESPONSE" and "invalid_response"
+                or message == "INVALID OR EXPIRED KEY" and (fromCache and "invalid_expired_removed" or "invalid_expired")
+                or "secure"
+
+            if fromCache and message == "INVALID OR EXPIRED KEY" then
+                clearCachedKey()
+                input.Text = ""
+            end
+
+            setKeyStatus(statusKind, K.ERR)
+            checkButton.Text = keyText("check")
+            fieldStroke.Color = K.ERR
+            fieldStroke.Transparency = 0.1
+            shake()
+            task.delay(1.2, function()
+                if fieldStroke.Parent then
+                    K.tween(fieldStroke, 0.3, {Color = T.Accent, Transparency = 0.6})
+                end
+            end)
+        end
+        busy = false
+    end
+
+    input.FocusLost:Connect(function(enterPressed)
+        if enterPressed then
+            tryAccess(input.Text, false)
+        end
+    end)
+
+    linkButton.Activated:Connect(function()
+        if setclipboard then
+            pcall(setclipboard, KEY_PORTAL_URL)
+            setKeyStatus("link_copied", K.OK)
+        else
+            setKeyStatus("portal", K.WORK)
+        end
+        if normalizeAccessKey(input.Text) == "" then markSteps(2) end
+    end)
+
+    close.Activated:Connect(function()
+        closed = true
+        task.spawn(dismiss)
+    end)
+
+    checkButton.Activated:Connect(function()
+        tryAccess(input.Text, false)
+    end)
+
+    -- Entrada animada
+    K.tween(shade, 0.3, {BackgroundTransparency = 0.25})
+    K.tween(panelScale, 0.45, {Scale = 1}, Enum.EasingStyle.Back)
+    refreshFormat()
+
+    local cachedKey = loadCachedKey()
+    if cachedKey then
+        input.Text = cachedKey
+        task.spawn(function()
+            task.wait()
+            tryAccess(cachedKey, true)
+        end)
+    elseif not hasKeyCacheSupport() then
+        setKeyStatus("no_file_support", K.WORK)
+    end
+    while not authorized and not closed do
+        task.wait()
+    end
+
+    return authorized
+end
+
+local SOCIAL_LINKS = {
+    { name = "RunNext", icon = "rbxthumb://type=GameIcon&id=9743680143&w=150&h=150", placeId = 76719739627719, universeId = 9743680143,
+      banner = "rbxthumb://type=GameThumbnail&id=76719739627719&w=768&h=432",
+      url = "https://www.roblox.com/share?code=c2a313ae1b645343a7a62721277b53de&type=ExperienceDetails",
+      color = Color3.fromRGB(255, 255, 255), color2 = Color3.fromRGB(190, 190, 190), textColor = Color3.fromRGB(12, 12, 12),
+      descES = "Nuestro juego en Roblox", descEN = "Our game on Roblox" },
+}
+
+function showSocialPromoUI()
+    local T = getKeyVisualTheme()
+    local K = YinKeyUI
+    local es = KeyLanguage == "es"
+    local parent = K.guiParent()
+
+    local existing = parent:FindFirstChild("SAESocialPromo")
+    if existing then
+        existing:Destroy()
+    end
+
+    local gui = K.new("ScreenGui", {
+        Name = "SAESocialPromo",
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        DisplayOrder = 999998,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    }, parent)
+
+    local shade = K.new("Frame", {
+        Name = "Shade",
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 1,
+    }, gui)
+
+    local panel = K.new("Frame", {
+        Name = "SocialPanel",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = T.Background,
+        BorderSizePixel = 0,
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(0.85, 0, 0, 400),
+        ZIndex = 2,
+    }, shade)
+    K.new("UISizeConstraint", {MaxSize = Vector2.new(340, 400), MinSize = Vector2.new(260, 400)}, panel)
+    K.corner(panel, 20)
+    local panelScale = K.new("UIScale", {Scale = 0.9}, panel)
+    local _, ringSpin = K.ring(panel, 1.5, {T.Borders[1], T.Borders[2], T.Borders[4]}, 4.5)
+
+    -- Brillo de colores de Discord detras de la cabecera
+    local aura = K.new("Frame", {
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.8,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 120),
+        ZIndex = 2,
+    }, panel)
+    K.corner(aura, 20)
+    K.new("UIGradient", {
+        Rotation = 0,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, SOCIAL_LINKS[1].color),
+            ColorSequenceKeypoint.new(1, SOCIAL_LINKS[1].color2),
+        }),
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.2),
+            NumberSequenceKeypoint.new(1, 0.2),
+        }),
+    }, aura)
+    local auraFade = K.new("Frame", {
+        BackgroundColor3 = T.Background,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 120),
+        ZIndex = 2,
+    }, panel)
+    K.corner(auraFade, 20)
+    K.new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.35),
+            NumberSequenceKeypoint.new(1, 0),
+        }),
+    }, auraFade)
+
+    local brandTile = K.new("Frame", {
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.9,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(18, 18),
+        Size = UDim2.fromOffset(40, 40),
+        ZIndex = 3,
+    }, panel)
+    K.corner(brandTile, 12)
+    K.new("UIStroke", {Color = Color3.new(1, 1, 1), Transparency = 0.8}, brandTile)
+    K.new("ImageLabel", {
+        BackgroundTransparency = 1,
+        Image = "rbxassetid://113137557066757",
+        ImageColor3 = T.Text,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(24, 24),
+        ZIndex = 4,
+    }, brandTile)
+
+    K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBlack,
+        Text = es and "PROBÁ NUESTRO JUEGO" or "TRY OUR GAME",
+        TextColor3 = T.Text,
+        TextSize = 15,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(70, 20),
+        Size = UDim2.new(1, -130, 0, 18),
+        ZIndex = 3,
+    }, panel)
+    K.new("TextLabel", {
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamMedium,
+        Text = es and "Copiá el link y abrilo en Roblox" or "Copy the link and open it in Roblox",
+        TextColor3 = T.TextDim,
+        TextSize = 10,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(70, 40),
+        Size = UDim2.new(1, -130, 0, 14),
+        ZIndex = 3,
+    }, panel)
+
+    local close = K.new("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.92,
+        BorderSizePixel = 0,
+        Font = Enum.Font.GothamBold,
+        Text = "×",
+        TextColor3 = T.TextDim,
+        TextSize = 20,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -16, 0, 22),
+        Size = UDim2.fromOffset(32, 32),
+        ZIndex = 4,
+    }, panel)
+    K.corner(close, 999)
+    K.new("UIStroke", {Color = Color3.new(1, 1, 1), Transparency = 0.82}, close)
+    K.pressable(close)
+
+    local cardsRow = K.new("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(18, 76),
+        Size = UDim2.new(1, -36, 0, 250),
+        ZIndex = 3,
+    }, panel)
+    K.new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, 12),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, cardsRow)
+
+    local function buildSocialCard(data, order)
+        local card = K.new("Frame", {
+            Name = data.name,
+            BackgroundColor3 = Color3.fromRGB(16, 16, 18),
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 1, 0),
+            LayoutOrder = order,
+            ZIndex = 4,
+        }, cardsRow)
+        K.corner(card, 16)
+        K.new("UIStroke", {Color = data.color, Transparency = 0.55, Thickness = 1.2}, card)
+        local cardScale = K.new("UIScale", {Scale = 1}, card)
+
+        local band = K.new("Frame", {

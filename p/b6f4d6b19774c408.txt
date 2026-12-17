@@ -1,0 +1,346 @@
+                        local entry = ToolVis.Registry.TryGetById(id)
+                        local original = entry and entry.Module:FindFirstChild("Original")
+                        toolName = (original and original.Value and original.Value.Name) or false
+                    end)
+                    ToolVis.ToolOf[id] = toolName or false
+                end
+                if not (toolName and ToolVis.Swaps[toolName]) and not seen[id] then
+                    out[#out + 1] = id
+                    seen[id] = true
+                end
+            end
+        end
+        for _, swap in pairs(ToolVis.Swaps) do
+            if swap.skin and not seen[swap.skin] then
+                out[#out + 1] = swap.skin
+                seen[swap.skin] = true
+            end
+        end
+        return out
+    end
+
+    -- los módulos del juego pueden venir congelados: igual que Unlock All, se pide poder escribir
+    function ToolVis.Writable(tbl)
+        local function probe() return pcall(function() tbl.__yy_probe = nil end) end
+        if probe() then return true end
+        if type(setreadonly) == "function" then pcall(setreadonly, tbl, false) end
+        if probe() then return true end
+        if type(make_writeable) == "function" then pcall(make_writeable, tbl) end
+        return probe()
+    end
+
+    -- engancha DataRegistry.Get (o lo vuelve a enganchar si Unlock All lo sacó al apagarse)
+    function ToolVis.Ensure()
+        local class = ToolVis.DataReg
+        if not class then return false end
+        if ToolVis.GetWrapper and class.Get == ToolVis.GetWrapper then return true end
+        if type(class.Get) ~= "function" or not ToolVis.Writable(class) then return false end
+        local orig = class.Get
+        ToolVis.GetWrapper = function(self, term, ...)
+            local value = orig(self, term, ...)
+            if term == "ToolSkins" and next(ToolVis.Swaps) ~= nil then
+                local okL, isLocal = pcall(function() return self.Parent ~= nil and self.Parent.Local == true end)
+                if okL and isLocal then
+                    local okS, res = pcall(ToolVis.Substitute, value)
+                    if okS and res ~= nil then return res end
+                end
+            end
+            return value
+        end
+        class.Get = ToolVis.GetWrapper
+        return true
+    end
+
+    -- colocables: DeployableService espera a workspace.Effects.Deployables, por eso se carga en un hilo aparte
+    function ToolVis.EnsureDeployables()
+        if ToolVis.DeployStarted then return end
+        ToolVis.DeployStarted = true
+        task.spawn(function()
+            local svc = ToolVis.Req("Services", "Items", "DeployableService")
+            if not svc or type(svc.Build) ~= "function" or not ToolVis.Writable(svc) then return end
+            local orig = svc.Build
+            svc.Build = function(self, model, ...)
+                if next(ToolVis.Swaps) ~= nil and typeof(model) == "Instance" then
+                    pcall(function()
+                        local swap = ToolVis.Swaps[model.Name]
+                        if not swap then return end
+                        local owner = model:GetAttribute("Owner")
+                        local lp = Players.LocalPlayer
+                        if owner == lp.Name or owner == lp.DisplayName or owner == lp.UserId then
+                            model:SetAttribute("Skin", swap.skin or nil) -- solo en tu cliente
+                        end
+                    end)
+                end
+                return orig(self, model, ...)
+            end
+        end)
+    end
+
+    local function swapSkins(toolName, currentSkinName, selectedSkinName)
+        if toolName == "" or skinKey(selectedSkinName) == "" then
+            skinSetStatus(scriptText("Escribí el tool y la skin nueva.", "Enter the tool and the new skin."), Color3.fromRGB(255, 185, 115))
+            return false
+        end
+        if currentSkinName ~= "" and skinKey(currentSkinName) == skinKey(selectedSkinName) then
+            skinSetStatus(scriptText("Los nombres de skin no pueden ser iguales.", "Skin names cannot be the same"), Color3.fromRGB(255, 185, 115))
+            return false
+        end
+        skinSetStatus(scriptText("Buscando skin...", "Searching skin..."), Color3.fromRGB(175, 185, 205))
+        task.spawn(function()
+            ToolVis.Registry = ToolVis.Registry or ToolVis.Req("Items", "Registry")
+            ToolVis.DataReg = ToolVis.DataReg or ToolVis.Req("Objects", "Game", "Character", "DataRegistry")
+            if not (ToolVis.Registry and ToolVis.DataReg) then
+                skinSetStatus(scriptText("No se cargaron los módulos del juego.", "The game modules did not load."), Color3.fromRGB(255, 125, 125))
+                return
+            end
+            local tool = ToolVis.FindTool(toolName)
+            if not tool then
+                skinSetStatus(scriptText("Tool no encontrado: ", "Tool not found: ") .. toolName, Color3.fromRGB(255, 125, 125))
+                return
+            end
+            local skinId, skinName = false, "Default"
+            if skinKey(selectedSkinName) ~= "default" then
+                skinId, skinName = ToolVis.FindSkin(tool, selectedSkinName)
+                if not skinId then
+                    skinSetStatus(scriptText("Skin nueva no encontrada para ", "New skin not found for ") .. tool.Name .. ": " .. selectedSkinName, Color3.fromRGB(255, 125, 125))
+                    return
+                end
+                if not tool.Variants:FindFirstChild(skinName) then
+                    skinSetStatus(scriptText("Esa skin no tiene modelo en ", "That skin has no model in ") .. tool.Name .. ".Variants", Color3.fromRGB(255, 125, 125))
+                    return
+                end
+            end
+            if not ToolVis.Ensure() then
+                skinSetStatus(scriptText("No se pudo enganchar las skins de herramientas.", "Could not hook the tool skins."), Color3.fromRGB(255, 125, 125))
+                return
+            end
+            ToolVis.EnsureDeployables()
+            ToolVis.Swaps[tool.Name] = { skin = skinId, skinName = skinName }
+            skinSetStatus(
+                scriptText("Cambio aplicado: ", "Swap applied: ") .. tool.Name .. " → " .. skinName
+                    .. scriptText(" · se ve al volver a equipar el tool.", " · it shows when you equip the tool again."),
+                Color3.fromRGB(150, 255, 190)
+            )
+            print("✅ TOOLS SKIN CHANGER: " .. tool.Name .. " → " .. skinName)
+        end)
+        return true
+    end
+
+    AllDesign.Button(AllSkinsPage, "REEMPLAZAR SKIN", "REPLACE SKIN SWAP", function()
+        swapSkins(currentToolInput, currentSkinInput, selectedSkinInput)
+    end, true)
+    AllDesign.Button(AllSkinsPage, "RESTABLECER SKINS", "RESET ALL SKINS", function()
+        local had = next(ToolVis.Swaps) ~= nil
+        table.clear(ToolVis.Swaps)
+        if had then
+            skinSetStatus(
+                scriptText("Skins restablecidas: vuelven las tuyas al volver a equipar.", "Skins reset: yours come back when you equip again."),
+                Color3.fromRGB(150, 255, 190)
+            )
+        else
+            skinSetStatus(scriptText("No hay skins cambiadas para restablecer.", "There are no swapped skins to reset."), Color3.fromRGB(255, 185, 115))
+        end
+    end, false)
+    skinStatusLabel = AllDesign.Status(AllSkinsPage, "Listo para cambiar una skin.", "Ready to swap a skin.")
+
+    TabAll:ResetContentContainer()
+
+    -- Orden de la página según el orden de creación (mezcla de elementos de la librería y cajas propias)
+    for index, child in ipairs(AllSkinsPage:GetChildren()) do
+        if child:IsA("GuiObject") then
+            child.LayoutOrder = index
+        end
+    end
+    allUpdateCarouselHeight(AllSkinsPage)
+end
+
+allSetCarouselMode("Catalog")
+
+UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch
+        and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    if UserInputService:GetFocusedTextBox() then return end
+    local page = TabAll.Page
+    if not page.Visible then return end
+    local pos = input.Position
+    local ap, as = page.AbsolutePosition, page.AbsoluteSize
+    if pos.X < ap.X or pos.X > ap.X + as.X or pos.Y < ap.Y or pos.Y > ap.Y + as.Y then return end
+    AllCarouselSwipe.input = input
+    AllCarouselSwipe.start = input.Position
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input ~= AllCarouselSwipe.input or not AllCarouselSwipe.start then return end
+    local delta = input.Position - AllCarouselSwipe.start
+    AllCarouselSwipe.input = nil
+    AllCarouselSwipe.start = nil
+    if math.abs(delta.X) < AllCarouselSwipe.threshold
+        or math.abs(delta.X) <= math.abs(delta.Y) * 1.20
+        or UserInputService:GetFocusedTextBox() then return end
+
+    local direction = delta.X < 0 and 1 or -1
+    local carouselOrder = { "Catalog", "Cosmetics", "Skins" }
+    local currentIndex = table.find(carouselOrder, AllCarouselMode) or 1
+    local nextMode = carouselOrder[currentIndex + direction]
+    if not nextMode then return end
+    allSetCarouselMode(nextMode, direction)
+end)
+
+TabAll.Page:GetPropertyChangedSignal("Visible"):Connect(function()
+    AllTabVisible = TabAll.Page.Visible
+    if not AllDiscoveryRunning then
+        allRebuildRows()
+    end
+end)
+
+local AllSearchDebounceToken = 0
+AllSearch:GetPropertyChangedSignal("Text"):Connect(function()
+    AllSearchDebounceToken = AllSearchDebounceToken + 1
+    local token = AllSearchDebounceToken
+    task.delay(0.25, function()
+        if token ~= AllSearchDebounceToken then return end
+        AllUI.Dirty = true
+        if not AllDiscoveryRunning and AllTabVisible then
+            allRebuildRows()
+        end
+    end)
+end)
+
+local oldAllVisuals = Workspace:FindFirstChild("__YY_AllVisualCandidates")
+if oldAllVisuals then pcall(function() oldAllVisuals:Destroy() end) end
+
+local AllInitOk, AllInitError = pcall(allDiscoverCandidates)
+if not AllInitOk then
+    allSetStatus("Error de All: " .. tostring(AllInitError))
+    warn("[All] Error al iniciar el descubrimiento: " .. tostring(AllInitError))
+end
+
+end
+
+setupAllTab()
+
+-- ===== PESTAÑA GUÍA: tutorial de cada pestaña y de cada opción =====
+-- Todo el texto sale de lo que hace el código de cada opción en este script (revisado opción por opción).
+-- Diseño: tarjeta de inicio con buscador, chips por pestaña y tarjetas que se abren al tocarlas.
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupGuideTab()
+    -- ícono: el mismo que la librería usa por defecto cuando falta uno (rbxassetid://83456197177232)
+    local TabGuide = UI:CreateTab("Guía", "Guide", "rbxassetid://83456197177232")
+    local page = TabGuide.Page
+
+    -- la guía (tarjeta de inicio, buscador, chips y tarjetas que se abren) la arma la librería (YinYang.Kit.Page.Guide)
+    -- con el tema activo; acá queda solo el contenido
+
+    -- ---------- contenido ----------
+    -- n = nombre, s = resumen de una línea, h = cómo usarlo, sl = sliders/sub-opciones, t = etiquetas
+    local TAGS = {
+        FLOAT = { "Flotante", "Floating" },
+        BUTTON = { "Botón", "Button" },
+        MOBILE = { "Solo celular", "Mobile only" },
+        NOSOLARA = { "No en Solara", "Not on Solara" },
+        PREMIUM = { "Premium", "Premium" },
+        VISUAL = { "Solo lo ves vos", "Only you see it" },
+    }
+    local GUIDE = {
+        {
+            Key = "start", Es = "Inicio", En = "Start", Icon = "rbxassetid://83456197177232",
+            Sum = { "Lo básico para usar el script en 1 minuto.", "The basics to use the script in 1 minute." },
+            Sections = {
+                { "PRIMEROS PASOS", "FIRST STEPS", {
+                    { n = { "1 · Cambiar de pestaña", "1 · Switch tabs" }, s = { "Las pestañas están en la barra de la ventana.", "Tabs are in the window's bar." },
+                      h = { "Tocá una pestaña para ver sus opciones. Cada pestaña está dividida en secciones con un título (por ejemplo VELOCIDAD o SALTO).", "Tap a tab to see its options. Each tab is split into sections with a title (for example SPEED or JUMP)." } },
+                    { n = { "2 · Prender y apagar", "2 · Turn on and off" }, demo = "toggle", s = { "Tocá el interruptor de la derecha.", "Tap the switch on the right." },
+                      h = { "Encendido = la opción funciona. Apagado = todo vuelve a la normalidad.", "On = the option works. Off = everything goes back to normal." } },
+                    { n = { "3 · Sliders", "3 · Sliders" }, demo = "slider", s = { "Deslizá para cambiar un valor.", "Slide to change a value." },
+                      h = { "Si una opción tiene varios sliders juntos, aparecen en un carrusel: deslizá hacia el costado para pasar de uno a otro.", "If an option has several sliders together, they show in a carousel: swipe sideways to go from one to another." } },
+                    { n = { "4 · Botones de cada opción", "4 · Each option's buttons" }, demo = "float", s = { "Las opciones grandes tienen botones extra.", "Big options have extra buttons." },
+                      h = { "Debajo del nombre de esas opciones hay botones pequeños:", "Under those options' names there are small buttons:" },
+                      sl = {
+                          { "★", "la agrega a la pestaña Favs para tenerla a mano.", "adds it to the Favs tab to keep it handy." },
+                          { "↗", "la saca a un botón flotante en la pantalla (← la devuelve).", "turns it into a floating button on screen (← brings it back)." },
+                          { "📌", "fija el botón flotante para que no se mueva sin querer.", "locks the floating button so it doesn't move by accident." },
+                          { "Combo", "la suma a Combinado (pestaña Move) para prender varias de una.", "adds it to Combined (Move tab) to turn several on at once." },
+                          { "Tecla", "le asigna una tecla del teclado para prenderla.", "assigns a keyboard key to turn it on." },
+                      } },
+                    { n = { "5 · Ajustes y Favs", "5 · Settings and Favs" }, demo = "segments", s = { "Dos pestañas que trae la interfaz.", "Two tabs built into the interface." },
+                      h = { "Favs junta las opciones que marcaste con ★ (con sus sliders) y se divide por la pestaña de la que vienen. Ajustes está dividido en General, Interfaz, Flotantes y Rendimiento. Todo lo explica la categoría Interfaz de esta guía.", "Favs groups the options you starred (with their sliders), split by the tab they come from. Settings is split into General, Interface, Floating and Performance. The Interface category of this guide explains it all." } },
+                    { n = { "6 · Pases", "6 · Passes" }, s = { "Botón de bolsa en la barra de arriba.", "Bag button in the top bar." },
+                      h = { "Abre la tienda de Yin Yang con nuestros pases. Los pases quedan en tu cuenta de Roblox para siempre.", "Opens the Yin Yang shop with our passes. Passes stay on your Roblox account forever." } },
+                    { n = { "7 · Buscar en esta guía", "7 · Search this guide" }, new = true, demo = "search", s = { "El buscador de arriba encuentra cualquier opción.", "The search box at the top finds any option." },
+                      h = { "Escribí al menos 2 letras: aparecen las opciones de todas las pestañas que coinciden, con la pestaña de la que son. Busca en el nombre, el resumen y los sliders.", "Type at least 2 letters: matching options from every tab show up, with the tab they belong to. It searches the name, summary and sliders." } },
+                } },
+                { "ETIQUETAS", "TAGS", {
+                    { n = { "Qué significa cada etiqueta", "What each tag means" }, s = { "Aparecen al lado de cada opción en esta guía.", "They appear next to each option in this guide." },
+                      sl = {
+                          { "Flotante", "se puede sacar como botón en pantalla.", "can be turned into an on-screen button." },
+                          { "Solo celular", "solo aparece si jugás en celular.", "only shows if you play on mobile." },
+                          { "No en Solara", "no funciona con el ejecutor Solara.", "doesn't work with the Solara executor." },
+                          { "Solo lo ves vos", "es visual: los demás no lo ven.", "it's visual: others don't see it." },
+                          { "Premium", "necesita el pase Yin Yang Colors.", "needs the Yin Yang Colors pass." },
+                      } },
+                } },
+                { "PALABRAS QUE VAS A VER", "WORDS YOU'LL SEE", {
+                    { n = { "¿No entendés una palabra?", "Don't get a word?" }, s = { "Acá está lo que significa cada una, sin vueltas.", "Here's what each one means, plain and simple." },
+                      sl = {
+                          { "Slider", "la barrita que deslizás para cambiar un número (más a la derecha = más).", "the little bar you slide to change a number (further right = more)." },
+                          { "Multiplicador", "multiplica algo normal del juego: 1 = igual que siempre, 2 = el doble, 0,5 = la mitad.", "multiplies something normal in the game: 1 = same as always, 2 = double, 0.5 = half." },
+                          { "Stud", "la medida de distancia de Roblox. Tu personaje mide unos 5 studs de alto.", "Roblox's distance unit. Your character is about 5 studs tall." },
+                          { "Bhop (bunny hop)", "saltar justo cuando tocás el piso para no perder velocidad.", "jumping right when you touch the ground so you don't lose speed." },
+                          { "Trimp", "saltar desde una rampa o pendiente yendo rápido para salir volando más alto y más lejos.", "jumping off a ramp or slope while going fast to fly higher and farther." },
+                          { "Air-strafe", "en el aire, girar la cámara y apretar hacia el costado para doblar y ganar velocidad.", "in the air, turning the camera and pressing sideways to curve and gain speed." },
+                          { "Slide", "deslizarte agachándote mientras corrés.", "sliding by crouching while you run." },
+                          { "Bot", "los enemigos de Evade que te persiguen.", "Evade's enemies that chase you." },
+                          { "Caído", "un jugador que atraparon y espera que lo revivan.", "a player who got caught and is waiting to be revived." },
+                          { "ESP", "ver jugadores o cosas a través de las paredes.", "seeing players or things through walls." },
+                          { "FOV", "cuánto ves a los costados (campo de visión).", "how much you see to the sides (field of view)." },
+                          { "HUD", "los botones, barras e íconos del juego en tu pantalla.", "the game's buttons, bars and icons on your screen." },
+                          { "AFK", "estar sin jugar (por ejemplo, dejar el celu quieto).", "being away without playing (for example, leaving your phone idle)." },
+                          { "Ejecutor", "el programa con el que cargás el script (Solara es uno de PC).", "the program you load the script with (Solara is a PC one)." },
+                      } },
+                } },
+            },
+        },
+        {
+            Key = "move", Es = "Move", En = "Move", Icon = "rbxassetid://113840719109563",
+            Sum = { "Todo lo que cambia cómo te movés: velocidad, saltos y trucos.", "Everything that changes how you move: speed, jumps and tricks." },
+            Sections = {
+                { "VELOCIDAD", "SPEED", {
+                    { n = { "Velocidad", "Speed" }, t = { "FLOAT" }, s = { "Corrés más rápido.", "You run faster." },
+                      h = { "Prendela y elegí cuánto con el slider.", "Turn it on and pick how much with the slider." }, sl = { { "Speed", "multiplicador: multiplica tu velocidad normal de correr. 1 = normal, 2 = el doble, 5 = cinco veces.", "multiplier: multiplies your normal running speed. 1 = normal, 2 = double, 5 = five times." } } },
+                    { n = { "Paso rápido", "TP Walk" }, t = { "FLOAT" }, s = { "Te adelanta un poco en cada paso.", "Moves you a bit forward on every step." },
+                      h = { "Funciona mientras caminás.", "Works while you walk." }, sl = { { "TP Speed", "más alto = más rápido (muy alto se nota a saltos).", "higher = faster (very high looks jumpy)." } } },
+                    { n = { "Slide infinito", "Infinite Slide" }, t = { "FLOAT" }, s = { "Deslizás sin frenar.", "You slide without stopping." },
+                      h = { "Prendelo y deslizate como siempre.", "Turn it on and slide as usual." }, sl = { { "Slide Speed", "cuánta velocidad ganás por segundo mientras deslizás (más alto = llegás antes a la máxima del slide). Al levantarte salís con la velocidad normal de correr.", "how much speed you gain per second while sliding (higher = you reach the slide's max sooner). When you stand up you leave at normal running speed." } } },
+                    { n = { "Auto agachar", "Auto Crouch" }, t = { "FLOAT" }, s = { "Se agacha y levanta solo, sin parar.", "Crouches and stands up by itself, nonstop." },
+                      sl = { { "Crouch Rate", "cuántas veces por segundo.", "how many times per second." } } },
+                    { n = { "Memedash Move", "Memedash Move" }, new = true, t = { "FLOAT" }, s = { "Ganás velocidad con rampas, choques en pendiente y girando la cámara.", "Gain speed from ramps, slope hits and turning the camera." },
+                      h = { "Trabaja sobre la velocidad del propio juego (no usa fuerzas externas) y nunca te baja una velocidad mayor que ya tengas por otra opción.", "It works on the game's own speed (no external forces) and never lowers a higher speed you already have from another option." },
+                      sl = {
+                          { "Rampas Meme", "en subidas y bajadas acelerás según qué tan inclinada es la pieza.", "on slopes up and down you speed up based on how steep the part is." },
+                          { "Impacto Meme", "si en el aire chocás una cara inclinada, te desvía por ella y te da un empujón hacia arriba para montarla.", "if you hit a slanted face in the air, it redirects you along it and pushes you up to ride it." },
+                          { "Strafe Meme", "girar la cámara mientras te movés suma velocidad (cuanto más rápido vas, menos suma).", "turning the camera while moving adds speed (the faster you go, the less it adds)." },
+                          { "Meme Max Speed", "el tope del impulso de Memedash.", "the cap of Memedash's boost." },
+                      } },
+                    { n = { "Inercia viva", "Live Momentum" }, new = true, t = { "FLOAT" }, s = { "Al aterrizar no frenás de golpe: conservás la velocidad del aire.", "When you land you don't stop suddenly: you keep your air speed." },
+                      h = { "La velocidad baja de a poco y girás normal. Se corta si soltás el joystick o chocás una pared.", "Speed drops little by little and you turn normally. It stops if you let go of the joystick or hit a wall." },
+                      sl = { { "Keep Time", "cuántos segundos dura esa velocidad al tocar el piso.", "how many seconds that speed lasts after landing." } } },
+                    { n = { "Destello", "Flash Dash" }, new = true, t = { "FLOAT", "BUTTON" }, s = { "Un toque y salís disparado hacia adelante.", "One tap and you shoot forward." },
+                      h = { "Funciona en el piso y en el aire, y se apaga solo después de cada uso. Si chocás una pared se corta.", "Works on the ground and in the air, and turns itself off after each use. Hitting a wall stops it." },
+                      sl = { { "Dash Power", "la fuerza del destello.", "the dash strength." } } },
+                    { n = { "Crucero", "Cruise" }, new = true, t = { "FLOAT" }, s = { "Mientras vas hacia adelante, tu velocidad no baja de un mínimo.", "While you go forward, your speed doesn't drop below a minimum." },
+                      h = { "No sube tu velocidad máxima: solo evita que baje del mínimo.", "It doesn't raise your top speed: it only keeps you from dropping below the minimum." },
+                      sl = { { "Cruise Speed", "la velocidad mínima.", "the minimum speed." } } },
+                } },
+                { "SALTO", "JUMP", {
+                    { n = { "Altura de salto", "Jump Height" }, t = { "FLOAT" }, s = { "Saltás más alto.", "You jump higher." }, sl = { { "Height", "la altura del salto.", "the jump height." } } },
+                    { n = { "Auto salto", "Auto Jump" }, t = { "FLOAT" }, s = { "Salta solo cada vez que tocás el piso.", "Jumps by itself every time you touch the ground." }, sl = { { "Jump Rate", "saltos por segundo.", "jumps per second." } } },
+                    { n = { "Bunny Hop", "Bunny Hop" }, t = { "FLOAT" }, s = { "Saltos encadenados sin perder velocidad.", "Chained jumps without losing speed." },
+                      sl = {
+                          { "Mantener salto", "solo hace bhop mientras mantenés el botón de salto.", "only bhops while you hold the jump button." },
+                          { "Bhop acelerado", "ganás velocidad en cada salto.", "you gain speed on every jump." },
+                          { "Salto realista", "salta como lo haría un jugador real.", "jumps the way a real player would." },
+                          { "Bhop Accel", "cuánta velocidad ganás en cada salto. Ojo: va al revés, cuanto más bajo (más negativo) el número, más ganás.", "how much speed you gain on each jump. Careful: it's backwards, the lower (more negative) the number, the more you gain." },
+                      } },
+                    { n = { "Auto acelerar", "Auto Accel" }, s = { "Acelera de a poco hasta tu velocidad máxima.", "Speeds up little by little to your max speed." },
+                      sl = { { "Max / Min Accel", "la aceleración más alta y más baja que puede usar mientras te lleva a la velocidad tope.", "the highest and lowest acceleration it can use while taking you to the top speed." }, { "Max Speed", "la velocidad tope.", "the top speed." } } },
+                    { n = { "Multi salto", "Multi Jump" }, t = { "FLOAT" }, s = { "Podés saltar varias veces en el aire.", "You can jump several times in the air." }, sl = { { "Jumps", "cuántos saltos seguidos.", "how many jumps in a row." } } },

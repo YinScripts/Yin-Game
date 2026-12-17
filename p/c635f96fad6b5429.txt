@@ -1,0 +1,608 @@
+    glyph.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    glyph.BackgroundTransparency = 0.45
+    glyph.BorderSizePixel = 0
+    glyph.Text = candidate.kind == "aura" and "✦" or "◆"
+    glyph.TextColor3 = kindColor
+    glyph.Font = Enum.Font.GothamBlack
+    glyph.TextSize = 18
+    glyph.ZIndex = 12
+    glyph.Parent = card
+    glyph:SetAttribute("IgnoreTextEffect", true)
+    AvatarCorner(glyph, 18)
+    local glyphStroke = YYKitMake("UIStroke")
+    glyphStroke.Color = kindColor
+    glyphStroke.Thickness = 1.5
+    glyphStroke.Transparency = 0.3
+    glyphStroke.Parent = glyph
+
+    local badge = YYKitMake("TextLabel")
+    badge.AnchorPoint = Vector2.new(1, 0)
+    badge.Size = UDim2.fromOffset(0, 18)
+    badge.AutomaticSize = Enum.AutomaticSize.X
+    badge.Position = UDim2.new(1, -8, 0, 10)
+    badge.BackgroundColor3 = kindColor
+    badge.BackgroundTransparency = 0.25
+    badge.BorderSizePixel = 0
+    badge.Text = candidate.kind == "aura" and "AURA" or scriptText("COSMÉTICO", "COSMETIC")
+    badge.TextColor3 = Color3.fromRGB(255, 255, 255)
+    badge.Font = Enum.Font.GothamBlack
+    badge.TextSize = 8
+    badge.ZIndex = 12
+    badge.Parent = card
+    badge:SetAttribute("IgnoreTextEffect", true)
+    AvatarCorner(badge, 9)
+    local badgePadding = YYKitMake("UIPadding")
+    badgePadding.PaddingLeft = UDim.new(0, 7)
+    badgePadding.PaddingRight = UDim.new(0, 7)
+    badgePadding.Parent = badge
+
+    local title = YYKitMake("TextLabel")
+    title.Size = UDim2.new(1, -20, 0, 30)
+    title.Position = UDim2.fromOffset(10, 52)
+    title.BackgroundTransparency = 1
+    title.Text = tostring(candidate.name)
+    title.TextColor3 = palette.Text
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 12
+    title.TextWrapped = true
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.TextYAlignment = Enum.TextYAlignment.Top
+    title.TextTruncate = Enum.TextTruncate.AtEnd
+    title.ZIndex = 12
+    title.Parent = card
+    title:SetAttribute("ThemeTextRole", "Text")
+    title:SetAttribute("IgnoreTextEffect", true)
+
+    -- pie: estado (Tocá para equipar / ✓ Equipado)
+    local state = YYKitMake("TextLabel")
+    state.Size = UDim2.new(1, -20, 0, 20)
+    state.Position = UDim2.new(0, 10, 1, -26)
+    state.BackgroundColor3 = kindColor
+    state.BackgroundTransparency = 1
+    state.BorderSizePixel = 0
+    state.Font = Enum.Font.GothamBold
+    state.TextSize = 10
+    state.ZIndex = 12
+    state.Parent = card
+    state:SetAttribute("IgnoreTextEffect", true)
+    AvatarCorner(state, 10)
+
+    local scale = YYKitMake("UIScale")
+    scale.Scale = 1
+    scale.Parent = card
+
+    local function refresh()
+        if not card.Parent then return end
+        local equipped = AllEquipped[candidate.module] ~= nil
+        local pal = GetAvatarPalette()
+        stroke.Color = equipped and kindColor or pal.Stroke
+        stroke.Thickness = equipped and 2 or 1
+        stroke.Transparency = equipped and 0 or 0.55
+        state.BackgroundTransparency = equipped and 0.15 or 1
+        state.TextColor3 = equipped and Color3.fromRGB(255, 255, 255) or pal.TextDim
+        state.Text = equipped and scriptText("✓ EQUIPADO", "✓ EQUIPPED") or scriptText("Tocá para equipar", "Tap to equip")
+        band.BackgroundTransparency = equipped and 0.25 or 0.55
+    end
+    refresh()
+
+    card.MouseButton1Down:Connect(function()
+        KeyTweenService:Create(scale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.96 }):Play()
+    end)
+    card.MouseButton1Up:Connect(function()
+        KeyTweenService:Create(scale, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    end)
+    card.MouseLeave:Connect(function()
+        KeyTweenService:Create(scale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    end)
+    card.MouseButton1Click:Connect(function()
+        allTestCandidate(candidate)
+    end)
+
+    return { Holder = card, Refresh = refresh }
+end
+
+function allRebuildRows()
+    if not AllTabVisible then
+        allSetStatus(tostring(#AllCandidates) .. " candidatos descubiertos • abrí la pestaña para verlos")
+        return
+    end
+    -- Abrir/cerrar la pestaña ya no destruye y recrea las tarjetas: solo se rearma si algo cambio
+    if not AllUI.Dirty and #AllRows > 0 then
+        allRefreshCards()
+        return
+    end
+    AllUI.Dirty = false
+    allClearRows()
+    local matched = 0
+    local shown = 0
+    for _, candidate in ipairs(AllCandidates) do
+        if allMatchesSearch(candidate) then
+            matched = matched + 1
+            if shown < ALL_MAX_VISIBLE then
+                shown = shown + 1
+                AllRows[#AllRows + 1] = allCreateCard(candidate, shown)
+            end
+        end
+    end
+    allSetCount(#AllCandidates)
+    if matched > shown then
+        allSetStatus(tostring(shown) .. "/" .. tostring(matched) .. " tarjetas visibles (máx " .. tostring(ALL_MAX_VISIBLE) .. ") • buscá para encontrar rápido")
+    elseif matched == 0 and AllUI.Filter == "equipped" then
+        allSetStatus("No tenés nada equipado • tocá una tarjeta para equiparla")
+    else
+        allSetStatus(tostring(shown) .. " tarjetas visibles • " .. tostring(#AllCandidates) .. " candidatos descubiertos")
+    end
+end
+
+function allDiscoverCandidates()
+    if AllDiscoveryRunning then return end
+    AllDiscoveryRunning = true
+    AllDiscoveryToken = AllDiscoveryToken + 1
+    local token = AllDiscoveryToken
+    allClearRows()
+    AllUI.Dirty = true
+    AllCandidates = {}
+    allSetCount(0)
+    allSetStatus("Descubriendo módulos bajo Cosmetics...")
+
+    task.spawn(function()
+        local items = ReplicatedStorage:FindFirstChild("Items")
+        local roots = {}
+        if items then
+            local baseItems = items:FindFirstChild("BaseItems")
+            local baseCosmetics = baseItems and baseItems:FindFirstChild("Cosmetics")
+            if baseCosmetics then roots[#roots + 1] = baseCosmetics end
+            local itemPacks = items:FindFirstChild("ItemPacks")
+            if itemPacks then roots[#roots + 1] = itemPacks end
+        end
+
+        local queue = {}
+        for _, root in ipairs(roots) do queue[#queue + 1] = root end
+        local queueIndex = 1
+        local visited = {}
+        local seenModules = {}
+        local scanned = 0
+        local limitReached = false
+
+        while queueIndex <= #queue and scanned < AllMaxDiscoveryNodes and token == AllDiscoveryToken do
+            local batch = 0
+            while batch < AllDiscoveryBatch
+                and queueIndex <= #queue
+                and scanned < AllMaxDiscoveryNodes
+                and token == AllDiscoveryToken do
+                local node = queue[queueIndex]
+                queueIndex = queueIndex + 1
+                batch = batch + 1
+                scanned = scanned + 1
+                if node and not visited[node] then
+                    visited[node] = true
+                    if node:IsA("ModuleScript") and allIsCosmeticsPath(node)
+                        and not allIsExcludedName(node.Name)
+                        and not seenModules[node] then
+                        local characterModel = node:FindFirstChild("CharacterClassic")
+                            or node:FindFirstChild("Character")
+                        local auraObject = node:FindFirstChild("Aura")
+                        local candidateKind
+                        if characterModel and characterModel:IsA("Model") then
+                            candidateKind = "model"
+                        elseif auraObject
+                            and (auraObject:IsA("BasePart") or auraObject:IsA("Model")) then
+                            candidateKind = "aura"
+                        end
+                        if candidateKind then
+                            seenModules[node] = true
+                            AllCandidates[#AllCandidates + 1] = {
+                                name = node.Name,
+                                path = allPathOf(node),
+                                module = node,
+                                kind = candidateKind,
+                            }
+                        end
+                    end
+                    if node:IsA("Folder") then
+                        local nodeName = allLower(node.Name)
+                        local skipFolder = nodeName == "emotes"
+                            or nodeName == "boomboxes"
+                            or nodeName == "loadout"
+                            or nodeName == "carryanimations"
+                        if not skipFolder then
+                            for _, child in ipairs(node:GetChildren()) do
+                                if child:IsA("Folder") or child:IsA("ModuleScript") then
+                                    queue[#queue + 1] = child
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            allSetCount(#AllCandidates)
+            allSetStatus("Escaneando " .. tostring(scanned) .. " nodos • " .. tostring(#AllCandidates) .. " candidatos")
+            task.wait(AllDiscoveryWait)
+        end
+
+        if scanned >= AllMaxDiscoveryNodes and queueIndex <= #queue then
+            limitReached = true
+        end
+        table.sort(AllCandidates, function(a, b)
+            local al = allLower(a.name)
+            local bl = allLower(b.name)
+            if al == bl then return allLower(a.path) < allLower(b.path) end
+            return al < bl
+        end)
+        AllDiscoveryRunning = false
+        allSetCount(#AllCandidates)
+        if AllTabVisible then
+            allRebuildRows()
+        end
+        if limitReached then
+            allSetStatus("Límite alcanzado • " .. tostring(#AllCandidates) .. " candidatos • pulsa REFRESH")
+        else
+            allSetStatus("Terminado • " .. tostring(#AllCandidates) .. " candidatos • busca o desplázate")
+        end
+    end)
+end
+
+local AllRefresh = AllDesign.Button(AllCatalogPage, "↻  ACTUALIZAR LISTA", "↻  REFRESH LIST", allDiscoverCandidates, false)
+local AllRemove = AllDesign.Button(AllCatalogPage, "×  QUITAR TODO", "×  REMOVE ALL", allRemoveCurrent, true)
+AllRefresh.Name = "AllRefresh"
+AllRemove.Name = "AllRemove"
+AllRefresh.LayoutOrder = 3
+AllRemove.LayoutOrder = 4
+
+-- Re-equipar al recrearse el rig visual (Workspace.Rigs.<jugador>)
+task.spawn(function()
+    local rigs = Workspace:FindFirstChild("Rigs") or Workspace:WaitForChild("Rigs", 30)
+    if not rigs then return end
+    rigs.ChildAdded:Connect(function(child)
+        if child.Name ~= LocalPlayer.Name or AllEquippedCount == 0 then return end
+        task.delay(0.6, function()
+            if child.Parent then
+                allReequipAll()
+            end
+        end)
+    end)
+end)
+
+TabAll:ResetContentContainer()
+
+-- ===== Página 2 del carrusel: Cosmetics Changer =====
+-- Diseño: el del cambiador visual de Emote (PC). Lógica: cosmético visual de Unlock All (ver CosVis más abajo).
+local AllCosmeticsPage = allMakeCarouselPage("AllCosmeticsCarouselContent")
+AllCarouselPages.Cosmetics = AllCosmeticsPage
+TabAll:SetContentContainer(AllCosmeticsPage)
+
+AllDesign.Header(
+    AllCosmeticsPage,
+    "CAMBIADOR DE COSMÉTICOS", "COSMETICS CHANGER",
+    "Escribe el nombre del cosmético actual y el cosmético que quieres usar.",
+    "Enter the current cosmetic name and the cosmetic you want to use."
+)
+
+local cosCurrentName = ""
+local cosNewName = ""
+local cosStatusLabel
+local cosSwaps = {}
+
+local function cosTrim(value)
+    local text = tostring(value or "")
+    text = text:gsub("^%s+", "")
+    text = text:gsub("%s+$", "")
+    return text
+end
+
+local function cosSetStatus(text, color)
+    AllDesign.SetStatus(cosStatusLabel, text, color)
+end
+
+local function cosCreateNameBox(titleSpanish, titleEnglish, placeholderSpanish, placeholderEnglish, setter)
+    local input = AllDesign.Field(AllCosmeticsPage, titleSpanish, titleEnglish, placeholderSpanish, placeholderEnglish)
+    input.Name = "AllCosmeticNameInput"
+    input:GetPropertyChangedSignal("Text"):Connect(function()
+        setter(cosTrim(input.Text))
+    end)
+    return input
+end
+
+cosCreateNameBox(
+    "COSMÉTICO ACTUAL", "CURRENT COSMETIC",
+    "Nombre del cosmético que tenés puesto", "Name of the cosmetic you wear",
+    function(value) cosCurrentName = value end
+)
+cosCreateNameBox(
+    "COSMÉTICO NUEVO", "NEW COSMETIC",
+    "Nombre del cosmético que querés ver", "Name of the cosmetic you want",
+    function(value) cosNewName = value end
+)
+
+-- Cosmético visual con el método de Unlock All (antes: swap de dara, que intercambiaba los hijos de los dos
+-- cosméticos dentro de ReplicatedStorage.Items). Ahora, al armarse TU personaje (Objects.Game.Character.Rig → BuildRig)
+-- se cambia la lista Cosmetics solo en tu cliente: se quita el actual y se pone el nuevo. Nada se manda al servidor.
+-- Se ve al aparecer / reaparecer (un personaje ya armado no se vuelve a armar). Sirve para cosméticos, personajes y
+-- auras (van en la misma lista). Nombres: Items.Registry.TryGetByName (y sin distinguir mayúsculas si no coincide).
+-- cosSwaps[idActual] = { to = idNuevo, fromName, toName }. Una sola tabla local por el límite de 200 registros.
+local CosVis = {}
+function CosVis.Req(...)
+    local names = { ... }
+    local ok, res = pcall(function()
+        local cur = ReplicatedStorage
+        for _, name in ipairs(names) do
+            cur = cur and cur:WaitForChild(name, 10)
+        end
+        if not cur then error("ruta no encontrada") end
+        return require(cur)
+    end)
+    if ok then return res end
+    warn("[Cosmetics Changer] no se pudo cargar " .. table.concat(names, ".") .. " -> " .. tostring(res))
+    return nil
+end
+function CosVis.Load()
+    CosVis.Registry = CosVis.Registry or CosVis.Req("Items", "Registry")
+    CosVis.Rig = CosVis.Rig or CosVis.Req("Objects", "Game", "Character", "Rig")
+    return CosVis.Registry ~= nil and CosVis.Rig ~= nil
+end
+-- nombre exacto primero; si no, sin distinguir mayúsculas
+function CosVis.Find(name)
+    local entry = nil
+    pcall(function() entry = CosVis.Registry.TryGetByName(name) end)
+    if entry and entry.Id then return entry.Id, entry.Module.Name end
+    local lower = string.lower(name)
+    local okAll, all = pcall(CosVis.Registry.GetAll)
+    if okAll and type(all) == "table" then
+        local n = 0
+        for id, e in pairs(all) do
+            n = n + 1
+            if n % 200 == 0 then task.wait() end
+            local okN, modName = pcall(function() return e.Module.Name end)
+            if okN and type(modName) == "string" and string.lower(modName) == lower then
+                return id, modName
+            end
+        end
+    end
+    return nil, nil
+end
+-- los módulos del juego pueden venir congelados: igual que Unlock All, se pide poder escribir
+function CosVis.Writable(tbl)
+    local function probe() return pcall(function() tbl.__yy_probe = nil end) end
+    if probe() then return true end
+    if type(setreadonly) == "function" then pcall(setreadonly, tbl, false) end
+    if probe() then return true end
+    if type(make_writeable) == "function" then pcall(make_writeable, tbl) end
+    return probe()
+end
+function CosVis.Wrap(orig)
+    return function(self, ...)
+        if next(cosSwaps) ~= nil and not self.Built and type(self.Cosmetics) == "table"
+            and self.RigTerm and self.Actions and self.ToolSkins and self.Boombox
+        then
+            local isLocal = false
+            pcall(function() isLocal = self.Parent ~= nil and self.Parent.Local == true end)
+            if isLocal then
+                local ok, err = pcall(function()
+                    local out, seen, present, applied, missing = {}, {}, {}, {}, {}
+                    for _, id in ipairs(self.Cosmetics) do present[id] = true end
+                    for _, id in ipairs(self.Cosmetics) do
+                        local s = cosSwaps[id]
+                        local final = s and s.to or id
+                        if not seen[final] then
+                            out[#out + 1] = final
+                            seen[final] = true
+                        end
+                        if s then applied[#applied + 1] = s.fromName .. " → " .. s.toName end
+                    end
+                    for from, s in pairs(cosSwaps) do
+                        if not present[from] then missing[#missing + 1] = s.fromName end
+                    end
+                    self.Cosmetics = out
+                    task.defer(function()
+                        if #applied > 0 then
+                            cosSetStatus(scriptText("Aplicado en tu personaje: ", "Applied on your character: ") .. table.concat(applied, ", "), Color3.fromRGB(150, 255, 190))
+                        elseif #missing > 0 then
+                            cosSetStatus(scriptText("No tenías puesto: ", "You were not wearing: ") .. table.concat(missing, ", "), Color3.fromRGB(255, 185, 115))
+                        end
+                    end)
+                end)
+                if not ok then warn("[Cosmetics Changer] BuildRig: " .. tostring(err)) end
+            end
+        end
+        return orig(self, ...)
+    end
+end
+-- pone el gancho (o lo vuelve a poner si Unlock All lo sacó al apagarse y restaurar su original)
+function CosVis.Ensure()
+    local rig = CosVis.Rig
+    if not rig then return false end
+    if CosVis.Wrapper and rig.BuildRig == CosVis.Wrapper then return true end
+    if type(rig.BuildRig) ~= "function" or not CosVis.Writable(rig) then return false end
+    CosVis.Wrapper = CosVis.Wrap(rig.BuildRig)
+    rig.BuildRig = CosVis.Wrapper
+    return true
+end
+
+local function cosApply()
+    local current = cosTrim(cosCurrentName)
+    local target = cosTrim(cosNewName)
+    if current == "" or target == "" then
+        cosSetStatus(scriptText("Faltan los dos nombres de cosmético.", "Both cosmetic names are required."), Color3.fromRGB(255, 185, 115))
+        return
+    end
+    if current == target then
+        cosSetStatus(scriptText("El cosmético actual y el nuevo deben ser diferentes.", "The current and new cosmetic must be different."), Color3.fromRGB(255, 185, 115))
+        return
+    end
+    cosSetStatus(scriptText("Buscando cosméticos...", "Searching cosmetics..."), Color3.fromRGB(175, 185, 205))
+    task.spawn(function()
+        if not CosVis.Load() then
+            cosSetStatus(scriptText("No se cargaron los módulos del juego.", "The game modules did not load."), Color3.fromRGB(255, 125, 125))
+            return
+        end
+        local fromId, fromName = CosVis.Find(current)
+        local toId, toName = CosVis.Find(target)
+        if not fromId or not toId then
+            cosSetStatus(scriptText("No se encontró alguno de los nombres. Revisá cómo se escribe.", "One of the names was not found. Check the spelling."), Color3.fromRGB(255, 125, 125))
+            return
+        end
+        if fromId == toId then
+            cosSetStatus(scriptText("El cosmético actual y el nuevo deben ser diferentes.", "The current and new cosmetic must be different."), Color3.fromRGB(255, 185, 115))
+            return
+        end
+        if not CosVis.Ensure() then
+            cosSetStatus(scriptText("No se pudo enganchar el armado del personaje.", "Could not hook the character build."), Color3.fromRGB(255, 125, 125))
+            return
+        end
+        cosSwaps[fromId] = { to = toId, fromName = fromName, toName = toName }
+        cosSetStatus(scriptText("Aplicado: ", "Applied: ") .. fromName .. " → " .. toName
+            .. scriptText(" · se ve al aparecer o reaparecer.", " · it shows when you spawn or respawn."), Color3.fromRGB(150, 255, 190))
+        print("✅ COSMETICS CHANGER: " .. fromName .. " → " .. toName)
+    end)
+end
+
+local function cosReset()
+    local count = 0
+    for _ in pairs(cosSwaps) do count = count + 1 end
+    table.clear(cosSwaps)
+    if count == 0 then
+        cosSetStatus(scriptText("No hay cosméticos cambiados para restablecer.", "There are no swapped cosmetics to reset."), Color3.fromRGB(255, 185, 115))
+    else
+        cosSetStatus(scriptText("Cosméticos restablecidos: vuelven los tuyos al reaparecer.", "Cosmetics reset: yours come back when you respawn."), Color3.fromRGB(150, 255, 190))
+    end
+end
+
+AllDesign.Button(AllCosmeticsPage, "APLICAR COSMÉTICO", "APPLY COSMETIC", cosApply, true)
+AllDesign.Button(AllCosmeticsPage, "RESTABLECER COSMÉTICOS", "RESET COSMETICS", cosReset, false)
+cosStatusLabel = AllDesign.Status(AllCosmeticsPage, "Listo para aplicar un cambio de cosmético.", "Ready to apply a cosmetic change.")
+
+TabAll:ResetContentContainer()
+
+-- Orden de la página según el orden en que se crearon los elementos (mezcla de elementos de la librería y cajas propias)
+for index, child in ipairs(AllCosmeticsPage:GetChildren()) do
+    if child:IsA("GuiObject") then
+        child.LayoutOrder = index
+    end
+end
+allUpdateCarouselHeight(AllCosmeticsPage)
+allUpdateCarouselHeight(AllCatalogPage)
+
+-- ===== Página 3 del carrusel: Tools Skin Changer =====
+-- Lógica: skin visual de Unlock All (antes: swap de Dara Hub, que intercambiaba los hijos de dos skins dentro de
+-- ReplicatedStorage.Tools.<Tool>.Variants). Ahora, cuando TU herramienta lee DataRegistry:Get("ToolSkins") al
+-- equiparse (ToolProfile.CharacterVisuals), en tu cliente se quita la skin real de ese tool y se pone la elegida.
+-- Los colocables (trampolín, mina...) los arma DeployableService.Build con el atributo "Skin": si son tuyos se les
+-- pone la skin elegida, solo en tu pantalla. Nada se manda al servidor. Se ve al volver a equipar el tool.
+do
+    local AllSkinsPage = allMakeCarouselPage("AllSkinsCarouselContent")
+    AllCarouselPages.Skins = AllSkinsPage
+    TabAll:SetContentContainer(AllSkinsPage)
+
+    AllDesign.Header(
+        AllSkinsPage,
+        "CAMBIADOR DE SKINS DE TOOLS", "TOOLS SKIN CHANGER",
+        "Escribe el tool, la skin actual y la skin que quieres usar.",
+        "Enter the tool, the current skin and the skin you want to use."
+    )
+
+    -- Swaps[nombreDelTool] = { skin = idSkin o false (= Default), skinName }; ToolOf[idSkin] = nombre del tool
+    local ToolVis = { Swaps = {}, ToolOf = {} }
+    local currentToolInput = ""
+    local currentSkinInput = ""
+    local selectedSkinInput = ""
+    local skinStatusLabel
+
+    local function skinTrim(value)
+        local text = tostring(value or "")
+        text = text:gsub("^%s+", "")
+        text = text:gsub("%s+$", "")
+        return text
+    end
+
+    local function skinSetStatus(text, color)
+        AllDesign.SetStatus(skinStatusLabel, text, color)
+    end
+
+    local function skinCreateBox(titleSpanish, titleEnglish, placeholderSpanish, placeholderEnglish, setter)
+        local input = AllDesign.Field(AllSkinsPage, titleSpanish, titleEnglish, placeholderSpanish, placeholderEnglish)
+        input.Name = "AllSkinNameInput"
+        input:GetPropertyChangedSignal("Text"):Connect(function()
+            setter(skinTrim(input.Text))
+        end)
+        return input
+    end
+
+    skinCreateBox(
+        "NOMBRE DEL TOOL", "TOOL NAME",
+        "Nombre del tool", "Enter tool name",
+        function(value) currentToolInput = value end
+    )
+    skinCreateBox(
+        "SKIN ACTUAL", "CURRENT SKIN",
+        "Skin que tenés (opcional)", "Skin you have (optional)",
+        function(value) currentSkinInput = value end
+    )
+    skinCreateBox(
+        "SKIN NUEVA", "NEW SKIN",
+        "Skin que querés ver (Default = sin skin)", "Skin you want (Default = no skin)",
+        function(value) selectedSkinInput = value end
+    )
+
+    local function skinKey(text) return string.lower((tostring(text or ""):gsub("%s+", ""))) end
+
+    function ToolVis.Req(...)
+        local names = { ... }
+        local ok, res = pcall(function()
+            local cur = ReplicatedStorage
+            for _, name in ipairs(names) do
+                cur = cur and cur:WaitForChild(name, 10)
+            end
+            if not cur then error("ruta no encontrada") end
+            return require(cur)
+        end)
+        if ok then return res end
+        warn("[Tools Skin Changer] no se pudo cargar " .. table.concat(names, ".") .. " -> " .. tostring(res))
+        return nil
+    end
+
+    -- tool por nombre (sin espacios ni mayúsculas): ReplicatedStorage.Tools.<Tool> con su carpeta Variants
+    function ToolVis.FindTool(name)
+        local tools = ReplicatedStorage:FindFirstChild("Tools")
+        if not tools then return nil end
+        local exact = tools:FindFirstChild(name)
+        if exact and exact:FindFirstChild("Variants") then return exact end
+        local key = skinKey(name)
+        for _, tool in ipairs(tools:GetChildren()) do
+            if skinKey(tool.Name) == key and tool:FindFirstChild("Variants") then return tool end
+        end
+        return nil
+    end
+
+    -- skins del Registry: items con "Original" (ObjectValue al tool), igual que Unlock All y el menú del juego
+    function ToolVis.FindSkin(tool, name)
+        if not ToolVis.Registry then return nil end
+        local key = skinKey(name)
+        local okAll, all = pcall(ToolVis.Registry.GetAll)
+        if not okAll or type(all) ~= "table" then return nil end
+        local n = 0
+        for id, entry in pairs(all) do
+            n = n + 1
+            if n % 200 == 0 then task.wait() end
+            local okE, toolName, moduleName = pcall(function()
+                local original = entry.Module:FindFirstChild("Original")
+                if original and original:IsA("ObjectValue") and original.Value then
+                    return original.Value.Name, entry.Module.Name
+                end
+                return nil, nil
+            end)
+            if okE and toolName then
+                ToolVis.ToolOf[id] = toolName
+                if toolName == tool.Name and skinKey(moduleName) == key then return id, moduleName end
+            end
+        end
+        return nil
+    end
+
+    -- lista ToolSkins (ids de skins): se sacan las skins de los tools cambiados y se ponen las elegidas
+    function ToolVis.Substitute(value)
+        local out, seen = {}, {}
+        if type(value) == "table" then
+            for _, id in ipairs(value) do
+                local toolName = ToolVis.ToolOf[id]
+                if toolName == nil then
+                    pcall(function()

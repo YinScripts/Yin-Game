@@ -1,0 +1,638 @@
+                local s = mag >= MV.MAX and mag or math.min(mag + MV.AirGain * MV.U * dt, MV.MAX)
+                reg:Set("Velocity", Vector3.new(dir.X * s, v.Y, dir.Z * s))
+            end
+        end
+    end
+
+    -- DESPUÉS del Update del juego
+    function MV.post(self, dt)
+        local now = os.clock()
+        local reg = self.DataRegistry
+        local grounded = reg:Get("Grounded") == true
+        local v = reg:Get("Velocity")
+        if typeof(v) ~= "Vector3" then return end
+        local flat = Vector3.new(v.X, 0, v.Z)
+        local mag = flat.Magnitude
+        local pre = MV.preVel
+        local preFlat = typeof(pre) == "Vector3" and Vector3.new(pre.X, 0, pre.Z) or Vector3.zero
+
+        -- v59 DESTELLO EN EL SUELO: Run aplica la fricción entera (Helpers.ApplyFriction: ~8% por frame a 60 fps), así
+        -- que en el suelo el impulso moría enseguida (en el aire Air no frena). Durante el Destello se vuelve a poner su
+        -- velocidad DESPUÉS del juego y se manda al BaseMover en este mismo frame (Constraints:Update, igual que el
+        -- juego); al terminar, 0.35 s de arrastre que baja de a poco. Si chocas con una pared (WallImpact) se corta.
+        if MV.dashDir and now < MV.dashUntil and grounded then
+            if mag < MV.preMag * 0.6 then
+                MV.dashUntil, MV.dashDir, MV.dashCarryUntil = 0, nil, 0
+            else
+                local tD = (now - MV.dashStart) / MV.DASH_TIME
+                local sD = MV.DashPower * MV.U * (1 - 0.55 * tD * tD)
+                MV.applyNow(self, Vector3.new(MV.dashDir.X * sD, v.Y, MV.dashDir.Z * sD))
+            end
+            return
+        end
+        if MV.dashCarryDir and now < MV.dashCarryUntil and grounded then
+            if mag < MV.preMag * 0.6 then
+                MV.dashCarryUntil = 0
+            else
+                local tC = (now - MV.dashCarryStart) / MV.DASH_CARRY
+                local sC = MV.DashPower * MV.U * 0.45 * (1 - 0.6 * tC)
+                if mag < sC then
+                    local dirC = mag > 1 * MV.U and flat.Unit or MV.dashCarryDir
+                    MV.applyNow(self, Vector3.new(dirC.X * sC, v.Y, dirC.Z * sC))
+                end
+                return
+            end
+        end
+
+        -- PIXEL SURF: la pared te frena (WallImpact): se mantiene la velocidad que traías, deslizándote por la pared
+        if MV.surfing and MV.surfNormal then
+            local along = flat - MV.surfNormal * flat:Dot(MV.surfNormal)
+            -- pierde ~15% por segundo (no es infinita)
+            local keep = math.min(math.max(MV.surfSpeed * (1 - 0.15 * dt), 0), MV.MAX)
+            MV.surfSpeed = keep
+            if along.Magnitude > 0.3 * MV.U and keep > along.Magnitude then
+                reg:Set("Velocity", Vector3.new(along.Unit.X * keep, v.Y, along.Unit.Z * keep))
+            end
+            return
+        end
+
+        -- REBOTE DE PARED: chocaste de frente (el juego te cortó más de la mitad de la velocidad) -> rebotas
+        -- v59: con Pixel surf encendido, en el aire no rebota (antes, al llegar subiendo a la pared, el rebote te
+        -- tiraba para el otro lado antes de que el surf se enganchara)
+        if MV.Bounce and not (MV.Surf and not grounded) and now >= MV.bounceReadyAt and preFlat.Magnitude > 8 * MV.U
+            and mag < preFlat.Magnitude * 0.5 then
+            local hit = MV.wallHit(self, preFlat.Unit, 1.5)
+            if hit then
+                local n = Vector3.new(hit.Normal.X, 0, hit.Normal.Z).Unit
+                if preFlat:Dot(n) < 0 then
+                    local out = (preFlat - 2 * preFlat:Dot(n) * n) * MV.BouncePower
+                    if out.Magnitude > MV.MAX then out = out.Unit * MV.MAX end
+                    reg:Set("Velocity", Vector3.new(out.X, v.Y, out.Z))
+                    MV.bounceReadyAt = now + 0.25
+                    MV.keepUntil = 0
+                    return
+                end
+            end
+        end
+
+        local m = MV.moveInfo(self)
+
+        -- CRUCERO: mientras vas para adelante tu velocidad no baja del mínimo (no sube tu máximo)
+        if MV.Cruise and m and (m.MoveType == "Run" or m.MoveType == "Slide" or m.MoveType == "Air") and not m.Swimming
+            and not m.Wallrunning and not (not grounded and MV.othersOwnAir()) then
+            local wish, md = MV.wish(reg)
+            local target = MV.CruiseSpeed * MV.U
+            if wish and md and md.Z < -0.3 and mag < target then
+                local dir = mag > 1 * MV.U and flat.Unit or wish
+                reg:Set("Velocity", Vector3.new(dir.X * target, v.Y, dir.Z * target))
+                v = reg:Get("Velocity")
+                flat = Vector3.new(v.X, 0, v.Z)
+                mag = flat.Magnitude
+            end
+        end
+
+        -- INERCIA VIVA: el juego frena al tocar el suelo (Run aplica la fricción entera); se devuelve la velocidad del
+        -- aire bajando de a poco. La dirección la sigue decidiendo el juego (giras normal).
+        if not (MV.Keep and now < MV.keepUntil) or MV.othersOwnAir() then return end
+        if not grounded then return end
+        if not (m and (m.MoveType == "Run" or m.MoveType == "Slide") and not m.Swimming) then
+            MV.keepUntil = 0
+            return
+        end
+        -- soltaste el joystick o chocaste con una pared (el WallImpact del juego cortó la velocidad): se termina
+        if not MV.wish(reg) or mag < MV.preMag * 0.6 or mag < 0.01 then
+            MV.keepUntil = 0
+            return
+        end
+        local t = (now - MV.keepStart) / MV.KeepTime
+        local target = MV.keepSpeed * (1 - 0.5 * t)
+        if mag < target then
+            reg:Set("Velocity", Vector3.new(flat.X / mag * target, v.Y, flat.Z / mag * target))
+        end
+    end
+
+    -- PASO FANTASMA y salto desde PIXEL SURF: dentro de AttemptJump (el mismo momento en que el juego decide si saltas)
+    function MV.tryGhost(self, stats)
+        local reg = self.DataRegistry
+        local now = os.clock()
+        if reg:Get("Grounded") == true then
+            MV.groundJumpAt = now  -- salto normal desde el suelo
+            return false
+        end
+        if self.State == "WallrunLeft" or self.State == "WallrunRight" then return false end
+        local m = MV.moveInfo(self)
+        if m and m.CanJump == false then return false end
+        local surfJump = MV.Surf and MV.surfing
+        if not surfJump then
+            if not MV.Ghost or MV.ghostUsed or now - MV.lastGroundedAt > MV.GhostTime then return false end
+            if now - MV.groundJumpAt <= MV.GhostTime + 0.3 then return false end  -- ya saltaste: no es caída de borde
+            MV.ghostUsed = true
+        end
+        MV.surfing = false
+        MV.groundJumpAt = now
+        pcall(function() self:EndClimb() end)
+        self.JumpAmount = 0
+        self:Jump(stats or self.MoveStats:GetMoveStats(), true)
+        return true
+    end
+
+    -- MURO ETERNO: después del salto de wallrun del juego se agrega más empuje desde la pared y, si querés, más subida
+    function MV.afterWallJump(self, wallDir)
+        local reg = self.DataRegistry
+        if typeof(wallDir) == "Vector3" and MV.WallPush > 1 then
+            local v = reg:Get("Velocity")
+            if typeof(v) == "Vector3" then
+                local extra = Vector3.new(wallDir.X, 0, wallDir.Z) * 90 * 30 * (MV.WallPush - 1)
+                local out = v + extra
+                local flatOut = Vector3.new(out.X, 0, out.Z)
+                if flatOut.Magnitude > MV.MAX then flatOut = flatOut.Unit * MV.MAX end
+                reg:Set("Velocity", Vector3.new(flatOut.X, out.Y, flatOut.Z))
+            end
+        end
+        if MV.WallLift > 0 then
+            -- el juego pone la subida un frame después del salto: esto va un frame más tarde
+            local char = self.Character
+            task.spawn(function()
+                task.wait()
+                task.wait()
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+                if root and char == LocalPlayer.Character then
+                    local av = root.AssemblyLinearVelocity
+                    if av.Y < MV.WallLift then
+                        root.AssemblyLinearVelocity = Vector3.new(av.X, MV.WallLift, av.Z)
+                    end
+                end
+            end)
+        end
+    end
+
+    function MV.ensureHook()
+        if MV.hooked then return true end
+        local ok, mod = pcall(function()
+            return require(ReplicatedStorage.Objects.Game.Character.Client.Movement)
+        end)
+        if not ok or type(mod) ~= "table" or type(mod.Update) ~= "function" or type(mod.AttemptJump) ~= "function"
+            or type(mod.Jump) ~= "function" then
+            return false
+        end
+        local function report(e)
+            if tostring(e) ~= MV.err then
+                MV.err = tostring(e)
+                warn("[Movimientos YY] " .. MV.err)
+            end
+        end
+        local oldUpdate = mod.Update
+        mod.Update = function(self, dt, ...)
+            local mine = MV.active() and MV.isMine(self)
+            if mine then
+                local stepDt = tonumber(dt) or 1 / 60
+                local okP, e = pcall(MV.pre, self, stepDt)
+                if not okP then report(e) end
+                if MV.Meme.Enabled then
+                    local okM, errM = pcall(MV.memePre, self, stepDt)
+                    if not okM then report(errM) end
+                end
+                MV.preVel = nil
+                pcall(function() MV.preVel = self.DataRegistry:Get("Velocity") end)
+            end
+            oldUpdate(self, dt, ...)
+            if mine then
+                local stepDt = tonumber(dt) or 1 / 60
+                local okQ, e = pcall(MV.post, self, stepDt)
+                if not okQ then report(e) end
+                if MV.Meme.Enabled then
+                    local okM, errM = pcall(MV.memePost, self, stepDt)
+                    if not okM then report(errM) end
+                end
+            end
+        end
+        local oldAttempt = mod.AttemptJump
+        mod.AttemptJump = function(self, stats, xbox, ...)
+            -- v59: Wall Hop llama a AttemptJump solo (sin que aprietes saltar: JumpHeldDown no está en true) apenas
+            -- entrás al wallrun y te tiraba de la pared. Con Pixel surf encendido ese salto automático se ignora;
+            -- si apretás saltar (JumpReact pone JumpHeldDown = true) saltás normal.
+            if MV.Surf and MV.isMine(self) and self.JumpHeldDown ~= true
+                and (self.State == "WallrunLeft" or self.State == "WallrunRight") then
+                return
+            end
+            if (MV.Ghost or MV.Surf) and MV.isMine(self) then
+                local okG, done = pcall(MV.tryGhost, self, stats)
+                if okG and done then return end
+                if not okG then report(done) end
+            end
+            return oldAttempt(self, stats, xbox, ...)
+        end
+        local oldJump = mod.Jump
+        mod.Jump = function(self, ...)
+            local wall = MV.Wall and MV.isMine(self) and (self.State == "WallrunLeft" or self.State == "WallrunRight")
+            local wallDir = nil
+            if wall then pcall(function() wallDir = self.DataRegistry:Get("WallrunDir") end) end
+            local results = table.pack(oldJump(self, ...))
+            if wall then
+                local okW, e = pcall(MV.afterWallJump, self, wallDir)
+                if not okW then report(e) end
+            end
+            return table.unpack(results, 1, results.n)
+        end
+        MV.hooked = true
+        return true
+    end
+
+    -- al encender: si no se puede instalar el hook, el toggle vuelve a apagarse
+    function MV.enable(toggleRef, name)
+        if MV.ensureHook() then return true end
+        if toggleRef and toggleRef.SetValue then
+            task.defer(function() pcall(toggleRef.SetValue, false) end)
+        end
+        warn("[" .. name .. "] No disponible: falta ReplicatedStorage.Objects.Game.Character.Client.Movement en este juego")
+        return false
+    end
+
+    function MV.dash()
+        local now = os.clock()
+        if now < MV.dashReadyAt then return end
+        if not MV.ensureHook() then return end
+        MV.dashReadyAt = now + MV.DASH_COOLDOWN
+        MV.dashPendingAt = now
+    end
+
+    -- ---------- interfaz ----------
+    local T = {}
+
+    -- Orden 0.80: por encima de la cabecera VELOCIDAD (1.00).
+    YYPlace(TabMove, 0.80)
+    T.Meme = TabMove:CreateFloatingToggle("Memedash Move", "Memedash Move", false, function(state)
+        if state and not MV.enable(T.Meme, "Memedash Move") then
+            MV.Meme.Enabled = false
+            return
+        end
+        MV.memeReset()
+        MV.Meme.Enabled = state == true
+    end)
+    TabMove:CreateToggle("Rampas Meme", "Slope Boost", true, function(state)
+        MV.Meme.Ramp = state == true
+    end)
+    TabMove:CreateToggle("Impacto Meme", "Ramp Impact", true, function(state)
+        MV.Meme.Impact = state == true
+    end)
+    TabMove:CreateToggle("Strafe Meme", "Camera Strafe", true, function(state)
+        MV.Meme.Strafe = state == true
+    end)
+    TabMove:CreateSlider("Meme Max Speed", 40, 180, MV.Meme.Cap, function(value)
+        MV.Meme.Cap = math.clamp(tonumber(value) or 115, 40, 180)
+        MV.Meme.Bank = math.min(MV.Meme.Bank, MV.Meme.Cap)
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 1.50)
+    T.Keep = TabMove:CreateFloatingToggle("Inercia viva", "Live Momentum", false, function(state)
+        if state and not MV.enable(T.Keep, "Inercia viva") then MV.Keep = false return end
+        MV.Keep = state and true or false
+        if not MV.Keep then MV.keepUntil = 0 end
+    end)
+    TabMove:CreateSlider("Keep Time", 0.1, 1, MV.KeepTime, function(value)
+        MV.KeepTime = math.clamp(tonumber(value) or 0.35, 0.1, 1)
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 1.60)
+    T.Dash = TabMove:CreateFloatingToggle("Destello", "Flash Dash", false, function(state)
+        if not state then return end
+        MV.dash()
+        task.defer(function()
+            if T.Dash and T.Dash.SetValue then T.Dash.SetValue(false) end
+        end)
+    end)
+    TabMove:CreateSlider("Dash Power", 30, 200, MV.DashPower, function(value)
+        MV.DashPower = math.clamp(tonumber(value) or 90, 30, 200)
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 1.70)
+    T.Cruise = TabMove:CreateFloatingToggle("Crucero", "Cruise", false, function(state)
+        if state and not MV.enable(T.Cruise, "Crucero") then MV.Cruise = false return end
+        MV.Cruise = state and true or false
+    end)
+    TabMove:CreateSlider("Cruise Speed", 10, 80, MV.CruiseSpeed, function(value)
+        MV.CruiseSpeed = math.clamp(tonumber(value) or 30, 10, 80)
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 2.95)
+    T.Ghost = TabMove:CreateFloatingToggle("Paso fantasma", "Ghost Step", false, function(state)
+        if state and not MV.enable(T.Ghost, "Paso fantasma") then MV.Ghost = false return end
+        MV.Ghost = state and true or false
+    end)
+    TabMove:CreateSlider("Ghost Time", 0.05, 0.4, MV.GhostTime, function(value)
+        MV.GhostTime = math.clamp(tonumber(value) or 0.18, 0.05, 0.4)
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 3.65)
+    T.Wall = TabMove:CreateFloatingToggle("Muro eterno", "Endless Wall", false, function(state)
+        if state and not MV.enable(T.Wall, "Muro eterno") then MV.Wall = false return end
+        MV.Wall = state and true or false
+    end)
+    TabMove:CreateSlider("Wall Push", 1, 4, MV.WallPush, function(value)
+        MV.WallPush = math.clamp(tonumber(value) or 1.8, 1, 4)
+    end)
+    TabMove:CreateSlider("Wall Lift", 0, 80, MV.WallLift, function(value)
+        MV.WallLift = math.clamp(tonumber(value) or 0, 0, 80)
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 3.70)
+    T.Bounce = TabMove:CreateFloatingToggle("Rebote de pared", "Wall Bounce", false, function(state)
+        if state and not MV.enable(T.Bounce, "Rebote de pared") then MV.Bounce = false return end
+        MV.Bounce = state and true or false
+    end)
+    TabMove:CreateSlider("Bounce Power", 0.2, 1.5, MV.BouncePower, function(value)
+        MV.BouncePower = math.clamp(tonumber(value) or 0.8, 0.2, 1.5)
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 3.75)
+    T.Surf = TabMove:CreateFloatingToggle("Pixel surf", "Pixel Surf", false, function(state)
+        if state and not MV.enable(T.Surf, "Pixel surf") then MV.Surf = false return end
+        MV.Surf = state and true or false
+        if not MV.Surf then MV.surfing = false end
+    end)
+    TabMove:CreateDivider()
+
+    YYPlace(TabMove, 4.50)
+    T.Air = TabMove:CreateFloatingToggle("Timón aéreo", "Air Rudder", false, function(state)
+        if state and not MV.enable(T.Air, "Timón aéreo") then MV.Air = false return end
+        MV.Air = state and true or false
+    end)
+    TabMove:CreateSlider("Steer", 1, 20, MV.AirTurn, function(value)
+        MV.AirTurn = math.clamp(tonumber(value) or 8, 1, 20)
+    end)
+    TabMove:CreateSlider("Air Gain", 0, 40, MV.AirGain, function(value)
+        MV.AirGain = math.clamp(tonumber(value) or 0, 0, 40)
+    end)
+    TabMove:CreateDivider()
+end
+
+YYPlace(TabMove, 1.10)
+TabMove:CreateFloatingToggle("Velocidad", "Speed", Config.EnableSpeedMultiplier, function(state)
+    Config.EnableSpeedMultiplier = state
+    print(state and "✓ Speed Multiplier ENABLED" or "X Speed Multiplier DISABLED")
+    if state then
+        getgenv().YYSpeedRestoreRequested = false
+        getgenv().YYSpeedApplyRequested = true
+        if getgenv().YYApplySpeedMultiplier then
+            getgenv().YYApplySpeedMultiplier()
+        end
+    else
+        getgenv().YYSpeedRestoreRequested = true
+        if getgenv().YYRestoreSpeedMultiplier then
+            getgenv().YYRestoreSpeedMultiplier()
+        end
+    end
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Speed",
+    1, 5, Config.SpeedMultiplierValue,
+    function(value)
+        Config.SpeedMultiplierValue = value
+        if Config.EnableSpeedMultiplier and getgenv().YYApplySpeedMultiplier then
+            getgenv().YYSpeedApplyRequested = true
+            getgenv().YYApplySpeedMultiplier()
+        end
+        print("✓ Speed Multiplier value: " .. value)
+        SaveSettings()
+    end,
+    nil, 1.3
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 1.20)
+TabMove:CreateFloatingToggle("Paso rápido", "TP Walk", Config.EnableTeleportWalk, function(state)
+    Config.EnableTeleportWalk = state
+    print(state and "✓ Teleport Walk ENABLED" or "X Teleport Walk DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "TP Speed",
+    1, 50, Config.TeleportMovementSpeed,
+    function(value)
+        Config.TeleportMovementSpeed = value
+        print("✓ Teleport speed: " .. value)
+        SaveSettings()
+    end,
+    nil, 3
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 2.10)
+TabMove:CreateFloatingToggle("Altura de salto", "Jump Height", Config.EnableEnhancedJump, function(state)
+    Config.EnableEnhancedJump = state
+    print(state and "✓ Enhanced Jump ENABLED" or "X Enhanced Jump DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Height",
+    20, 300, Config.JumpHeight,
+    function(value)
+        Config.JumpHeight = value
+        print("✓ Jump height: " .. value)
+        SaveSettings()
+    end,
+    nil, 30
+)
+
+TabMove:CreateDivider()
+YYPlace(TabMove, 1.30)
+
+-- ===== Infinite Slide (Dara Hub): interfaz. La logica corre en el hook unico del bloque de Bunny Hop (mismo Movement.Update que dara, slide con prioridad sobre bhop) =====
+do
+    local DaraInfiniteSlideToggle = nil
+    local daraMovement = getgenv().YY_DaraMovement   -- publicado por el bloque de Bunny Hop (mas arriba): hook unico de Movement.Update, igual que dara
+
+    local function slideEnsureHook()
+        return daraMovement ~= nil and daraMovement.EnsureHook() == true
+    end
+
+    DaraInfiniteSlideToggle = TabMove:CreateFloatingToggle("Slide infinito", "Infinite Slide", Config.EnableInfiniteSlide, function(state)
+        if state and not (firesignal and slideEnsureHook()) then
+            Config.EnableInfiniteSlide = false
+            if DaraInfiniteSlideToggle then DaraInfiniteSlideToggle.SetValue(false) end
+            warn("[Infinite Slide] No disponible: falta firesignal o ReplicatedStorage.Objects.Game.Character.Client.Movement en este juego")
+            return
+        end
+        Config.EnableInfiniteSlide = state
+        print(state and "✓ Infinite Slide ENABLED" or "X Infinite Slide DISABLED")
+        SaveSettings()
+    end)
+
+    -- Si la config guardada lo trae encendido, el hook se instala ya (si no, quedaria el toggle en ON sin efecto)
+    if Config.EnableInfiniteSlide and not (firesignal and slideEnsureHook()) then
+        Config.EnableInfiniteSlide = false
+        if DaraInfiniteSlideToggle and DaraInfiniteSlideToggle.SetValue then DaraInfiniteSlideToggle.SetValue(false) end
+        warn("[Infinite Slide] No disponible: falta firesignal o ReplicatedStorage.Objects.Game.Character.Client.Movement en este juego")
+    end
+
+    -- Slide Speed = cuanto mas negativa la friccion (dara: "Slide Friction (Negative Only)", -8 por defecto), mas rapido
+    TabMove:CreateSlider(
+        "Slide Speed",
+        1, 150, Config.InfiniteSlideBoost,
+        function(value)
+            Config.InfiniteSlideBoost = math.clamp(math.floor(value), 1, 150)
+            print("✓ Infinite Slide speed: " .. Config.InfiniteSlideBoost)
+            SaveSettings()
+        end
+    )
+end
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 2.20)
+TabMove:CreateFloatingToggle("Auto salto", "Auto Jump", Config.AutoJump, function(state)
+    Config.AutoJump = state
+    if not state then
+        autoJumpNextTime = 0
+    end
+    print(state and "✓ Auto Jump ENABLED" or "X Auto Jump DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Jump Rate",
+    0.5, 8, Config.AutoJumpSpeed,
+    function(value)
+        Config.AutoJumpSpeed = math.clamp(tonumber(value) or 1.5, 0.5, 8)
+        print("✓ Auto Jump speed: " .. string.format("%.2f", Config.AutoJumpSpeed) .. " jumps/s")
+        SaveSettings()
+    end,
+    nil, 0.5
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 1.40)
+TabMove:CreateFloatingToggle("Auto agachar", "Auto Crouch", Config.AutoCrouch, function(state)
+    Config.AutoCrouch = state
+    if not state then
+        autoCrouchNextTime = 0
+    end
+    print(state and "✓ Auto Crouch ENABLED" or "X Auto Crouch DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Crouch Rate",
+    0.5, 100, Config.AutoCrouchSpeed,
+    function(value)
+        Config.AutoCrouchSpeed = math.clamp(tonumber(value) or 1.5, 0.5, 100)
+        print("✓ Auto Crouch speed: " .. string.format("%.2f", Config.AutoCrouchSpeed) .. " toggles/s")
+        SaveSettings()
+    end,
+    nil, 0.5
+)
+
+-- v98 (pedido de un jugador): giro 360 sin cortes. Apagado = como ahora (el agachado se pausa un instante al
+-- saltar, para no perder el impulso); encendido = no se pausa nunca, gira seguido como las versiones viejas.
+TabMove:CreateToggle("Agachar sin pausa (360)", "Crouch without pause (360)", Config.AutoCrouchNoPause == true, function(state)
+    Config.AutoCrouchNoPause = state == true
+    SaveSettings()
+end)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 2.80)
+TabMove:CreateFloatingToggle("Impulso de salto", "Jump Boost", Config.EnableJumpAcceleration, function(state)
+    Config.EnableJumpAcceleration = state
+    lastJumpTime = tick()
+    currentSpeed = Config.JumpAccelerationSpeed
+    print(state and "✓ Jump Acceleration ENABLED" or "X Jump Acceleration DISABLED")
+    SaveSettings()
+end)
+
+local JumpAccelerationSpeedSlider = TabMove:CreateSlider(
+    "Boost",
+    30, 110, Config.JumpAccelerationSpeed,
+    function(value)
+        Config.JumpAccelerationSpeed = math.clamp(tonumber(value) or 42, 30, 110)
+        if Config.EnableJumpAcceleration then currentSpeed = Config.JumpAccelerationSpeed end
+        print("✓ Jump Acceleration Speed: " .. Config.JumpAccelerationSpeed)
+        SaveSettings()
+    end,
+    nil, 1
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 2.40)
+TabMove:CreateFloatingToggle("Multi salto", "Multi Jump", Config.EnableLayerJumps, function(state)
+    Config.EnableLayerJumps = state
+    if applyLayerJumps then applyLayerJumps() end
+    print(state and "✓ Layer Jumps ENABLED" or "X Layer Jumps DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Jumps",
+    2, 20, Config.LayerJumpsCount,
+    function(value)
+        Config.LayerJumpsCount = math.floor(value)
+        if applyLayerJumps then applyLayerJumps() end
+        print("✓ Layer Jumps count: " .. Config.LayerJumpsCount)
+        SaveSettings()
+    end,
+    nil, 20
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 2.50)
+TabMove:CreateFloatingToggle("Salto impulso", "Impulse Jump", Config.EnableImpulseJump, function(state)
+    Config.EnableImpulseJump = state
+    print(state and "✓ Impulse Jump ENABLED" or "X Impulse Jump DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Impulse",
+    10, 120, Config.ImpulseJumpSpeed,
+    function(value)
+        Config.ImpulseJumpSpeed = value
+        print("✓ Impulse Jump speed: " .. string.format("%.0f", value))
+        SaveSettings()
+    end,
+    nil, 120
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 2.60)
+TabMove:CreateFloatingToggle("Salto frontal", "Front Jump", Config.EnableFrontalJump, function(state)
+    Config.EnableFrontalJump = state
+    if state then
+        savedOptions.EnableTeleportWalk = Config.EnableTeleportWalk
+        savedOptions.EnableEnhancedJump = Config.EnableEnhancedJump
+        savedOptions.EnableGravityMod = Config.EnableGravityMod
+        
+        Config.EnableTeleportWalk = false
+        Config.EnableEnhancedJump = false
+        Config.EnableGravityMod = false
+        
+        lastJumpTime = tick()
+        currentSpeed = getgenv().FrontalJumpSpeed
+        airAccumulator = 0
+        
+        print("✓ Frontal Jump ENABLED - Beta")
+        print("   - Teleport Walk disabled")
+        print("   - Enhanced Jump disabled")
+        print("   - Gravity Mod disabled")
+    else
+        Config.EnableTeleportWalk = savedOptions.EnableTeleportWalk
+        Config.EnableEnhancedJump = savedOptions.EnableEnhancedJump
+        Config.EnableGravityMod = savedOptions.EnableGravityMod
+        
+        if activeBV then activeBV:Destroy() end

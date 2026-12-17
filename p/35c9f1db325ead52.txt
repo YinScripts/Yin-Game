@@ -1,0 +1,603 @@
+        if not okAll or type(all) ~= "table" then
+            return nil
+        end
+        local bytype = emptyByType()
+        local typeOf = {}
+        local n = 0
+        for id in pairs(all) do
+            n = n + 1
+            if n % 150 == 0 then
+                task.wait() -- ceder para no congelar el cliente al leer cientos de modulos
+            end
+            if type(id) == "number" then
+                local ok, st = pcall(ItemSlotType, id)
+                if ok and KNOWN[st] then
+                    local list = bytype[st]
+                    list[#list + 1] = id
+                    typeOf[id] = st
+                end
+            end
+        end
+        for _, list in pairs(bytype) do
+            table.sort(list)
+        end
+        return bytype, typeOf, n
+    end
+
+    -- Skins de herramientas: items del Registry cuyo modulo tiene "Original" (ObjectValue a la herramienta),
+    -- igual que filtra el menu (Views.Inventory.Views.Select)
+    local function collectSkins()
+        local okAll, all = pcall(Registry.GetAll)
+        if not okAll or type(all) ~= "table" then
+            return {}, {}
+        end
+        local list, set, n = {}, {}, 0
+        for id in pairs(all) do
+            n = n + 1
+            if n % 150 == 0 then
+                task.wait()
+            end
+            if type(id) == "number" then
+                local ok, isSkin = pcall(function()
+                    local entry = Registry.GetById(id)
+                    local original = entry and entry.Module and entry.Module:FindFirstChild("Original")
+                    return original ~= nil and original:IsA("ObjectValue") and original.Value ~= nil
+                end)
+                if ok and isSkin then
+                    list[#list + 1] = id
+                    set[id] = true
+                end
+            end
+        end
+        table.sort(list)
+        return list, set
+    end
+
+    ------------------------------------------------------------------ en partida: ventajas y etiqueta
+    -- Perks: del listado que manda el servidor se quita la ventaja real de ese slot y se agrega la visual
+    local function substitutePerks(value)
+        if type(value) ~= "table" or not (INGAME.Perk and ENABLED.Perk) then
+            return value
+        end
+        local removed, any = {}, false
+        for slot in pairs(fakeC) do
+            if slotType(slot) == "Perk" then
+                any = true
+                local okR, rid = pcall(origGetFromSlot, slot)
+                if okR and type(rid) == "number" and rid ~= 0 then
+                    removed[rid] = true
+                end
+            end
+        end
+        if not any then
+            return value
+        end
+        local out, seen = {}, {}
+        for _, id in ipairs(value) do
+            if not removed[id] then
+                out[#out + 1] = id
+                seen[id] = true
+            end
+        end
+        for slot, fid in pairs(fakeC) do
+            if slotType(slot) == "Perk" and not seen[fid] then
+                out[#out + 1] = fid
+                seen[fid] = true
+            end
+        end
+        return out
+    end
+
+    -- ToolSkins: del listado del servidor se quita la skin real de cada herramienta con visual y se agrega la visual
+    local function substituteSkins(value)
+        if not UA2.skinOn or next(fakeS) == nil then
+            return value
+        end
+        if type(value) ~= "table" then
+            value = {} -- sin skins reales el servidor puede no mandar la lista: se arma desde cero
+        end
+        local removed = {}
+        for item in pairs(fakeS) do
+            local okO, realOrig = pcall(function() return UA2.origGetSkin(item) end)
+            if okO and type(realOrig) == "number" then
+                removed[realOrig] = true
+            end
+        end
+        local out, seen = {}, {}
+        for _, id in ipairs(value) do
+            if not removed[id] then
+                out[#out + 1] = id
+                seen[id] = true
+            end
+        end
+        for _, sid in pairs(fakeS) do
+            if not seen[sid] then
+                out[#out + 1] = sid
+                seen[sid] = true
+            end
+        end
+        return out
+    end
+
+    local function substituteNametag(value)
+        local fid = fakeC["NametagSlot"]
+        if type(fid) == "number" and INGAME.Nametag and ENABLED.Nametag then
+            return fid
+        end
+        return value
+    end
+
+    ------------------------------------------------------------------ aplicar parches
+    local function applyPatches()
+        -- 1) Selector: todo aparece como poseido (emotes y cosmeticos/personajes/auras)
+        patch("useInventory.GetOwnedBySlotType", Inventory, "GetOwnedBySlotType", function(orig)
+            return function(st, ...)
+                local list = orig(st, ...)
+                if type(list) ~= "table" then
+                    return list
+                end
+                local extra
+                if st == "Emote" then
+                    if not emoteOn then
+                        return list
+                    end
+                    extra = ALL
+                elseif cosOn and ENABLED[st] then
+                    extra = BYTYPE[st]
+                else
+                    return list
+                end
+                local have = {}
+                for _, id in ipairs(list) do
+                    have[id] = true
+                end
+                local out = table.clone(list)
+                for _, id in ipairs(extra) do
+                    if not have[id] then
+                        out[#out + 1] = id
+                    end
+                end
+                return out
+            end
+        end)
+
+        -- 1b) Menu nuevo: el inventario usa Inventory.Owns para el candado de las tarjetas, para "VIEW IN SHOP"
+        --     y, al refrescar, te saca de un item que no es tuyo. Lo desbloqueado cuenta como tuyo (menos en la tienda).
+        patch("useInventory.Owns (menu nuevo)", Inventory, "Owns", function(orig)
+            return function(id, ...)
+                local r = orig(id, ...)
+                if r then
+                    return r
+                end
+                if unlockedId(id) and not fromShop() then
+                    return true
+                end
+                return r
+            end
+        end)
+
+        -- 1c) Menu nuevo: se redibuja con Inventory.ObserveLoadout. Se guarda cada suscripcion para poder avisarle
+        --     cuando cambia algo visual (eso nunca pasa por el servidor, asi que el juego no se entera solo).
+        patch("useInventory.ObserveLoadout (refresco del menu nuevo)", Inventory, "ObserveLoadout", function(orig)
+            return function(cb, ...)
+                local stop = orig(cb, ...)
+                if type(cb) ~= "function" then
+                    return stop
+                end
+                local token = { cb = cb }
+                UA2.uiSubs[token] = true
+                return function(...)
+                    UA2.uiSubs[token] = nil
+                    if type(stop) == "function" then
+                        return stop(...)
+                    end
+                end
+            end
+        end)
+        -- El resto del Unlock All avisa con Inventory.Changed:Fire() / Loadout.Changed:Fire(), que ya no existen:
+        -- mientras este activo se ponen dos señales propias que redibujan el menu nuevo (Disable las quita).
+        for _, t in ipairs({ Inventory, Loadout }) do
+            if t.Changed == nil and writable(t) then
+                patches[#patches + 1] = { tbl = t, key = "Changed", orig = nil }
+                t.Changed = { Fire = function() UA2.notifyUI() end }
+            end
+        end
+
+        -- 2) Equipar: si no lo tienes, no se manda al servidor
+        patchBoth("Equip", "Equip", function(orig)
+            return function(slot, id, ...)
+                local idx = emoteOn and slotIndex(slot) or nil
+                if idx and isExtraSlot(idx) then
+                    -- slot 7-12 sin "MoreEmotes": el servidor lo rechazaria, queda solo visual
+                    if type(id) == "number" and id ~= 0 then
+                        fakeE[idx] = id
+                        log("Slot extra", idx, "-> emote visual", id)
+                    else
+                        fakeE[idx] = nil
+                    end
+                    saveExtra()
+                    refreshWheel()
+                    pcall(function() Loadout.Changed:Fire() end)
+                    return
+                end
+                if idx then
+                    if type(id) == "number" and id ~= 0 then
+                        if ALLSET[id] and not owns(id) then
+                            if realSlotId(idx) == 0 then
+                                local base = pickBase()
+                                if not base then
+                                    log("No tienes ningun emote real para usar de base en el slot", idx)
+                                    return
+                                end
+                                log("Slot", idx, "vacio: se equipa el emote real base", base)
+                                orig(slot, base)
+                            end
+                            fakeE[idx] = id
+                            log("Slot", idx, "-> emote visual", id)
+                            refreshWheel()
+                            UA2.notifyUI()
+                            return
+                        end
+                        local had = fakeE[idx] ~= nil
+                        fakeE[idx] = nil
+                        local r = orig(slot, id, ...)
+                        if had then
+                            refreshWheel()
+                        end
+                        return r
+                    end
+                    if id == nil or id == 0 then
+                        fakeE[idx] = nil
+                    end
+                    return orig(slot, id, ...)
+                end
+
+                local st = cosOn and slotType(slot) or nil
+                if st and ENABLED[st] then
+                    if type(id) == "number" and id ~= 0 then
+                        if TYPE_OF[id] == st and not owns(id) then
+                            fakeC[slot] = id
+                            log("Slot", slot, "-> visual", id)
+                            UA2.notifyUI()
+                            return
+                        end
+                        if fakeC[slot] ~= nil then
+                            fakeC[slot] = nil
+                            UA2.notifyUI()
+                        end
+                        return orig(slot, id, ...)
+                    end
+                    if (id == nil or id == 0) and fakeC[slot] ~= nil then
+                        fakeC[slot] = nil
+                        log("Slot", slot, "-> visual quitado")
+                        UA2.notifyUI()
+                        return
+                    end
+                end
+                return orig(slot, id, ...)
+            end
+        end)
+
+        -- 3) Quitar. Cosmeticos: primero quita el visual; un segundo quitar ya quita lo real
+        patchBoth("Unequip", "Unequip", function(orig)
+            return function(slot, ...)
+                if cosOn and fakeC[slot] ~= nil then
+                    fakeC[slot] = nil
+                    log("Slot", slot, "-> visual quitado")
+                    UA2.notifyUI()
+                    return
+                end
+                local idx = emoteOn and slotIndex(slot) or nil
+                if idx and isExtraSlot(idx) then
+                    fakeE[idx] = nil
+                    saveExtra()
+                    refreshWheel()
+                    pcall(function() Loadout.Changed:Fire() end)
+                    return
+                end
+                local had = idx and fakeE[idx] ~= nil
+                if idx then
+                    fakeE[idx] = nil
+                end
+                local r = orig(slot, ...)
+                if had then
+                    refreshWheel()
+                end
+                return r
+            end
+        end)
+
+        -- 4) Grilla del inventario y vista previa del menu: muestran el visual
+        -- (en la API actual el mapa slot -> id lo devuelven Loadout.GetAll e Inventory.GetLoadout)
+        local function buildEquippedMap(orig)
+            return function(...)
+                local real = orig(...)
+                if type(real) ~= "table" or (next(fakeE) == nil and next(fakeC) == nil) then
+                    return real
+                end
+                local out = table.clone(real)
+                for idx, fid in pairs(fakeE) do
+                    local name = "EmoteSlot_" .. idx
+                    if out[name] or isExtraSlot(idx) then
+                        out[name] = fid
+                    end
+                end
+                for slot, fid in pairs(fakeC) do
+                    out[slot] = fid
+                end
+                return table.freeze(out)
+            end
+        end
+        patch("useLoadout.GetAll", Loadout, "GetAll", buildEquippedMap)
+        patch("useInventory.GetLoadout", Inventory, "GetLoadout", buildEquippedMap)
+
+        -- 5) El visual cuenta como equipado (no se ofrece dos veces en el selector)
+        patchBoth("IsEquipped", "IsEquipped", function(orig)
+            return function(id)
+                local eq, s = orig(id)
+                if eq and not ((slotIndex(s) and fakeE[slotIndex(s)] ~= nil) or fakeC[s] ~= nil) then
+                    return eq, s
+                end
+                for idx, fid in pairs(fakeE) do
+                    if fid == id then
+                        return true, "EmoteSlot_" .. idx
+                    end
+                end
+                for slot, fid in pairs(fakeC) do
+                    if fid == id then
+                        return true, slot
+                    end
+                end
+                return false, nil
+            end
+        end)
+
+        if emoteOn then
+            -- 6) Rueda legacy (opcional en versiones recientes)
+            if EmotePopup then
+            patch("EmotePopup.SetEquipped", EmotePopup, "SetEquipped", function(orig)
+                return function(self, list, ...)
+                    local r = orig(self, augmentEmotes(list), ...)
+                    popupInst = self
+                    applyOverlay(self)
+                    return r
+                end
+            end)
+
+            patch("EmotePopup.Show", EmotePopup, "Show", function(orig)
+                return function(self, ...)
+                    local r = orig(self, ...)
+                    popupInst = self
+                    applyOverlay(self)
+                    return r
+                end
+            end)
+
+            -- 7) Recordar que slot se pulso (para saber cual visual usar)
+            patch("EmotePopup.KeyActivated", EmotePopup, "KeyActivated", function(orig)
+                return function(self, slot, ...)
+                    if type(slot) == "number" then
+                        pending = { slot = slot, t = tick(), base = type(self.Emotes) == "table" and self.Emotes[slot] or nil }
+                    end
+                    return orig(self, slot, ...)
+                end
+            end)
+
+            end
+            -- 8) Reproduccion: cuando arranca tu emote real, tu cliente muestra el visual
+            if EmoteClass then
+            patch("Emote.Activate", EmoteClass, "Activate", function(orig)
+                return function(self, preview, p3)
+                    local fid = nil
+                    if not preview then
+                        pcall(function()
+                            if isLocalEmote(self) then
+                                fid = resolveFake(self)
+                            end
+                        end)
+                    end
+                    if fid then
+                        task.defer(swapTo, fid)
+                    end
+                    return orig(self, preview, p3)
+                end
+            end)
+            end
+        end
+
+        if emoteOn and ModernWheel then
+            patch("EmoteWheel.Set (visuales)", ModernWheel, "Set", function(orig)
+                modernSetOriginal = orig
+                return function(list, ...)
+                    modernInput = type(list) == "table" and table.clone(list) or {}
+                    return orig(visibleEmotes(list), ...)
+                end
+            end)
+            if WheelClass then
+                patch("Wheel._pick (emote visual)", WheelClass, "_pick", function(orig)
+                    return function(self, segment, ...)
+                        local spec = type(self) == "table" and self._spec
+                        local part = self._parts and self._parts[segment]
+                        local view = part and part.View
+                        local idx = ((tonumber(self._page) or 1) - 1) * 6 + (tonumber(segment) or 0)
+                        local fid = fakeE[idx]
+                        if not (spec and spec.Name == "Emote" and self._isOpen and view and view.IsReady and fid and modernSetOriginal) then
+                            return orig(self, segment, ...)
+                        end
+                        local base = realSlotId(idx)
+                        if base == 0 then base = baseEmoteId() end
+                        if not base then
+                            log("No hay emote propio de base para reproducir el visual en el slot", idx)
+                            return orig(self, segment, ...)
+                        end
+                        local sendList = visibleEmotes(modernInput)
+                        sendList[idx] = base
+                        local okSet = pcall(modernSetOriginal, sendList)
+                        if not okSet then return orig(self, segment, ...) end
+                        pending = { slot = idx, t = tick(), base = base }
+                        local result = table.pack(pcall(orig, self, segment, ...))
+                        pcall(modernSetOriginal, visibleEmotes(modernInput))
+                        if not result[1] then error(result[2]) end
+                        return table.unpack(result, 2, result.n)
+                    end
+                end)
+            end
+        end
+
+
+        -- 11) Emote slots 7-12: el paquete "MoreEmotes" figura como comprado SOLO en tu cliente
+        if UA2.slotsOn and PackageMod then
+            patch("UserOwnsPackage.Owns (MoreEmotes)", PackageMod, "Owns", function(orig)
+                return function(player, package, ...)
+                    if package == "MoreEmotes" and player == LP and UA2.slotsOn then
+                        return true
+                    end
+                    return orig(player, package, ...)
+                end
+            end)
+        end
+        -- El menu guarda MoreEmotes y OwnsRelics (slot de boombox) una sola vez al cargar:
+        -- se fuerzan cada vez que arma los slots (no se toca el paquete "Boombox" en el resto del juego)
+        local boomboxOn = cosOn and ENABLED.Boombox and #BYTYPE.Boombox > 0
+        if SlotsView and (UA2.slotsOn or boomboxOn) then
+            patch("Inventario.Slots.SetHeader (12 emotes + boombox)", SlotsView, "SetHeader", function(orig)
+                return function(self, ...)
+                    if UA2.slotsOn then
+                        self.MoreEmotes = true
+                    end
+                    if cosOn and ENABLED.Boombox and #BYTYPE.Boombox > 0 then
+                        self.OwnsRelics = true
+                    end
+                    return orig(self, ...)
+                end
+            end)
+        end
+        -- Menu nuevo (Pages.Inventory.Slots): la cantidad de emote slots sale de UserOwnsPackage.Peek(jugador, "MoreEmotes")
+        -- y la pestaña Boombox (boombox, aura y playlists) de Peek(jugador, "Boombox"). Solo para TU jugador y fuera de la tienda.
+        if PackageMod and (UA2.slotsOn or boomboxOn) then
+            patch("UserOwnsPackage.Peek (12 emotes + boombox, menu nuevo)", PackageMod, "Peek", function(orig)
+                return function(player, package, ...)
+                    if player == LP and not fromShop() then
+                        if package == "MoreEmotes" and UA2.slotsOn then
+                            return true
+                        end
+                        if package == "Boombox" and cosOn and ENABLED.Boombox and #BYTYPE.Boombox > 0 then
+                            return true
+                        end
+                    end
+                    return orig(player, package, ...)
+                end
+            end)
+        end
+        -- Boombox visual: algunos objetos piden boombox equipada (RequiresBoombox) y el menu lo mira con
+        -- GetEquippedFromSlot("BoomboxSlot"): se devuelve la visual SOLO para ese slot
+        -- Menu nuevo: cada slot del tablero se dibuja con Inventory.GetEquipped(slot), asi que ahora devuelve la
+        -- visual de CUALQUIER slot (cosmeticos, personaje, ventajas, etiqueta, emotes). La rueda de emotes de la
+        -- partida no usa esto (la lista la manda el servidor), asi que sigue mandando el emote real.
+        if cosOn or emoteOn then
+            patchBoth("GetEquipped (visuales, menu nuevo)", "GetEquipped", function(orig)
+                return function(slot, ...)
+                    if fakeC[slot] ~= nil then
+                        return fakeC[slot]
+                    end
+                    local idx = slotIndex(slot)
+                    if idx and fakeE[idx] ~= nil then
+                        return fakeE[idx]
+                    end
+                    return orig(slot, ...)
+                end
+            end)
+        end
+
+        -- 12) Skins de herramientas: todas en el menu; elegir una que no tienes queda en local
+        if UA2.skinOn then
+            patch("useInventory.OwnedIds (skins)", Inventory, "OwnedIds", function(orig)
+                return function(...)
+                    local list = orig(...)
+                    if not UA2.skinOn or type(list) ~= "table" then
+                        return list
+                    end
+                    local have = {}
+                    for _, id in ipairs(list) do
+                        have[id] = true
+                    end
+                    local out = table.clone(list)
+                    for _, id in ipairs(UA2.SKINS) do
+                        if not have[id] then
+                            out[#out + 1] = id
+                        end
+                    end
+                    table.sort(out)
+                    return out
+                end
+            end)
+            patch("useInventory.GetSkin", Inventory, "GetSkin", function(orig)
+                return function(item, ...)
+                    if UA2.skinOn and fakeS[item] ~= nil then
+                        return fakeS[item]
+                    end
+                    return orig(item, ...)
+                end
+            end)
+            -- EN PARTIDA: las herramientas leen DataRegistry:Get("ToolSkins") al equiparse
+            -- (ToolProfile.CharacterVisuals / ViewmodelVisuals). Se cambia al LEER, asi funciona aunque el
+            -- servidor nunca mande la lista (si no tenes skins reales) y toma la skin al volver a equipar.
+            if DataRegClass then
+                patch("DataRegistry.Get (skins de herramientas)", DataRegClass, "Get", function(orig)
+                    return function(self, term, ...)
+                        local value = orig(self, term, ...)
+                        if term == "ToolSkins" and UA2.skinOn and next(fakeS) ~= nil then
+                            local okL, isLocal = pcall(function()
+                                return self.Parent ~= nil and self.Parent.Local == true
+                            end)
+                            if okL and isLocal then
+                                local okS, res = pcall(substituteSkins, value)
+                                if okS and res ~= nil then
+                                    return res
+                                end
+                            end
+                        end
+                        return value
+                    end
+                end)
+            end
+            patch("useInventory.SetSkin", Inventory, "SetSkin", function(orig)
+                return function(item, skin, ...)
+                    if UA2.skinOn then
+                        if type(skin) == "number" and skin ~= 0 and UA2.SKINSET[skin] and not owns(skin) then
+                            fakeS[item] = skin
+                            log("Skin visual:", item, "->", skin)
+                            pcall(function() Inventory.Changed:Fire() end)
+                            return
+                        end
+                        if fakeS[item] ~= nil then
+                            fakeS[item] = nil
+                            pcall(function() Inventory.Changed:Fire() end)
+                        end
+                    end
+                    return orig(item, skin, ...)
+                end
+            end)
+            -- Menu nuevo: lee la skin puesta con Inventory.GetWornSkin y la cambia con Inventory.PickSkin (los dos llaman
+            -- directo a ItemModifiers, no pasan por GetSkin/SetSkin de arriba)
+            patch("useInventory.GetWornSkin (skin visual)", Inventory, "GetWornSkin", function(orig)
+                return function(item, ...)
+                    local skin = fakeS[item]
+                    if UA2.skinOn and skin ~= nil then
+                        if skin == item then return nil end
+                        return skin
+                    end
+                    return orig(item, ...)
+                end
+            end)
+            patch("useInventory.PickSkin (skin visual)", Inventory, "PickSkin", function(orig)
+                return function(item, skin, ...)
+                    if UA2.skinOn and type(item) == "number" then
+                        if skin == item and fakeS[item] ~= nil then
+                            fakeS[item] = item
+                            UA2.notifyUI()
+                            return
+                        end
+                        if type(skin) == "number" and UA2.SKINSET[skin] and not owns(skin) then
+                            local ok, base = pcall(function()
+                                local entry = Registry.GetById(skin)

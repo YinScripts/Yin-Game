@@ -1,0 +1,784 @@
+        activeBV = nil
+        currentSpeed = getgenv().FrontalJumpSpeed
+        
+        print("X Frontal Jump DISABLED")
+        print("   - Options restored")
+    end
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Front Speed",
+    30, 110, getgenv().FrontalJumpSpeed,
+    function(value)
+        getgenv().FrontalJumpSpeed = value
+        currentSpeed = value
+        print("✓ Frontal Jump Speed: " .. value)
+        SaveSettings()
+    end,
+    nil, 32
+)
+
+TabMove:CreateSlider(
+    "Front Ramp",
+    0.10, 5.0, getgenv().RampMultiplier,
+    function(value)
+        getgenv().RampMultiplier = value
+        print("✓ Ramp Multiplier: " .. value)
+        SaveSettings()
+    end,
+    nil, 1.5
+)
+
+-- v100: altura del salto común del Front Jump (0 = normal del juego)
+TabMove:CreateSlider(
+    "Front Height",
+    0, 120, getgenv().FrontalJumpHeight,
+    function(value)
+        getgenv().FrontalJumpHeight = math.clamp(tonumber(value) or 0, 0, 120)
+        SaveSettings()
+    end,
+    nil, 0
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 3.50)
+TabMove:CreateFloatingToggle("Impulso rampa", "Ramp Boost", Config.EnableRampMultiplier, function(state)
+    Config.EnableRampMultiplier = state
+    print(state and "✓ Ramp Multiplier ENABLED (standalone)" or "X Ramp Multiplier DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Ramp Power",
+    0.10, 5.0, getgenv().RampMultiplierValue,
+    function(value)
+        getgenv().RampMultiplierValue = value
+        print("✓ Ramp Multiplier (standalone): " .. value)
+        SaveSettings()
+    end,
+    nil, 1.5
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 2.70)
+TabMove:CreateFloatingToggle("Salto atrás", "Back Jump", Config.EnableBackJump, function(state)
+    Config.EnableBackJump = state
+    if state then
+        backLastJumpTime = tick()
+        backCurrentSpeed = getgenv().BackJumpSpeed
+        backAirAccumulator = 0
+        print("✓ Back Jump ENABLED")
+    else
+        if backActiveBV then backActiveBV:Destroy() end
+        backActiveBV = nil
+        backCurrentSpeed = getgenv().BackJumpSpeed
+        print("X Back Jump DISABLED")
+    end
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Back Speed",
+    30, 110, getgenv().BackJumpSpeed,
+    function(value)
+        getgenv().BackJumpSpeed = value
+        backCurrentSpeed = value
+        print("✓ Back Jump Speed: " .. value)
+        SaveSettings()
+    end,
+    nil, 32
+)
+
+TabMove:CreateSlider(
+    "Back Ramp",
+    0, 5.0, getgenv().BackRampMultiplier,
+    function(value)
+        getgenv().BackRampMultiplier = value
+        print("✓ Back Ramp Multiplier: " .. value)
+        SaveSettings()
+    end,
+    nil, 0
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 4.40)
+TabMove:CreateFloatingToggle("Gravedad", "Gravity", Config.EnableGravityMod, function(state)
+    Config.EnableGravityMod = state
+    print(state and "✓ Gravity Mod ENABLED" or "X Gravity Mod DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Gravity",
+    0.1, 2, Config.GravityScale,
+    function(value)
+        Config.GravityScale = value
+        print("✓ Gravity Scale: " .. value)
+        SaveSettings()
+    end,
+    nil, 1
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 3.20)
+TabMove:CreateFloatingToggle("Auto Trimp", Config.EnableAutoTrimp, function(state)
+    Config.EnableAutoTrimp = state
+    print(state and "✓ Auto Trimp ENABLED" or "X Auto Trimp DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Trimp Power",
+    1.0, 10.0, Config.AutoTrimpMultiplier,
+    function(value)
+        Config.AutoTrimpMultiplier = value
+        print("✓ Trimp Multiplier: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateSlider(
+    "Fall Speed",
+    0.1, 1.0, Config.AutoTrimpFallSpeed,
+    function(value)
+        Config.AutoTrimpFallSpeed = value
+        print("✓ Trimp Fall Speed: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 3.30)
+TabMove:CreateFloatingToggle("Trimp + Walk", Config.EnableTrimpTeleport, function(state)
+    Config.EnableTrimpTeleport = state
+    print(state and "✓ Trimp + Teleport Walk ENABLED" or "X Trimp + Teleport Walk DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Trimp Power",
+    1.0, 10.0, Config.AutoTrimpMultiplier,
+    function(value)
+        Config.AutoTrimpMultiplier = value
+        print("✓ Trimp Multiplier: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateSlider(
+    "Fall Speed",
+    0.1, 1.0, Config.AutoTrimpFallSpeed,
+    function(value)
+        Config.AutoTrimpFallSpeed = value
+        print("✓ Trimp Fall Speed: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateSlider(
+    "TP Speed",
+    1, 50, Config.TeleportMovementSpeed,
+    function(value)
+        Config.TeleportMovementSpeed = value
+        print("✓ Teleport speed: " .. value)
+        SaveSettings()
+    end,
+    nil, 3
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 5.10)
+TabMove:CreateFloatingToggle("Ocho", "Figure 8", Config.EnableFigure8, function(state)
+    Config.EnableFigure8 = state
+    if state then
+        StartFigure8Loop()
+    else
+        StopFigure8Loop()
+    end
+    print(state and "✓ Figure-8 Loop ENABLED" or "X Figure-8 Loop DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Speed",
+    0.2, 30.0, Config.Figure8Speed,
+    function(value)
+        Config.Figure8Speed = value
+        print("✓ Figure-8 Speed: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateSlider(
+    "Radius",
+    3, 25, Config.Figure8Radius,
+    function(value)
+        Config.Figure8Radius = value
+        print("✓ Figure-8 Radius: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 5.20)
+TabMove:CreateFloatingToggle("Lissajous 3:2", "Lissajous 3:2", Config.EnableLissajous, function(state)
+    Config.EnableLissajous = state
+    if state then
+        StartLissajousLoop()
+    else
+        StopLissajousLoop()
+    end
+    print(state and "✓ Lissajous Loop ENABLED" or "X Lissajous Loop DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Speed",
+    0.2, 3.0, Config.LissajousSpeed,
+    function(value)
+        Config.LissajousSpeed = value
+        print("✓ Lissajous Speed: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateSlider(
+    "Radius",
+    3, 25, Config.LissajousRadius,
+    function(value)
+        Config.LissajousRadius = value
+        print("✓ Lissajous Radius: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateDivider()
+
+YYPlace(TabMove, 5.30)
+TabMove:CreateFloatingToggle("Espirógrafo", "Spirograph", Config.EnableSpiro, function(state)
+    Config.EnableSpiro = state
+    if state then
+        StartSpiroLoop()
+    else
+        StopSpiroLoop()
+    end
+    print(state and "✓ Spirograph Loop ENABLED" or "X Spirograph Loop DISABLED")
+    SaveSettings()
+end)
+
+TabMove:CreateSlider(
+    "Speed",
+    0.1, 2.0, Config.SpiroSpeed,
+    function(value)
+        Config.SpiroSpeed = value
+        print("✓ Spiro Speed: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateSlider(
+    "Outer Radius",
+    5, 30, Config.SpiroRadius,
+    function(value)
+        Config.SpiroRadius = value
+        print("✓ Spiro Radius: " .. value)
+        SaveSettings()
+    end
+)
+
+TabMove:CreateSlider(
+    "Inner Ratio",
+    0.1, 0.9, Config.SpiroRatio,
+    function(value)
+        Config.SpiroRatio = value
+        print("✓ Spiro Ratio: " .. value)
+        SaveSettings()
+    end
+)
+
+print("✓ MOVE: Tab completed")
+
+function setupBetaNewRainbow()
+    local PlayerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+    task.wait(1.2)
+    
+    if PlayerGui:FindFirstChild("Yin") then
+        local ScreenGui = PlayerGui.Yin
+        
+        for _, child in pairs(ScreenGui:GetDescendants()) do
+            if child:IsA("TextLabel") and child.Text:find("Frontal Jump") then
+                local parentFrame = child.Parent
+                
+                if parentFrame then
+                    local BetaNewLabel = YYKitMake("TextLabel")
+                    BetaNewLabel.Name = "BetaLabel"
+                    BetaNewLabel.Text = "Beta"
+                    BetaNewLabel.Font = Enum.Font.GothamBold
+                    BetaNewLabel.TextSize = 12
+                    BetaNewLabel.BackgroundTransparency = 1
+                    BetaNewLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+                    BetaNewLabel.Size = UDim2.new(0.25, 0, 1, 0)
+                    BetaNewLabel.Position = UDim2.new(0.7, 0, 0, 0)
+                    BetaNewLabel.TextXAlignment = Enum.TextXAlignment.Right
+                    BetaNewLabel.ZIndex = child.ZIndex + 2
+                    BetaNewLabel.Parent = parentFrame
+                    
+                    print("™ Creating Yellow-Black rainbow effect for Beta...")
+                    
+                    -- Optimizacion: tween nativo de ida y vuelta (amarillo <-> negro en 3 s) en vez de RenderStepped
+                    BetaNewLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+                    KeyTweenService:Create(BetaNewLabel,
+                        TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, true),
+                        { TextColor3 = Color3.fromRGB(0, 0, 0) }):Play()
+                    
+                    print("✓ Yellow-Black rainbow effect activated for Beta")
+                    return
+                end
+            end
+        end
+    end
+end
+
+task.delay(1.5, setupBetaNewRainbow)
+
+local AfkMapSpawnCFrame  = nil
+local AfkMapRespawnConn  = nil
+local AntiAfkConn        = nil
+local AFk_MAP_FILE       = "yin_yang_map.json"
+local AFK_MAP_URL        = "https://raw.githubusercontent.com/Yinyangzx/yin_map/refs/heads/main/yin_yang_map.json"
+
+function loadAfkMap()
+    -- v94: el mapa se guarda cifrado (YYCacheGet) en vez de "yin_yang_map.json" a la vista; se borra el viejo
+    pcall(function() if isfile and delfile and isfile(AFk_MAP_FILE) then delfile(AFk_MAP_FILE) end end)
+    local raw = YYCacheGet(AFK_MAP_URL, 20)
+    if not raw then return false, "Archivo no encontrado" end
+    local ok2, data = pcall(function() return game:GetService("HttpService"):JSONDecode(raw) end)
+    if not ok2 or not data or not data.parts then return false, "Archivo inválido" end
+    local old = workspace:FindFirstChild("YinYangAfkMap")
+    if old then old:Destroy() end
+    local folder = Instance.new("Folder")
+    folder.Name = "YinYangAfkMap"
+    folder.Parent = workspace
+    local spawnCFrame = nil
+    for _, p in ipairs(data.parts) do
+        pcall(function()
+            local part = Instance.new(p.t or "Part")
+            part.Size = Vector3.new(p.sx, p.sy, p.sz)
+            part.CFrame = CFrame.new(p.px, p.py, p.pz) * CFrame.Angles(math.rad(p.rx), math.rad(p.ry), math.rad(p.rz))
+            part.Color = Color3.fromRGB(p.cr, p.cg, p.cb)
+            pcall(function() part.Material = Enum.Material:GetEnumItems()[p.m] or Enum.Material.SmoothPlastic end)
+            part.Transparency = p.tr or 0
+            part.Anchored = p.an == 1
+            part.CanCollide = p.ca == 1
+            part.CastShadow = false
+            part.Parent = folder
+            if part:IsA("SpawnLocation") then
+                spawnCFrame = part.CFrame
+            end
+        end)
+    end
+    AfkMapSpawnCFrame = (spawnCFrame or CFrame.new(0, 10, 0)) + Vector3.new(0, 5, 0)
+    return true, data.count or #data.parts
+end
+
+function setAfkMapEnabled(state)
+    Config.EnableAfkMap = state
+    if state then
+        if AfkMapSpawnCFrame then
+            local char = LocalPlayer.Character
+            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then hrp.CFrame = AfkMapSpawnCFrame end
+        end
+        if AfkMapRespawnConn then AfkMapRespawnConn:Disconnect() end
+        AfkMapRespawnConn = LocalPlayer.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            if Config.EnableAfkMap and AfkMapSpawnCFrame then
+                local c = LocalPlayer.Character
+                local h = c and c:FindFirstChild("HumanoidRootPart")
+                if h then h.CFrame = AfkMapSpawnCFrame end
+            end
+        end)
+    else
+        if AfkMapRespawnConn then AfkMapRespawnConn:Disconnect() AfkMapRespawnConn = nil end
+        AfkMapSpawnCFrame = nil
+        local old = workspace:FindFirstChild("YinYangAfkMap")
+        if old then old:Destroy() end
+    end
+    SaveSettings()
+end
+
+do -- bloque de locales: libera 5 variables locales del script principal
+local GagMapCachedScript  = nil
+local GagMapSpawnCFrame   = nil
+local GagMapRespawnConn   = nil
+local GAG_MAP_URL         = "https://raw.githubusercontent.com/Yinyangzx/yin_map/refs/heads/main/Map.lua"
+local GAG_MAP_FOLDER      = "__YY_GagMap"
+
+function loadGagMap()
+    if not GagMapCachedScript then
+        local raw = YYCacheGet(GAG_MAP_URL, 20) -- v94: guardado cifrado en el celular
+        local ok = raw ~= nil
+        if not ok or not raw or raw == "" then
+            return false, "Error descargando el mapa"
+        end
+        GagMapCachedScript = raw
+        print("[GagMap] Descargado y guardado en caché (" .. #raw .. " bytes)")
+    else
+        print("[GagMap] Usando caché en memoria (sin re-descarga)")
+    end
+    local fn, compileErr = loadstring(GagMapCachedScript)
+    if not fn then return false, "Error compilando: " .. tostring(compileErr) end
+    local old = workspace:FindFirstChild(GAG_MAP_FOLDER)
+    if old then old:Destroy() end
+    local folder = Instance.new("Folder")
+    folder.Name = GAG_MAP_FOLDER
+    folder.Parent = workspace
+    local beforeSet = {}
+    for _, child in ipairs(workspace:GetChildren()) do
+        beforeSet[child] = true
+    end
+    local ok2, err2 = pcall(fn)
+    if not ok2 then
+        folder:Destroy()
+        return false, "Error ejecutando: " .. tostring(err2)
+    end
+    local spawnCFrame = nil
+    local count = 0
+    for _, child in ipairs(workspace:GetChildren()) do
+        if not beforeSet[child] and child ~= folder then
+            if child:IsA("SpawnLocation") then
+                spawnCFrame = child.CFrame
+            end
+            child.Parent = folder
+            count = count + 1
+        end
+    end
+    GagMapSpawnCFrame = (spawnCFrame or CFrame.new(-104.5, 0.5, -13.5)) + Vector3.new(0, 5, 0)
+    return true, count
+end
+
+function setGagMapEnabled(state)
+    Config.EnableGagMap = state
+    if state then
+        if GagMapSpawnCFrame then
+            local char = LocalPlayer.Character
+            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then hrp.CFrame = GagMapSpawnCFrame end
+        end
+        if GagMapRespawnConn then GagMapRespawnConn:Disconnect() end
+        GagMapRespawnConn = LocalPlayer.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            if Config.EnableGagMap and GagMapSpawnCFrame then
+                local c = LocalPlayer.Character
+                local h = c and c:FindFirstChild("HumanoidRootPart")
+                if h then h.CFrame = GagMapSpawnCFrame end
+            end
+        end)
+    else
+        if GagMapRespawnConn then GagMapRespawnConn:Disconnect() GagMapRespawnConn = nil end
+        GagMapSpawnCFrame = nil
+        local old = workspace:FindFirstChild(GAG_MAP_FOLDER)
+        if old then old:Destroy() end
+    end
+    SaveSettings()
+end
+end -- fin del bloque de locales
+
+function setAntiAfkEnabled(state)
+    Config.EnableAntiAfk = state
+    if state then
+        if AntiAfkConn then return end
+        local antiAfkNext = os.clock() + 60
+        AntiAfkConn = game:GetService("RunService").Heartbeat:Connect(function()
+            if os.clock() >= antiAfkNext then
+                antiAfkNext = os.clock() + 60
+                pcall(function()
+                    game:GetService("VirtualInputManager"):SendMouseWheelEvent(0, 0, true, game)
+                end)
+            end
+        end)
+    else
+        if AntiAfkConn then AntiAfkConn:Disconnect() AntiAfkConn = nil end
+    end
+    SaveSettings()
+end
+
+-- Tarjeta de ESP (v2): cara del avatar con aro de estado + nombre + línea secundaria + chip de estado.
+-- Todo va dentro de un CanvasGroup para poder desvanecerla entera según la distancia (lejos = más chica y
+-- más transparente, así varias tarjetas no tapan la pantalla). Debajo, un piquito apunta al jugador.
+-- La cara usa rbxthumb:// (miniatura de Roblox, sin pedidos extra y en cache del motor).
+-- Temas: "normal" (oscura, aro blanco) · "downed" (roja, aro que late) · "carried" (negra: alguien lo lleva)
+function makeEspCard(adornee, parent, userId, displayName, studsOffsetY)
+    local billboard = Instance.new("BillboardGui")
+    billboard.Adornee = adornee
+    billboard.AlwaysOnTop = true
+    billboard.LightInfluence = 0
+    pcall(function()
+        billboard.MaxDistance = math.huge
+    end)
+    billboard.Size = UDim2.new(0, 300, 0, 74)
+    billboard.StudsOffset = Vector3.new(0, studsOffsetY or 3.8, 0)
+
+    local holder = YYKitMake("Frame")
+    holder.Name = "Holder"
+    holder.BackgroundTransparency = 1
+    holder.Size = UDim2.fromScale(1, 1)
+    holder.Parent = billboard
+    local scale = YYKitMake("UIScale")
+    scale.Parent = holder
+
+    local group = YYKitMake("CanvasGroup")
+    group.Name = "Card"
+    group.AnchorPoint = Vector2.new(0.5, 0)
+    group.Position = UDim2.new(0.5, 0, 0, 2)
+    group.Size = UDim2.new(0, 0, 0, 54)
+    group.AutomaticSize = Enum.AutomaticSize.X
+    group.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+    group.BackgroundTransparency = 0.12
+    group.BorderSizePixel = 0
+    group.Parent = holder
+    local groupCorner = YYKitMake("UICorner")
+    groupCorner.CornerRadius = UDim.new(0, 16)
+    groupCorner.Parent = group
+    local sheen = YYKitMake("UIGradient") -- brillo suave de arriba hacia abajo
+    sheen.Rotation = 90
+    sheen.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(190, 190, 200))
+    sheen.Parent = group
+    local pad = YYKitMake("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 7)
+    pad.PaddingRight = UDim.new(0, 12)
+    pad.Parent = group
+    local row = YYKitMake("UIListLayout")
+    row.FillDirection = Enum.FillDirection.Horizontal
+    row.VerticalAlignment = Enum.VerticalAlignment.Center
+    row.Padding = UDim.new(0, 9)
+    row.SortOrder = Enum.SortOrder.LayoutOrder
+    row.Parent = group
+
+    -- el borde va afuera del CanvasGroup (así no lo recorta) en un marco del mismo tamaño
+    local edge = YYKitMake("Frame")
+    edge.Name = "Edge"
+    edge.AnchorPoint = Vector2.new(0.5, 0)
+    edge.Position = UDim2.new(0.5, 0, 0, 2)
+    edge.BackgroundTransparency = 1
+    edge.Size = UDim2.new(0, 0, 0, 54)
+    edge.Parent = holder
+    local edgeCorner = YYKitMake("UICorner")
+    edgeCorner.CornerRadius = UDim.new(0, 16)
+    edgeCorner.Parent = edge
+    local cardStroke = YYKitMake("UIStroke")
+    cardStroke.Color = Color3.fromRGB(255, 255, 255)
+    cardStroke.Transparency = 0.45
+    cardStroke.Thickness = 1.5
+    cardStroke.Parent = edge
+    group:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        edge.Size = UDim2.new(0, group.AbsoluteSize.X / math.max(scale.Scale, 0.01), 0, 54)
+    end)
+
+    -- piquito que apunta al jugador
+    local tip = YYKitMake("Frame")
+    tip.Name = "Tip"
+    tip.AnchorPoint = Vector2.new(0.5, 0.5)
+    tip.Position = UDim2.new(0.5, 0, 0, 57)
+    tip.Size = UDim2.fromOffset(10, 10)
+    tip.Rotation = 45
+    tip.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+    tip.BackgroundTransparency = 0.12
+    tip.BorderSizePixel = 0
+    tip.ZIndex = 0
+    tip.Parent = holder
+
+    -- cara con aro de estado y puntito
+    local face = YYKitMake("Frame")
+    face.Name = "Face"
+    face.BackgroundTransparency = 1
+    face.Size = UDim2.fromOffset(42, 42)
+    face.LayoutOrder = 1
+    face.Parent = group
+    local avatar = YYKitMake("ImageLabel")
+    avatar.Name = "Avatar"
+    avatar.Size = UDim2.fromScale(1, 1)
+    avatar.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+    avatar.BorderSizePixel = 0
+    avatar.ScaleType = Enum.ScaleType.Crop
+    if tonumber(userId) then
+        avatar.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(userId) .. "&w=60&h=60"
+    end
+    avatar.Parent = face
+    local avatarCorner = YYKitMake("UICorner")
+    avatarCorner.CornerRadius = UDim.new(1, 0)
+    avatarCorner.Parent = avatar
+    local avatarRing = YYKitMake("UIStroke")
+    avatarRing.Color = Color3.fromRGB(255, 255, 255)
+    avatarRing.Thickness = 2.5
+    avatarRing.Transparency = 0.05
+    avatarRing.Parent = avatar
+    local dot = YYKitMake("Frame")
+    dot.Name = "Dot"
+    dot.AnchorPoint = Vector2.new(1, 1)
+    dot.Position = UDim2.fromScale(1.02, 1.02)
+    dot.Size = UDim2.fromOffset(12, 12)
+    dot.BackgroundColor3 = Color3.fromRGB(80, 230, 130)
+    dot.BorderSizePixel = 0
+    dot.ZIndex = 3
+    dot.Parent = face
+    local dotCorner = YYKitMake("UICorner")
+    dotCorner.CornerRadius = UDim.new(1, 0)
+    dotCorner.Parent = dot
+    local dotStroke = YYKitMake("UIStroke")
+    dotStroke.Color = Color3.fromRGB(14, 14, 18)
+    dotStroke.Thickness = 2
+    dotStroke.Parent = dot
+
+    local column = YYKitMake("Frame")
+    column.Name = "Text"
+    column.BackgroundTransparency = 1
+    column.Size = UDim2.new(0, 0, 0, 40)
+    column.AutomaticSize = Enum.AutomaticSize.X
+    column.LayoutOrder = 2
+    column.Parent = group
+    local col = YYKitMake("UIListLayout")
+    col.FillDirection = Enum.FillDirection.Vertical
+    col.VerticalAlignment = Enum.VerticalAlignment.Center
+    col.SortOrder = Enum.SortOrder.LayoutOrder
+    col.Parent = column
+
+    local name = YYKitMake("TextLabel")
+    name.Name = "Name"
+    name.BackgroundTransparency = 1
+    name.AutomaticSize = Enum.AutomaticSize.X
+    name.Size = UDim2.new(0, 0, 0, 20)
+    name.Font = Enum.Font.GothamBlack
+    name.TextSize = 16
+    name.TextColor3 = Color3.fromRGB(255, 255, 255)
+    name.TextXAlignment = Enum.TextXAlignment.Left
+    name.Text = tostring(displayName or "?")
+    name.LayoutOrder = 1
+    name.Parent = column
+
+    local sub = YYKitMake("TextLabel")
+    sub.Name = "Sub"
+    sub.BackgroundTransparency = 1
+    sub.AutomaticSize = Enum.AutomaticSize.X
+    sub.Size = UDim2.new(0, 0, 0, 15)
+    sub.Font = Enum.Font.GothamBold
+    sub.TextSize = 11
+    sub.TextColor3 = Color3.fromRGB(190, 190, 205)
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.Text = ""
+    sub.LayoutOrder = 2
+    sub.Parent = column
+
+    -- chip de estado (CAÍDO / LO LLEVAN); oculto en el tema normal
+    local chip = YYKitMake("TextLabel")
+    chip.Name = "Chip"
+    chip.Size = UDim2.fromOffset(0, 22)
+    chip.AutomaticSize = Enum.AutomaticSize.X
+    chip.BackgroundColor3 = Color3.fromRGB(255, 70, 70)
+    chip.BorderSizePixel = 0
+    chip.Font = Enum.Font.GothamBlack
+    chip.TextSize = 10
+    chip.TextColor3 = Color3.fromRGB(255, 255, 255)
+    chip.Text = ""
+    chip.Visible = false
+    chip.LayoutOrder = 3
+    chip.Parent = group
+    local chipCorner = YYKitMake("UICorner")
+    chipCorner.CornerRadius = UDim.new(1, 0)
+    chipCorner.Parent = chip
+    local chipPad = YYKitMake("UIPadding")
+    chipPad.PaddingLeft = UDim.new(0, 8)
+    chipPad.PaddingRight = UDim.new(0, 8)
+    chipPad.Parent = chip
+
+    local ui = {
+        billboard = billboard,
+        card = group,
+        group = group,
+        tip = tip,
+        stroke = cardStroke,
+        avatar = avatar,
+        ring = avatarRing,
+        dot = dot,
+        chip = chip,
+        name = name,
+        sub = sub,
+        scale = scale,
+        theme = nil,
+        pulse = nil,
+    }
+    billboard.Parent = parent
+    return ui
+end
+
+function setEspCardTheme(ui, theme)
+    if not ui or ui.theme == theme then
+        return
+    end
+    ui.theme = theme
+    if ui.pulse then
+        pcall(function() ui.pulse:Cancel() end)
+        ui.pulse = nil
+    end
+    local TS = game:GetService("TweenService")
+    local bg, stroke, ring, dot, subColor, chipText, chipColor
+    if theme == "downed" then
+        bg, stroke, ring, dot = Color3.fromRGB(60, 10, 14), Color3.fromRGB(255, 70, 70), Color3.fromRGB(255, 70, 70), Color3.fromRGB(255, 70, 70)
+        subColor = Color3.fromRGB(255, 150, 150)
+        chipText, chipColor = scriptText("CAÍDO", "DOWNED"), Color3.fromRGB(230, 45, 55)
+    elseif theme == "carried" then
+        bg, stroke, ring, dot = Color3.fromRGB(0, 0, 0), Color3.fromRGB(255, 255, 255), Color3.fromRGB(120, 120, 130), Color3.fromRGB(120, 120, 130)
+        subColor = Color3.fromRGB(170, 170, 180)
+        chipText, chipColor = scriptText("LO LLEVAN", "CARRIED"), Color3.fromRGB(45, 45, 52)
+    else
+        bg, stroke, ring, dot = Color3.fromRGB(14, 14, 18), Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 255, 255), Color3.fromRGB(80, 230, 130)
+        subColor = Color3.fromRGB(190, 190, 205)
+    end
+    ui.group.BackgroundColor3 = bg
+    ui.tip.BackgroundColor3 = bg
+    ui.stroke.Color = stroke
+    ui.stroke.Transparency = theme == "normal" and 0.45 or 0.05
+    ui.ring.Color = ring
+    ui.dot.BackgroundColor3 = dot
+    ui.sub.TextColor3 = subColor
+    ui.chip.Visible = chipText ~= nil
+    if chipText then
+        ui.chip.Text = chipText
+        ui.chip.BackgroundColor3 = chipColor
+    end
+    if theme == "downed" then
+        -- el aro de la cara late (tween nativo, sin código por frame)
+        ui.ring.Transparency = 0
+        ui.pulse = TS:Create(ui.ring, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Transparency = 0.7 })
+        ui.pulse:Play()
+    else
+        ui.ring.Transparency = 0.05
+    end
+end
+
+-- Cerca = grande y nítida · lejos = más chica y transparente (no tapa la pantalla).
+-- Los caídos y los que llevan siempre se ven un poco más fuertes, porque son los que se buscan.
+function setEspCardDistance(ui, distance)
+    if not ui or not ui.group then return end
+    local d = tonumber(distance) or 0
+    local t = math.clamp((d - 40) / 260, 0, 1) -- 0 hasta 40 studs, 1 desde 300
+    local important = ui.theme == "downed" or ui.theme == "carried"
+    ui.scale.Scale = 1 - t * (important and 0.2 or 0.32)
+    local fade = t * (important and 0.25 or 0.5)
+    ui.group.GroupTransparency = fade
+    ui.tip.BackgroundTransparency = 0.12 + fade
+    ui.stroke.Transparency = (ui.theme == "normal" and 0.45 or 0.05) + fade * 0.8
+end
+
+local playerEspRigService = nil
+local playerEspWhistleTemplate = nil
+local playerEspEntries = {}
+local playerEspConnections = {}

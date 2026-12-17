@@ -1,0 +1,704 @@
+    end))
+end
+
+-- Tras un respawn el Tag del personaje nuevo puede tardar en existir: reintenta hasta 10 s
+local function layerJumpsReapplyAfterRespawn()
+    layerJumpsActive = false
+    layerJumpsRespawnToken = layerJumpsRespawnToken + 1
+    local token = layerJumpsRespawnToken
+    if not Config.EnableLayerJumps then return end
+    task.spawn(function()
+        for _ = 1, 20 do
+            if token ~= layerJumpsRespawnToken or not Config.EnableLayerJumps then return end
+            if layerJumpsSend(Config.LayerJumpsCount) then
+                layerJumpsActive = true
+                return
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    layerJumpsReapplyAfterRespawn()
+    lastSpeedSelf, lastSpeedState, lastSpeedValue = nil, nil, nil
+    getgenv().YYSpeedRestoreRequested = false
+    if Config.EnableSpeedMultiplier then
+        getgenv().YYSpeedApplyRequested = true
+        task.delay(0.75, function()
+            if getgenv().YYApplySpeedMultiplier then getgenv().YYApplySpeedMultiplier() end
+        end)
+    end
+end)
+
+function applyLayerJumps()
+    if Config.EnableLayerJumps then
+        if not firesignal then
+            if not layerJumpsWarned then
+                layerJumpsWarned = true
+                warn("[Layer Jumps] No disponible: falta firesignal en este executor")
+            end
+            return
+        end
+        if layerJumpsSend(Config.LayerJumpsCount) then
+            layerJumpsActive = true
+        end
+    elseif layerJumpsActive then
+        if layerJumpsSend(LAYER_JUMPS_DEFAULT_CAP) then
+            layerJumpsActive = false
+        end
+    end
+end
+
+if Config.EnableLayerJumps then
+    layerJumpsReapplyAfterRespawn()
+end
+end -- fin del bloque de locales
+
+local impulseCurrentSpeed = 42
+local impulseWasAir = false
+local activeImpulseBV = nil
+
+function applyImpulseJump()
+    if not Config.EnableImpulseJump then
+        impulseWasAir = false
+        impulseCurrentSpeed = Config.ImpulseJumpSpeed
+        if activeImpulseBV then activeImpulseBV:Destroy() activeImpulseBV = nil end
+        return
+    end
+
+    local baseSpeed = Config.ImpulseJumpSpeed
+
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not root or not humanoid then return end
+    if humanoid.Health <= 0 then return end
+
+    local isAir = humanoid.FloorMaterial == Enum.Material.Air
+
+    if impulseWasAir and not isAir then
+        impulseCurrentSpeed = baseSpeed
+        impulseAirAccumulator = 0
+        if activeImpulseBV then activeImpulseBV:Destroy() activeImpulseBV = nil end
+    end
+    impulseWasAir = isAir
+
+    if not isAir then return end
+
+    local lookDir = camera.CFrame.LookVector
+    lookDir = Vector3.new(lookDir.X, 0, lookDir.Z)
+    if lookDir.Magnitude ~= 0 then lookDir = lookDir.Unit end
+
+    if not activeImpulseBV or not activeImpulseBV.Parent or activeImpulseBV.Parent ~= root then
+        if activeImpulseBV then pcall(function() activeImpulseBV:Destroy() end) end
+        activeImpulseBV = Instance.new("BodyVelocity")
+        activeImpulseBV.MaxForce = Vector3.new(4e5, 0, 4e5)
+        activeImpulseBV.P = 1250
+        activeImpulseBV.Parent = root
+    end
+    activeImpulseBV.Velocity = lookDir * impulseCurrentSpeed
+end
+
+function applyGravityModification()
+    if not Config.EnableGravityMod then return end
+    
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("Humanoid") or not char:FindFirstChild("HumanoidRootPart") then return end
+    
+    local hum = char.Humanoid
+    local rootPart = char.HumanoidRootPart
+    
+    if hum.Health <= 0 then return end
+    
+    pcall(function()
+        local velocity = rootPart.AssemblyLinearVelocity
+        
+        if velocity.Y < 0 then
+            rootPart.AssemblyLinearVelocity = Vector3.new(
+                velocity.X,
+                velocity.Y * Config.GravityScale,
+                velocity.Z
+            )
+        end
+    end)
+end
+
+function ActivateFrontalJump()
+    if inEmote then return end
+    local char = LocalPlayer.Character
+    if char then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char:FindFirstChild("Humanoid")
+        
+        if root and humanoid then
+            if Config.EnableJumpAcceleration then
+                humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                lastJumpTime = tick()
+                return
+            end
+            local humanoidState = humanoid:GetState()
+            local isOnGround = (humanoidState == Enum.HumanoidStateType.Landed or humanoidState == Enum.HumanoidStateType.Running)
+            
+            if isOnGround then
+                local lookDir = camera.CFrame.LookVector
+                lookDir = Vector3.new(lookDir.X, 0, lookDir.Z)
+                if lookDir.Magnitude ~= 0 then
+                    lookDir = lookDir.Unit
+                end
+                
+                local rayOriginFront = root.Position
+                local rayDirectionFront = lookDir * 10
+                _rpFrontal.FilterDescendantsInstances = {char}
+                local raycastResultFront = Workspace:Raycast(rayOriginFront, rayDirectionFront, _rpFrontal)
+                
+                if raycastResultFront and not Config.EnableJumpAcceleration then
+                    rampLocked = true
+                    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                    
+                    task.delay(0.1, function()
+                        if char and root then
+                            local jumpBoost = getgenv().FrontalJumpSpeed * getgenv().RampMultiplier * 0.8
+                            pcall(function()
+                                root.AssemblyLinearVelocity = Vector3.new(
+                                    root.AssemblyLinearVelocity.X,
+                                    jumpBoost,
+                                    root.AssemblyLinearVelocity.Z
+                                )
+                            end)
+                        end
+                    end)
+                else
+                    if not rampLocked then
+                        humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                        -- v100: "Front Height" > 0 = el salto común sube con esa fuerza
+                        local h = tonumber(getgenv().FrontalJumpHeight) or 0
+                        if h > 0 then
+                            task.delay(0.05, function()
+                                pcall(function()
+                                    if root.Parent and root.AssemblyLinearVelocity.Y < h then
+                                        root.AssemblyLinearVelocity = Vector3.new(root.AssemblyLinearVelocity.X, h, root.AssemblyLinearVelocity.Z)
+                                    end
+                                end)
+                            end)
+                        end
+                    end
+                end
+                
+                lastJumpTime = tick()
+            end
+        end
+    end
+end
+
+function applyFrontalJump()
+    if not Config.EnableFrontalJump and not Config.EnableJumpAcceleration then
+        if activeBV then pcall(function() activeBV:Destroy() end) end
+        activeBV = nil
+        return
+    end
+    
+    local deltaTime = tick() - lastTick
+    lastTick = tick()
+    local baseSpeed = Config.EnableJumpAcceleration and math.clamp(tonumber(Config.JumpAccelerationSpeed) or 42, 30, 110) or getgenv().FrontalJumpSpeed
+    
+    local char = LocalPlayer.Character
+    if char then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char:FindFirstChild("Humanoid")
+        
+        if root and humanoid then
+            local isAir = humanoid.FloorMaterial == Enum.Material.Air
+            local humanoidState = humanoid:GetState()
+            local isOnGround = (humanoidState == Enum.HumanoidStateType.Landed or humanoidState == Enum.HumanoidStateType.Running) and not isAir
+            
+            local hitObject = false
+            if wasAir and isOnGround then
+                hitObject = true
+                currentSpeed = baseSpeed
+                airAccumulator = 0
+                rampLocked = false
+            end
+            wasAir = isAir
+            
+            if isAir then
+                local lookDir = camera.CFrame.LookVector
+                lookDir = Vector3.new(lookDir.X, 0, lookDir.Z)
+                
+                if lookDir.Magnitude ~= 0 then
+                    lookDir = lookDir.Unit
+                end
+                
+                if not activeBV or not activeBV.Parent or activeBV.Parent ~= root then
+                    if activeBV then pcall(function() activeBV:Destroy() end) end
+                    activeBV = Instance.new("BodyVelocity")
+                    activeBV.MaxForce = Vector3.new(4e5, 0, 4e5)
+                    activeBV.P = 1250
+                    activeBV.Parent = root
+                end
+                activeBV.Velocity = lookDir * currentSpeed
+            else
+                airAccumulator = airAccumulator + deltaTime
+                while airAccumulator >= 0.04 do
+                    airAccumulator = airAccumulator - 0.04
+                    currentSpeed = math.min(baseSpeed + 10, currentSpeed + 0.3)
+                end
+                
+                local lookDir = camera.CFrame.LookVector
+                lookDir = Vector3.new(lookDir.X, 0, lookDir.Z)
+                
+                if lookDir.Magnitude ~= 0 then
+                    lookDir = lookDir.Unit
+                end
+                
+                local impulsePower = currentSpeed
+                if not Config.EnableJumpAcceleration then
+                    local rayOriginFront = root.Position
+                    local rayDirectionFront = lookDir * 8
+                    _rpFrontal.FilterDescendantsInstances = {char}
+                    local raycastResultFront = Workspace:Raycast(rayOriginFront, rayDirectionFront, _rpFrontal)
+                    if raycastResultFront then
+                        impulsePower = currentSpeed * getgenv().RampMultiplier
+                    end
+                end
+                
+                if not activeBV or not activeBV.Parent or activeBV.Parent ~= root then
+                    if activeBV then pcall(function() activeBV:Destroy() end) end
+                    activeBV = Instance.new("BodyVelocity")
+                    activeBV.MaxForce = Vector3.new(4e5, 0, 4e5)
+                    activeBV.P = 1250
+                    activeBV.Parent = root
+                end
+                activeBV.Velocity = lookDir * impulsePower
+                
+                currentSpeed = math.max(baseSpeed, currentSpeed - 2.5 * deltaTime)
+                
+                if tick() - lastJumpTime >= jumpInterval then
+                    ActivateFrontalJump()
+                end
+            end
+        end
+    end
+end
+
+local rampMultPrevState = nil
+
+function applyRampMultiplier()
+    if not Config.EnableRampMultiplier then
+        rampMultPrevState = nil
+        return
+    end
+
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not root or not humanoid then return end
+
+    local state = humanoid:GetState()
+    local justJumped = (state == Enum.HumanoidStateType.Jumping and rampMultPrevState ~= Enum.HumanoidStateType.Jumping)
+    rampMultPrevState = state
+
+    local moveDir = humanoid.MoveDirection
+    if moveDir.Magnitude < 0.05 then return end
+
+    _rpRamp.FilterDescendantsInstances = {char}
+    local hit = Workspace:Raycast(root.Position, moveDir.Unit * 8, _rpRamp)
+    if not hit then return end
+
+    if justJumped then
+        local boost = humanoid.WalkSpeed * getgenv().RampMultiplierValue * 0.8
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.new(
+                root.AssemblyLinearVelocity.X,
+                boost,
+                root.AssemblyLinearVelocity.Z
+            )
+        end)
+    elseif humanoid.FloorMaterial ~= Enum.Material.Air then
+        local currentVel = root.AssemblyLinearVelocity
+        local boosted = moveDir.Unit * humanoid.WalkSpeed * getgenv().RampMultiplierValue
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.new(boosted.X, currentVel.Y, boosted.Z)
+        end)
+    end
+end
+
+function ActivateBackJump()
+    if inEmote then return end
+    local char = LocalPlayer.Character
+    if char then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char:FindFirstChild("Humanoid")
+
+        if root and humanoid then
+            local humanoidState = humanoid:GetState()
+            local isOnGround = (humanoidState == Enum.HumanoidStateType.Landed or humanoidState == Enum.HumanoidStateType.Running)
+
+            if isOnGround then
+                local lookDir = camera.CFrame.LookVector
+                local backDir = Vector3.new(-lookDir.X, 0, -lookDir.Z)
+                if backDir.Magnitude ~= 0 then
+                    backDir = backDir.Unit
+                end
+
+                local rayOriginBack = root.Position
+                local rayDirectionBack = backDir * 10
+                _rpBack.FilterDescendantsInstances = {char}
+                local raycastResultBack = Workspace:Raycast(rayOriginBack, rayDirectionBack, _rpBack)
+
+                if raycastResultBack then
+                    backRampLocked = true
+                    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+
+                    task.delay(0.1, function()
+                        if char and root then
+                            local jumpBoost = getgenv().BackJumpSpeed * getgenv().BackRampMultiplier * 0.8
+                            pcall(function()
+                                root.AssemblyLinearVelocity = Vector3.new(
+                                    root.AssemblyLinearVelocity.X,
+                                    jumpBoost,
+                                    root.AssemblyLinearVelocity.Z
+                                )
+                            end)
+                        end
+                    end)
+                else
+                    if not backRampLocked then
+                        humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                    end
+                end
+
+                backLastJumpTime = tick()
+            end
+        end
+    end
+end
+
+function applyBackJump()
+    if not Config.EnableBackJump then
+        if backActiveBV then pcall(function() backActiveBV:Destroy() end) end
+        backActiveBV = nil
+        return
+    end
+
+    local deltaTime = tick() - backLastTick
+    backLastTick = tick()
+
+    local char = LocalPlayer.Character
+    if char then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char:FindFirstChild("Humanoid")
+
+        if root and humanoid then
+            local isAir = humanoid.FloorMaterial == Enum.Material.Air
+            local humanoidState = humanoid:GetState()
+            local isOnGround = (humanoidState == Enum.HumanoidStateType.Landed or humanoidState == Enum.HumanoidStateType.Running) and not isAir
+
+            if backWasAir and isOnGround then
+                backCurrentSpeed = getgenv().BackJumpSpeed
+                backAirAccumulator = 0
+                backRampLocked = false
+            end
+            backWasAir = isAir
+
+            local lookDir = camera.CFrame.LookVector
+            local backDir = Vector3.new(-lookDir.X, 0, -lookDir.Z)
+            if backDir.Magnitude ~= 0 then
+                backDir = backDir.Unit
+            end
+
+            if isAir then
+                if not backActiveBV or not backActiveBV.Parent or backActiveBV.Parent ~= root then
+                    if backActiveBV then pcall(function() backActiveBV:Destroy() end) end
+                    backActiveBV = Instance.new("BodyVelocity")
+                    backActiveBV.MaxForce = Vector3.new(4e5, 0, 4e5)
+                    backActiveBV.P = 1250
+                    backActiveBV.Parent = root
+                end
+                backActiveBV.Velocity = backDir * backCurrentSpeed
+            else
+                backAirAccumulator = backAirAccumulator + deltaTime
+                while backAirAccumulator >= 0.04 do
+                    backAirAccumulator = backAirAccumulator - 0.04
+                    backCurrentSpeed = math.min(getgenv().BackJumpSpeed + 10, backCurrentSpeed + 0.3)
+                end
+
+                local rayOriginBack = root.Position
+                local rayDirectionBack = backDir * 8
+                _rpBack.FilterDescendantsInstances = {char}
+                local raycastResultBack = Workspace:Raycast(rayOriginBack, rayDirectionBack, _rpBack)
+
+                local impulsePower = backCurrentSpeed
+                if raycastResultBack then
+                    impulsePower = backCurrentSpeed * getgenv().BackRampMultiplier
+                end
+
+                if not backActiveBV or not backActiveBV.Parent or backActiveBV.Parent ~= root then
+                    if backActiveBV then pcall(function() backActiveBV:Destroy() end) end
+                    backActiveBV = Instance.new("BodyVelocity")
+                    backActiveBV.MaxForce = Vector3.new(4e5, 0, 4e5)
+                    backActiveBV.P = 1250
+                    backActiveBV.Parent = root
+                end
+                backActiveBV.Velocity = backDir * impulsePower
+
+                backCurrentSpeed = math.max(getgenv().BackJumpSpeed, backCurrentSpeed - 2.5 * deltaTime)
+
+                if tick() - backLastJumpTime >= backJumpInterval then
+                    ActivateBackJump()
+                end
+            end
+        end
+    end
+end
+
+print("✓ MOVEMENT: Functions loaded successfully")
+
+print("✓ FULLBRIGHT: Function loaded successfully")
+
+local AutoTicketContexts = nil
+
+function FindAutoTicketContexts()
+    if AutoTicketContexts then return AutoTicketContexts end
+    if os.clock() < (YYTicketScanRetry or 0) then return nil end -- rendimiento: getgc es pesado, no repetirlo cada 0.5 s
+    YYTicketScanRetry = os.clock() + 5
+    local ok, gcTable = pcall(getgc, true)
+    if not ok or not gcTable then return nil end
+
+    for i = 1, #gcTable do
+        local v = gcTable[i]
+        if type(v) == "table" then
+            local ok2, first = pcall(function() return v[1] end)
+            if ok2 and type(first) == "table" then
+                local ok3, hasIds = pcall(rawget, first, "CollectableIDs")
+                if ok3 and hasIds then
+                    AutoTicketContexts = v
+                    break
+                end
+            end
+        end
+    end
+
+    return AutoTicketContexts
+end
+
+function GetServerPing()
+    local ok, ping = pcall(function()
+        return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() / 1000
+    end)
+    return (ok and ping) or 0.1
+end
+
+function SmoothTp(part, targetCFrame, duration)
+    if not part or not part.Parent then return end
+    duration = duration or 0.3
+    local startCFrame = part.CFrame
+    local startTime = tick()
+
+    while tick() - startTime < duration do
+        if not Config.EnableAutoTicket then return end
+        if not part or not part.Parent then return end
+        local alpha = math.clamp((tick() - startTime) / duration, 0, 1)
+        pcall(function() part.CFrame = startCFrame:Lerp(targetCFrame, alpha) end)
+        RunService.Heartbeat:Wait()
+    end
+
+    if part and part.Parent then
+        pcall(function() part.CFrame = targetCFrame end)
+    end
+end
+
+function applyAutoTicket()
+    local contexts = FindAutoTicketContexts()
+    if not contexts then return end
+
+    local speedMult = math.clamp(tonumber(Config.AutoTicketSpeed) or 100, 25, 400) / 100 -- fix9: 100 = igual que antes
+    local duration = (0.5 + math.clamp(GetServerPing(), 0, 0.5)) / speedMult
+
+    for i = 1, #contexts do
+        if not Config.EnableAutoTicket then return end
+        local ctx = contexts[i]
+
+        if type(ctx) == "table" and ctx.CollectableIDs then
+            for _, collectable in pairs(ctx.CollectableIDs) do
+                if not Config.EnableAutoTicket then return end
+
+                local ok, position = pcall(function()
+                    return collectable.CollectableData.Position
+                end)
+
+                if ok and position then
+                    local char = LocalPlayer.Character
+                    local root = char and char:FindFirstChild("HumanoidRootPart")
+                    if root then
+                        if Config.AutoTicketInstant then
+                            pcall(function() root.CFrame = CFrame.new(position) end)
+                        else
+                            SmoothTp(root, CFrame.new(position), duration)
+                        end
+                        task.wait(2.5)
+                    end
+                end
+            end
+        end
+    end
+end
+
+local autoTicketLoopStarted = false
+function StartAutoTicketLoop()
+    if autoTicketLoopStarted then return end
+    autoTicketLoopStarted = true
+
+    task.spawn(function()
+        while true do
+            if Config.EnableAutoTicket then
+                pcall(applyAutoTicket)
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
+StartAutoTicketLoop()
+
+print("✓ AUTO TICKET: Function loaded successfully")
+
+local CharServiceModule = nil
+local InteractRemote = nil
+
+function FindCharService()
+    if CharServiceModule then return CharServiceModule end
+    if os.clock() < (YYCharServiceScanRetry or 0) then return nil end -- rendimiento: getgc es pesado, no repetirlo cada 0.5 s
+    YYCharServiceScanRetry = os.clock() + 5
+    local ok, gcTable = pcall(getgc, true)
+    if not ok or not gcTable then return nil end
+
+    for i = 1, #gcTable do
+        local v = gcTable[i]
+        if type(v) == "table" then
+            local ok2, hasGetCharacters = pcall(rawget, v, "GetCharacters")
+            if ok2 and hasGetCharacters then
+                CharServiceModule = v
+                break
+            end
+        end
+    end
+
+    return CharServiceModule
+end
+
+function GetInteractRemote()
+    if InteractRemote then return InteractRemote end
+    local ok, remote = pcall(function()
+        return YYGetRemote("Character", "Interact", 10)
+    end)
+    if ok and remote then
+        InteractRemote = remote
+    end
+    return InteractRemote
+end
+
+do -- Auto revive (lógica de auto_revive, sin cargar Rayfield; usa el toggle Config.EnableReviveAura)
+    local REVIVE_DELAY = 1.4 -- ReviveTime de Classic.lua; el juego real lo lee del DataRegistry (sin verificar)
+    local reviveBusy = {}
+
+    local function ReviveTarget(interact, model, tag)
+        if reviveBusy[tag] then return end
+        reviveBusy[tag] = true
+        task.spawn(function()
+            pcall(function() interact:FireServer("Revive", tag, true) end)
+            task.wait(REVIVE_DELAY)
+            pcall(function() interact:FireServer("Revive", tag) end)
+            reviveBusy[tag] = nil
+        end)
+    end
+
+    function applyReviveAura()
+        if not Config.EnableReviveAura then return end
+        local events = ReplicatedStorage:FindFirstChild("RemoteEvents")
+        local interact = YYGetRemote("Character", "Interact") or (events and events:FindFirstChild("Interact"))
+        local folder = workspace:FindFirstChild("Players")
+        if interact and folder then
+            local myChar = LocalPlayer.Character
+            local myTeam = myChar and myChar:GetAttribute("Team")
+            for _, model in ipairs(folder:GetChildren()) do
+                if model ~= myChar then
+                    local tag = model:GetAttribute("Tag")
+                    local hum = model:FindFirstChild("Humanoid")
+                    local team = model:GetAttribute("Team")
+                    local sameTeam = (myTeam == nil or team == nil or team == myTeam)
+                    if tag and hum and hum.Health <= 0 and model:GetAttribute("Downed") ~= false and sameTeam then
+                        ReviveTarget(interact, model, tag)
+                    end
+                end
+            end
+        end
+    end
+end
+
+local reviveAuraLoopStarted = false
+function StartReviveAuraLoop()
+    if reviveAuraLoopStarted then return end
+    reviveAuraLoopStarted = true
+
+    task.spawn(function()
+        while true do
+            if Config.EnableReviveAura then
+                pcall(applyReviveAura)
+            end
+            task.wait(2)
+        end
+    end)
+end
+
+StartReviveAuraLoop()
+
+print("OK REVIVE AURA: Function loaded successfully")
+
+do -- bloque de locales: libera 7 variables locales del script principal
+local SetPlayerModeRemote = nil
+local autoSpawnLastFired  = 0
+local AUTO_SPAWN_COOLDOWN = 3
+
+local function GetSetPlayerModeRemote()
+    if SetPlayerModeRemote then return SetPlayerModeRemote end
+    local ok, remote = pcall(function()
+        return YYGetRemote("Session", "SetPlayerMode", 10)
+    end)
+    if ok and remote then
+        SetPlayerModeRemote = remote
+    end
+    return SetPlayerModeRemote
+end
+
+local function applyAutoSpawn()
+    if not Config.EnableAutoForceSpawn then return end
+
+    local now = tick()
+    if now - autoSpawnLastFired < AUTO_SPAWN_COOLDOWN then return end
+
+    local charService = FindCharService()
+    if not charService then return end
+
+    local ok, chars = pcall(function() return charService:GetCharacters() end)
+    if not ok or not chars then return end
+
+    for i = 1, #chars do
+        local v = chars[i]
+        if type(v) == "table" and v.Done and v.Local then
+            local okState, isDowned = pcall(function()
+                return v.State and v.State.State == "Downed"
+            end)
+            if okState and isDowned then
+                autoSpawnLastFired = now
+                local remote = GetSetPlayerModeRemote()
+                if remote then
+                    pcall(function() remote:FireServer(true) end)
+                    print("✓ [AutoSpawn] Downed state detected — Force Spawn fired")
+                else
+                    warn("[AutoSpawn] SetPlayerMode remote not found")
+                end
+            end
+            break

@@ -1,0 +1,579 @@
+                far = { "No pude llegar al inicio de la grabación", "Couldn't reach the recording's start" },
+                lost = { "Me desvié del camino: reproducción detenida", "Went off the path: playback stopped" },
+                dead = { "Reproducción detenida (personaje caído o muerto)", "Playback stopped (character down or dead)" },
+            })[result] or { "Reproducción detenida", "Playback stopped" }
+            setStatus(msg[1], msg[2])
+            if result ~= "ok" then notify(msg[1], msg[2]) end
+            R.Render()
+        end)
+    end
+
+    -- ---------- interfaz: lista de grabaciones ----------
+    local function palette()
+        local p = nil
+        if type(GetAvatarPalette) == "function" then pcall(function() p = GetAvatarPalette() end) end
+        return p or {
+            Background = Color3.fromRGB(16, 16, 18), Secondary = Color3.fromRGB(32, 32, 36),
+            Text = Color3.fromRGB(245, 245, 248), TextDim = Color3.fromRGB(165, 165, 175), Accent = Color3.fromRGB(235, 235, 240),
+        }
+    end
+    -- v51: la librería usa ZIndex global (ventana 5, páginas 8). Sin ZIndex alto la lista quedaba DETRÁS de la
+    -- ventana: se guardaba pero no se veía. Ahora todo va en ZIndex 10+ (por encima de la página).
+    local function mk(class, props, parent)
+        local o = YYKitMake(class)
+        if o:IsA("GuiObject") and props.ZIndex == nil then o.ZIndex = 11 end
+        for k, v in pairs(props) do o[k] = v end
+        o.Parent = parent
+        return o
+    end
+    local function round(o, r) mk("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+    function R.Render()
+        local holder = R.ListFrame
+        if not holder then return end
+        for _, c in ipairs(holder:GetChildren()) do
+            if c:IsA("GuiObject") then c:Destroy() end
+        end
+        local p = palette()
+        if #R.List == 0 then
+            mk("TextLabel", {
+                Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, Text = scriptText("Todavía no hay grabaciones", "No recordings yet"),
+                TextColor3 = p.TextDim, Font = Enum.Font.GothamMedium, TextSize = 12, LayoutOrder = 1,
+            }, holder)
+            return
+        end
+        for i, rec in ipairs(R.List) do
+            local playing = R.Playing and R.PlayingRec == rec
+            local row = mk("Frame", {
+                Size = UDim2.new(1, 0, 0, 46), BackgroundColor3 = p.Secondary, BackgroundTransparency = 0.15,
+                BorderSizePixel = 0, LayoutOrder = i, ZIndex = 10,
+            }, holder)
+            round(row, 12)
+            mk("TextLabel", {
+                Size = UDim2.new(1, -110, 0, 20), Position = UDim2.fromOffset(12, 5), BackgroundTransparency = 1,
+                Text = scriptText(rec.name, rec.nameEn), TextColor3 = p.Text, Font = Enum.Font.GothamBold, TextSize = 14,
+                TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+            }, row)
+            mk("TextLabel", {
+                Size = UDim2.new(1, -110, 0, 16), Position = UDim2.fromOffset(12, 25), BackgroundTransparency = 1,
+                Text = ("%s · %d m · %d %s"):format(fmtTime(rec.len), math.floor(rec.dist * 0.28 + 0.5), #rec.ev, scriptText("acciones", "actions")),
+                TextColor3 = p.TextDim, Font = Enum.Font.GothamMedium, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
+            }, row)
+            local play = mk("TextButton", {
+                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -52, 0.5, 0), Size = UDim2.fromOffset(40, 32),
+                BackgroundColor3 = p.Accent, Text = playing and "■" or "▶", TextColor3 = p.Background,
+                Font = Enum.Font.GothamBlack, TextSize = 15, AutoButtonColor = true,
+            }, row)
+            round(play, 16)
+            local del = mk("TextButton", {
+                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(36, 32),
+                BackgroundColor3 = Color3.fromRGB(205, 60, 70), Text = "✕", TextColor3 = Color3.new(1, 1, 1),
+                Font = Enum.Font.GothamBlack, TextSize = 14, AutoButtonColor = true,
+            }, row)
+            round(del, 16)
+            play.Activated:Connect(function()
+                if R.Playing and R.PlayingRec == rec then
+                    R.StopPlayback(false)
+                else
+                    R.Play(rec)
+                end
+            end)
+            del.Activated:Connect(function()
+                if R.PlayingRec == rec then R.StopPlayback(true) end
+                for j, r2 in ipairs(R.List) do
+                    if r2 == rec then table.remove(R.List, j) break end
+                end
+                setStatus(("Eliminada: %s"):format(rec.name), ("Deleted: %s"):format(rec.nameEn))
+                R.Render()
+            end)
+        end
+    end
+
+    YYSectionHeader(TabExtra, 7.70, "GRABADOR DE MOVIMIENTO", "MOVEMENT RECORDER")
+    YYPlace(TabExtra, 7.71)
+    R.Toggle = TabExtra:CreateFloatingToggle("Grabar movimiento", "Record movement", false, function(enabled)
+        if enabled then
+            if R.Recording then return end
+            if not hookAll() then
+                notify("No disponible en este executor (no se pudo enganchar el control)", "Not available on this executor (control hook failed)")
+                task.defer(function() if R.Toggle and R.Toggle.SetValue then pcall(R.Toggle.SetValue, false) end end)
+                return
+            end
+            if not startRecording() then
+                task.defer(function() if R.Toggle and R.Toggle.SetValue then pcall(R.Toggle.SetValue, false) end end)
+            end
+        else
+            R.StopRecording()
+        end
+    end)
+    YYPlace(TabExtra, 7.72)
+    TabExtra:CreateToggle("Repetir en bucle", "Loop playback", false, function(enabled)
+        R.Loop = enabled == true
+    end)
+    YYPlace(TabExtra, 7.73)
+    R.Status = TabExtra:CreateLabel("Activá Grabar, movete y apagalo: la grabación aparece abajo.",
+        "Turn Record on, move and turn it off: the recording shows up below.", 11)
+    YYPlace(TabExtra, 7.74)
+    local holder = YYKitMake("Frame")
+    holder.Name = "YYMoveRecordings"
+    holder.Size = UDim2.new(1, 0, 0, 0)
+    holder.AutomaticSize = Enum.AutomaticSize.Y
+    holder.BackgroundTransparency = 1
+    holder.BorderSizePixel = 0
+    holder.ZIndex = 9
+    local layout = YYKitMake("UIListLayout")
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = holder
+    holder.Parent = TabExtra._ContentParent or TabExtra.Page
+    R.ListFrame = holder
+    R.Render()
+    YYPlace(TabExtra, 7.75)
+    TabExtra:CreateDivider()
+    LocalPlayer.CharacterAdded:Connect(function()
+        R.Movement = nil
+        if R.Recording then R.StopRecording() end
+    end)
+end
+pcall(setupMoveRecorder)
+
+-- v95: dónde va la cámara delantera (pedido de Nick). Encendido = dentro del botón de cámara del juego (como ahora);
+-- apagado = ícono aparte arriba, como antes. Solo celular (la barra de arriba es táctil).
+YYPlace(TabExtra, 5.30)
+TabExtra:CreateToggle("Cámara delantera en el botón de cámara", "Front camera in the camera button", YYFrontCam.InButton ~= false, function(enabled)
+    YYFrontCam.InButton = enabled == true
+    pcall(function() writefile("YinYang_CamDelantera.txt", YYFrontCam.InButton and "boton" or "icono") end)
+    if not YYFrontCam.InButton and YYFrontCam.Reset then pcall(YYFrontCam.Reset) end
+    if YYFrontCam.ApplyIcon then pcall(YYFrontCam.ApplyIcon) end
+end)
+
+-- UNLOCK ALL (primer elemento de la pestana Extra). Modulo definido al inicio del script.
+YYPlace(TabExtra, 7.20)
+TabExtra:CreateFloatingToggle("Unlock All", "Unlock All", false, function(state)
+    local ua = (type(getgenv) == "function" and getgenv() or _G).YY_UnlockAll
+    if not ua then
+        warn("[Unlock All] Modulo no disponible")
+        return
+    end
+    if state then
+        pcall(ua.Enable)
+        print("[Unlock All] ENABLED")
+    else
+        pcall(ua.Disable)
+        print("[Unlock All] DISABLED")
+    end
+end)
+-- Contenedor de Boombox + Perfiles (se llena con setupUnlockExtras cuando la pestaña Color ya existe)
+UnlockExtrasHolder = YYKitMake("Frame")
+UnlockExtrasHolder.Name = "UnlockExtras"
+UnlockExtrasHolder.Size = UDim2.new(1, 0, 0, 0)
+UnlockExtrasHolder.AutomaticSize = Enum.AutomaticSize.Y
+UnlockExtrasHolder.BackgroundTransparency = 1
+UnlockExtrasHolder.BorderSizePixel = 0
+UnlockExtrasHolder.Parent = TabExtra._ContentParent or TabExtra.Page
+TabExtra:CreateDivider()
+
+-- v84 (pedido de Nick): DOBLE RUEDA DE EMOTES. Al abrir la rueda de emotes del juego, si hay emotes en los
+-- slots 7-12 (pase "MoreEmotes" o Unlock All), aparece una segunda rueda al lado con la página 2.
+-- Se usa la misma clase de rueda del juego (ReplicatedStorage.Client.UI.Components.Wheel, verificada en el dump
+-- 24/11): la rueda derecha copia las vistas de la página 2 y, al elegir, la rueda original pasa a la página 2 y
+-- elige ese mismo segmento (así el Unlock All y el juego hacen todo igual que siempre).
+function setupDobleRueda()
+    local RS = game:GetService("ReplicatedStorage")
+    local function mod(...)
+        local node = RS
+        for _, name in ipairs({ ... }) do
+            node = node and node:FindFirstChild(name)
+            if not node then return nil end
+        end
+        local ok, value = pcall(require, node)
+        return ok and type(value) == "table" and value or nil
+    end
+    local function writable(t)
+        local function probe() return pcall(function() t.__yy_probe = nil end) end
+        if probe() then return true end
+        if type(setreadonly) == "function" then pcall(setreadonly, t, false) end
+        if probe() then return true end
+        if type(make_writeable) == "function" then pcall(make_writeable, t) end
+        return probe()
+    end
+    local function even(x) return math.max(2, math.floor(x / 2 + 0.5) * 2) end
+
+    local WC, Metrics = nil, nil
+    local orig = nil
+    local main, wheel2 = nil, nil
+    local lastM, lastPos = nil, nil
+    local dual, shifted, picking2 = false, false, false
+
+    local function isMain(self)
+        return type(self) == "table" and type(self._spec) == "table" and self._spec.Name == "Emote"
+    end
+    local function metricsNow()
+        if lastM then return lastM end
+        local g = main and main.Root and main.Root:FindFirstAncestorOfClass("ScreenGui")
+        if Metrics and g and g.AbsoluteSize.X > 0 then
+            local ok, m = pcall(Metrics.FromScreen, g.AbsoluteSize)
+            if ok and type(m) == "table" then return m end
+        end
+        return nil
+    end
+    local function posNow()
+        return lastPos or Vector2.new(main.Root.Position.X.Offset, main.Root.Position.Y.Offset)
+    end
+    local function restore()
+        if main and shifted then
+            shifted = false
+            local m = metricsNow()
+            if m then pcall(orig.Layout, main, m, posNow()) end
+        end
+    end
+    -- las dos ruedas una al lado de la otra; si no entran a lo ancho (celular) se achican las dos
+    local function arrange()
+        local m = metricsNow()
+        if not (m and wheel2) then return false end
+        local pos = posNow()
+        local g = main.Root:FindFirstAncestorOfClass("ScreenGui")
+        local availX = (g and g.AbsoluteSize.X > 0) and g.AbsoluteSize.X or 800
+        local W = m.Wheel
+        local gap = math.max((m.Gap or 4) * 2, 8)
+        local f = math.min(1, (availX * 0.98 - gap) / (2 * W * 1.2))
+        local m2 = {}
+        for k, v in pairs(m) do m2[k] = v end
+        m2.Wheel, m2.Tall, m2.Line, m2.Gap = even(W * f), even(m.Tall * f), even(m.Line * f), even(m.Gap * f)
+        local a = main.Root.AnchorPoint
+        local half = Vector2.new(0.5, 0.5)
+        local c = pos + (half - a) * W
+        local W2 = m2.Wheel
+        local dx = W2 * 0.6 + gap / 2
+        local off = (half - a) * W2
+        local ok1 = pcall(orig.Layout, main, m2, c - Vector2.new(dx, 0) - off)
+        local ok2 = pcall(orig.Layout, wheel2, m2, c + Vector2.new(dx, 0) - off)
+        shifted = true
+        return ok1 and ok2
+    end
+    local function ensureWheel2()
+        if wheel2 and wheel2.Root and wheel2.Root.Parent == main.Root.Parent then return wheel2 end
+        if wheel2 then pcall(function() wheel2:Destroy() end) end
+        local spec = {
+            Name = "Emote2",
+            Title = main._spec.Title,
+            Angles = main._spec.Angles,
+            Image = main._spec.Image,
+            Renderer = main._spec.Renderer,
+            OnPick = function() end,
+            OnClose = function()
+                if not picking2 and main and main._isOpen then pcall(function() main:Close() end) end
+            end,
+        }
+        wheel2 = WC.new(main.Root.Parent, spec)
+        -- teclas 7-12 no existen en el juego: así la rueda derecha no se pelea con 1-6 de la izquierda
+        wheel2._keys = { "7", "8", "9", "10", "11", "12" }
+        wheel2._pick = function(self, seg)
+            local part = self._parts[seg]
+            local view = part and part.View
+            if not (self._isOpen and view and view.IsReady) then return end
+            picking2 = true
+            pcall(function() self:Close() end)
+            picking2 = false
+            if not (main and main._isOpen) then return end
+            pcall(function()
+                if main._page ~= 2 then main._spec.OnStep(2 - main._page) end
+            end)
+            if main._page == 2 then main:_pick(seg) end
+        end
+        return wheel2
+    end
+    local function openDual()
+        if not (main._spec.OnStep and #main._dots >= 2) then restore(); return end
+        -- página 2 -> se copian sus vistas -> vuelve a la página 1 (todo en el mismo frame)
+        if main._page ~= 2 then main._spec.OnStep(2 - main._page) end
+        local views, any = {}, false
+        for i, p in ipairs(main._parts) do
+            views[i] = p.View
+            if p.View then any = true end
+        end
+        main._spec.OnStep(1 - main._page)
+        if not any then restore(); return end
+        ensureWheel2()
+        dual = true
+        if not arrange() then dual = false; restore(); return end
+        for i = 1, #wheel2._parts do pcall(wheel2.SetSegment, wheel2, i, views[i]) end
+        pcall(function() main.Root.Hub.Pager.Visible = false end)
+        wheel2:Open()
+    end
+
+    local api = {}
+    -- v96 (rueda triple en la tablet de un jugador): si el script se ejecuta otra vez sin salir del juego, la
+    -- doble rueda de la ejecución anterior seguía activa y la nueva se montaba ENCIMA (otra rueda derecha más).
+    -- Ahora la anterior se apaga primero (queda registrada en getgenv().YY_DobleRueda).
+    local GENV = (type(getgenv) == "function" and getgenv()) or _G
+    if GENV.YY_DobleRueda and GENV.YY_DobleRueda ~= api and type(GENV.YY_DobleRueda.Disable) == "function" then
+        pcall(GENV.YY_DobleRueda.Disable)
+    end
+    GENV.YY_DobleRueda = api
+    function api.Enable()
+        if orig then return true end
+        WC = mod("Client", "UI", "Components", "Wheel")
+        Metrics = mod("Client", "UI", "Game", "Metrics")
+        if not (WC and type(WC.new) == "function" and writable(WC)) then
+            warn("[Doble rueda] No se pudo cargar la rueda del juego")
+            return false
+        end
+        orig = { Open = WC.Open, Close = WC.Close, Layout = WC.Layout, SetPage = WC.SetPage }
+        WC.Open = function(self, ...)
+            local was = type(self) == "table" and self._isOpen
+            local r = orig.Open(self, ...)
+            if r and not was and isMain(self) then
+                main = self
+                local ok, err = pcall(openDual)
+                if not ok then
+                    dual = false
+                    warn("[Doble rueda] " .. tostring(err))
+                end
+            end
+            return r
+        end
+        WC.Close = function(self, ...)
+            local r = orig.Close(self, ...)
+            if isMain(self) then
+                dual = false
+                if wheel2 and wheel2._isOpen and not picking2 then pcall(function() wheel2:Close() end) end
+            end
+            return r
+        end
+        WC.Layout = function(self, m, pos, ...)
+            if isMain(self) then main, lastM, lastPos = self, m, pos end
+            local r = orig.Layout(self, m, pos, ...)
+            if isMain(self) then
+                shifted = false
+                if dual and self._isOpen then pcall(arrange) end
+            end
+            return r
+        end
+        WC.SetPage = function(self, ...)
+            local r = orig.SetPage(self, ...)
+            if dual and isMain(self) then pcall(function() self.Root.Hub.Pager.Visible = false end) end
+            return r
+        end
+        return true
+    end
+    function api.Disable()
+        if not orig then return end
+        pcall(function() if wheel2 then wheel2:Destroy() end end)
+        wheel2, dual = nil, false
+        for k, f in pairs(orig) do pcall(function() WC[k] = f end) end
+        pcall(restore)
+        orig = nil
+    end
+
+    YYPlace(TabExtra, 7.205)
+    -- v95 (pedido de Nick): viene APAGADA; cada jugador decide si la usa (por si da bugs)
+    -- la elección de cada jugador se guarda (YinYang_DobleRueda.txt) y se respeta al volver a ejecutar
+    local saved = false
+    pcall(function() saved = isfile("YinYang_DobleRueda.txt") and readfile("YinYang_DobleRueda.txt") == "on" end)
+    TabExtra:CreateToggle("Doble rueda de emotes", "Double emote wheel", saved, function(enabled)
+        pcall(function() writefile("YinYang_DobleRueda.txt", enabled and "on" or "off") end)
+        if enabled then
+            task.spawn(api.Enable)
+        else
+            api.Disable()
+        end
+    end)
+    -- el toggle de la librería no llama a la función al crearse: si estaba guardada encendida, se enciende acá
+    if saved then task.spawn(api.Enable) end
+end
+pcall(setupDobleRueda)
+
+-- v87 (pedido de Nick): EMOTE RÁPIDO. Mini botón en pantalla con la vista del emote (maniquí/objeto 3D, igual que la
+-- rueda: ItemVisual.Model sobre la ViewportFrame "Preview" de EmoteWheel) y flechas < > para elegir entre los emotes
+-- equipados en la rueda (EmoteSlot_1..12 de Loadout; con Unlock All incluye los visuales). Tocar = hace el emote
+-- (CharacterTask "Emote", id, igual que la rueda); tocar otra vez = lo corta ("Emote", 0). Si el emote termina solo,
+-- el botón se apaga. Se arrastra para moverlo (la posición se guarda).
+function setupEmoteRapido()
+    local RS = game:GetService("ReplicatedStorage")
+    local Http = game:GetService("HttpService")
+    local UIS = game:GetService("UserInputService")
+    local ER = { File = "YinYang_EmoteRapido.json", Index = 1, X = nil, Y = nil, On = false, Shown = false }
+    pcall(function()
+        if type(isfile) == "function" and isfile(ER.File) then
+            local d = Http:JSONDecode(readfile(ER.File))
+            if type(d) == "table" then
+                ER.Index = tonumber(d.Index) or 1
+                ER.X, ER.Y = tonumber(d.X), tonumber(d.Y)
+            end
+        end
+    end)
+    local function persist()
+        pcall(function()
+            if type(writefile) == "function" then
+                writefile(ER.File, Http:JSONEncode({ Index = ER.Index, X = ER.X, Y = ER.Y }))
+            end
+        end)
+    end
+    local function mod(...)
+        local node = RS
+        for _, n in ipairs({ ... }) do
+            node = node and node:FindFirstChild(n)
+            if not node then return nil end
+        end
+        local ok, v = pcall(require, node)
+        return ok and type(v) == "table" and v or nil
+    end
+    local Loadout, ItemVisual, CS, Remote
+    local function load()
+        Loadout = Loadout or mod("Client", "Services", "UserData", "Inventory", "Loadout")
+        ItemVisual = ItemVisual or mod("Client", "UI", "Components", "Cards", "ItemVisual")
+        CS = CS or mod("Services", "Asset", "CharacterService")
+        if not Remote then
+            pcall(function() Remote = RS.Remotes.Character.CharacterTask end)
+        end
+    end
+    local function equipped()
+        load()
+        local list = {}
+        if not (Loadout and type(Loadout.GetEquipped) == "function") then return list end
+        for i = 1, 12 do
+            local ok, id = pcall(Loadout.GetEquipped, "EmoteSlot_" .. i)
+            if ok and type(id) == "number" and id ~= 0 then list[#list + 1] = { idx = i, id = id } end
+        end
+        return list
+    end
+    local function registry()
+        load()
+        if not CS then return nil end
+        local ok, c = pcall(function() return CS:GetLocalCharacter() end)
+        if ok and type(c) == "table" and type(c.DataRegistry) == "table" then return c.DataRegistry end
+        return nil
+    end
+    local function emoting()
+        local reg = registry()
+        local v = 0
+        if reg then pcall(function() v = reg:Get("Emote") or 0 end) end
+        return v ~= 0
+    end
+
+    -- ---------- interfaz ----------
+    -- v88: en PlayerGui (no gethui): la vista 3D no se dibujaba; la rueda del juego vive en PlayerGui
+    local parent = LocalPlayer:WaitForChild("PlayerGui")
+    -- v96: si el script se ejecutó antes, se borra el botón viejo (si no, quedaban dos)
+    local oldGui = parent:FindFirstChild("YinEmoteRapido")
+    if oldGui then oldGui:Destroy() end
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "YinEmoteRapido"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 40
+    gui.Enabled = false
+    gui.Parent = parent
+    local holder = Instance.new("Frame")
+    holder.Size = UDim2.fromOffset(124, 88)
+    holder.Position = (ER.X and ER.Y) and UDim2.fromOffset(ER.X, ER.Y) or UDim2.new(1, -210, 0.5, -44)
+    holder.BackgroundTransparency = 1
+    holder.Parent = gui
+    local tile = Instance.new("TextButton")
+    tile.Text = ""
+    tile.AutoButtonColor = false
+    tile.Size = UDim2.fromOffset(70, 70)
+    tile.Position = UDim2.fromOffset(27, 0)
+    tile.BackgroundColor3 = Color3.fromRGB(18, 18, 20)
+    tile.BackgroundTransparency = 0.25
+    tile.Parent = holder
+    Instance.new("UICorner", tile).CornerRadius = UDim.new(0, 14)
+    local stroke = Instance.new("UIStroke", tile)
+    stroke.Color, stroke.Thickness, stroke.Transparency = Color3.fromRGB(255, 255, 255), 1.5, 0.6
+    local viewHolder = Instance.new("Frame")
+    viewHolder.Size = UDim2.new(1, -8, 1, -8)
+    viewHolder.Position = UDim2.fromOffset(4, 4)
+    viewHolder.BackgroundTransparency = 1
+    viewHolder.Parent = tile
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.Size = UDim2.new(1, 24, 0, 16)
+    nameLbl.Position = UDim2.new(0, -12, 1, 2)
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Font = Enum.Font.GothamBold
+    nameLbl.TextSize = 11
+    nameLbl.TextColor3 = Color3.fromRGB(245, 245, 245)
+    nameLbl.TextStrokeTransparency = 0.5
+    nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLbl.Text = ""
+    nameLbl.Parent = tile
+    local function arrow(txt, x)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(23, 34)
+        b.Position = UDim2.fromOffset(x, 18)
+        b.BackgroundColor3 = Color3.fromRGB(18, 18, 20)
+        b.BackgroundTransparency = 0.25
+        b.Text = txt
+        b.Font = Enum.Font.GothamBlack
+        b.TextSize = 15
+        b.TextColor3 = Color3.fromRGB(245, 245, 245)
+        b.AutoButtonColor = true
+        b.Parent = holder
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+        return b
+    end
+    local prev = arrow("<", 0)
+    local nxt = arrow(">", 101)
+
+    local list, shownId, viewport = {}, nil, nil
+    local function current()
+        if #list == 0 then return nil end
+        ER.Index = math.clamp(ER.Index, 1, #list)
+        return list[ER.Index]
+    end
+    local function paint()
+        stroke.Thickness = ER.On and 3 or 1.5
+        stroke.Transparency = ER.On and 0 or 0.6
+        tile.BackgroundTransparency = ER.On and 0.05 or 0.25
+    end
+    local function render()
+        local e = current()
+        local id = e and e.id or nil
+        if id == shownId then return end
+        shownId = id
+        if viewport then viewport:Destroy(); viewport = nil end
+        if not id then
+            nameLbl.Text = scriptText("Sin emotes", "No emotes")
+            return
+        end
+        pcall(function() nameLbl.Text = ItemVisual.Name(id) end)
+        local template = nil
+        pcall(function() template = RS.Client.UI.Game.EmoteWheel.Preview end)
+        if template then
+            viewport = template:Clone()
+            viewport.Size = UDim2.fromScale(1, 1)
+            viewport.Position = UDim2.new()
+            viewport.AnchorPoint = Vector2.zero
+            viewport.Parent = viewHolder
+            viewport.Visible = true
+            local vp = viewport
+            task.spawn(function()
+                local ok, err = pcall(ItemVisual.Model, id, vp)
+                -- diagnóstico (v88): qué quedó dentro de la vista
+                local kids = {}
+                for _, c in ipairs(vp:GetDescendants()) do
+                    if c:IsA("Model") or c:IsA("Camera") or c:IsA("WorldModel") then kids[#kids + 1] = c.ClassName .. ":" .. c.Name end
+                end
+                print("[Emote rápido] vista", id, ok and "ok" or ("ERROR " .. tostring(err)), "| cámara:", tostring(vp.CurrentCamera), "|", table.concat(kids, ", "))
+            end)
+        else
+            print("[Emote rápido] no se encontró ReplicatedStorage.Client.UI.Game.EmoteWheel.Preview")
+        end
+    end
+    local function refresh()
+        list = equipped()
+        render()
+    end
+
+    local startedAt = 0
+    local function play(e)
+        load()
+        if not (e and Remote) then return false end
+        if emoting() then pcall(function() Remote:FireServer("Emote", 0) end); task.wait(0.15) end
+        local send = e.id
+        local ua = (type(getgenv) == "function" and getgenv() or _G).YY_UnlockAll
+        if ua and type(ua.EmoteForSlot) == "function" then
+            local ok, base = pcall(ua.EmoteForSlot, e.idx)
+            if ok and type(base) == "number" then send = base end
+        end
+        startedAt = os.clock()
+        pcall(function() Remote:FireServer("Emote", send) end)

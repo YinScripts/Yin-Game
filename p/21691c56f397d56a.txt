@@ -1,0 +1,692 @@
+                -- v77: el HUD nuevo no tiene anillos: se usa el icono del botón que abre cada rueda
+                local b = findButton(TEMPLATE_HUD, item.Popup == "Emote" and "EmoteButton" or "UsableButton")
+                inst = b and (b:FindFirstChildWhichIsA("ImageLabel") or (hasImage(b) and b))
+            end
+        end
+        if inst then
+            image = tostring(inst.Image or "")
+        end
+    end)
+    if item.Kind == "jump" then
+        return "rbxasset://textures/ui/Input/TouchControlsSheetV2.png", true
+    end
+    if item.Kind == "topbar" then
+        return item.Icon, false
+    end
+    if image == "" then
+        return "rbxassetid://78348824672381", false
+    end
+    return image, false
+end
+
+-- Color "original" aproximado para mostrar cuando la parte no esta personalizada
+local function defaultColor(item, part)
+    if item.Kind == "health" then
+        return Color3.fromRGB(139, 224, 122) -- v77: Theme.Positive del HUD nuevo (antes 112,255,73)
+    elseif item.Kind == "speed" then
+        return Color3.fromRGB(255, 218, 107) -- v77: Theme.Speed del HUD nuevo (antes 255,170,40)
+    elseif item.Kind == "wheel" then
+        return part == "bg" and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(25, 25, 25)
+    elseif part == "bg" then
+        return Color3.fromRGB(0, 0, 0)
+    elseif part == "border" then
+        return Color3.fromRGB(150, 150, 150)
+    end
+    return WHITE
+end
+
+local function shownColor(item, part)
+    return HC.Saved[item.Key .. ":" .. part] or defaultColor(item, part)
+end
+
+-- ---------- cabecera ----------
+local header = new("Frame", {
+    Name = "ColorHeader",
+    Size = UDim2.new(1, 0, 0, 84),
+    LayoutOrder = -100,
+    BackgroundColor3 = pal().Secondary,
+    BackgroundTransparency = 0.78,
+    BorderSizePixel = 0,
+    ZIndex = 10,
+}, page)
+header:SetAttribute("ThemeRole", "Secondary")
+corner(header, 12)
+stroke(header, 0.55)
+
+local headerBar = new("Frame", {
+    Size = UDim2.new(0, 3, 0, 48),
+    Position = UDim2.new(0, 10, 0.5, -24),
+    BackgroundColor3 = pal().Accent,
+    BorderSizePixel = 0,
+    ZIndex = 11,
+}, header)
+headerBar:SetAttribute("ThemeRole", "Accent")
+corner(headerBar, 999)
+
+local headerIconBox = new("Frame", {
+    Size = UDim2.fromOffset(46, 46),
+    Position = UDim2.fromOffset(22, 19),
+    BackgroundColor3 = pal().AccentOff,
+    BorderSizePixel = 0,
+    ZIndex = 11,
+}, header)
+headerIconBox:SetAttribute("ThemeRole", "AccentOff")
+corner(headerIconBox, 13)
+local headerIconStroke = new("UIStroke", { Thickness = 1.5, Transparency = 0.1, Color = WHITE }, headerIconBox)
+local headerIconGrad = new("UIGradient", {
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 90, 90)),
+        ColorSequenceKeypoint.new(0.2, Color3.fromRGB(255, 210, 80)),
+        ColorSequenceKeypoint.new(0.4, Color3.fromRGB(110, 255, 120)),
+        ColorSequenceKeypoint.new(0.6, Color3.fromRGB(80, 200, 255)),
+        ColorSequenceKeypoint.new(0.8, Color3.fromRGB(170, 110, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 90, 90)),
+    }),
+}, headerIconStroke)
+-- Unico tween infinito de la pestaña: el aro de colores gira (nativo, sin loops de Lua)
+KeyTweenService:Create(headerIconGrad, TweenInfo.new(4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 }):Play()
+
+local headerIcon = new("ImageLabel", {
+    Size = UDim2.fromOffset(28, 28),
+    Position = UDim2.fromOffset(9, 9),
+    BackgroundTransparency = 1,
+    Image = TabColor.IconAsset or "rbxassetid://78348824672381",
+    ImageColor3 = pal().Text,
+    ZIndex = 12,
+}, headerIconBox)
+headerIcon:SetAttribute("ThemeImageRole", "Text")
+-- Si el tema cambia el icono de la pestaña (Senju), la cabecera usa el mismo
+pcall(function()
+    if TabColor.IconLabel then
+        headerIcon.Image = TabColor.IconLabel.Image
+        TabColor.IconLabel:GetPropertyChangedSignal("Image"):Connect(function()
+            headerIcon.Image = TabColor.IconLabel.Image
+        end)
+    end
+end)
+
+textLabel(header, "COLORES DEL JUEGO", "GAME COLORS", 15, Enum.Font.GothamBlack, "Text", {
+    Size = UDim2.new(1, -90, 0, 20),
+    Position = UDim2.fromOffset(78, 12),
+})
+textLabel(header, "Elegí el color de las ruedas, la vida, la velocidad y los botones del HUD.", "Pick the color of the wheels, health, speed and HUD buttons.", 11, Enum.Font.GothamMedium, "TextDim", {
+    Size = UDim2.new(1, -90, 0, 28),
+    Position = UDim2.fromOffset(78, 32),
+    TextWrapped = true,
+    TextTruncate = Enum.TextTruncate.None,
+    TextYAlignment = Enum.TextYAlignment.Top,
+})
+
+local statusPill = new("Frame", {
+    Size = UDim2.fromOffset(0, 18),
+    AutomaticSize = Enum.AutomaticSize.X,
+    Position = UDim2.fromOffset(78, 60),
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BackgroundTransparency = 0.6,
+    BorderSizePixel = 0,
+    ZIndex = 11,
+}, header)
+corner(statusPill, 999)
+new("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 8) }, statusPill)
+new("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal,
+    VerticalAlignment = Enum.VerticalAlignment.Center,
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, statusPill)
+local statusDot = new("Frame", {
+    Size = UDim2.fromOffset(7, 7),
+    BackgroundColor3 = Color3.fromRGB(150, 150, 160),
+    BorderSizePixel = 0,
+    LayoutOrder = 1,
+    ZIndex = 12,
+}, statusPill)
+corner(statusDot, 999)
+local statusText = new("TextLabel", {
+    Size = UDim2.fromOffset(0, 18),
+    AutomaticSize = Enum.AutomaticSize.X,
+    BackgroundTransparency = 1,
+    Text = "",
+    TextColor3 = WHITE,
+    TextSize = 10,
+    Font = Enum.Font.GothamBold,
+    LayoutOrder = 2,
+    ZIndex = 12,
+}, statusPill)
+statusText:SetAttribute("IgnoreTextEffect", true)
+
+statusRefresh = function()
+    local es, en, color
+    if HC.Hud and HC.Hud.Parent then
+        local custom = 0
+        for _ in pairs(HC.Saved) do
+            custom += 1
+        end
+        es = "HUD detectado · " .. custom .. " personalizados"
+        en = "HUD found · " .. custom .. " customized"
+        color = Color3.fromRGB(110, 235, 140)
+    else
+        es = "Esperando la partida..."
+        en = "Waiting for a match..."
+        color = Color3.fromRGB(160, 160, 170)
+    end
+    setBilingual(statusText, es, en)
+    statusDot.BackgroundColor3 = color
+end
+
+local function sectionLabel(es, en, order)
+    local holder = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundTransparency = 1,
+        LayoutOrder = order,
+        ZIndex = 10,
+    }, page)
+    textLabel(holder, es, en, 12, Enum.Font.GothamBlack, "TextDim", {
+        Size = UDim2.new(1, -16, 1, 0),
+        Position = UDim2.fromOffset(8, 0),
+        TextYAlignment = Enum.TextYAlignment.Bottom,
+    })
+    return holder
+end
+
+-- ---------- filas ----------
+local rows = {}
+local openPicker -- se define con el selector
+
+local function rowRefresh(row)
+    local item = row.Item
+    local custom = {}
+    for i, part in ipairs(item.Parts) do
+        local c = shownColor(item, part)
+        local isCustom = HC.Saved[item.Key .. ":" .. part] ~= nil
+        local dot = row.Dots[i]
+        dot.Frame.BackgroundColor3 = c
+        dot.Stroke.Transparency = isCustom and 0.05 or 0.6
+        if isCustom then
+            custom[#custom + 1] = part
+        end
+    end
+    local tintPart = table.find(item.Parts, "icon") and "icon" or (table.find(item.Parts, "main") and "main" or "border")
+    if not row.NoTint then
+        row.Preview.ImageColor3 = shownColor(item, tintPart)
+    end
+    if #custom == 0 then
+        setBilingual(row.Sub, "Original", "Original")
+    elseif #item.Parts == 1 then
+        local hex = "#" .. toHex(HC.Saved[item.Key .. ":" .. custom[1]])
+        setBilingual(row.Sub, hex, hex)
+    else
+        local es, en = {}, {}
+        for _, part in ipairs(custom) do
+            es[#es + 1] = PART_NAMES[part][1]
+            en[#en + 1] = PART_NAMES[part][2]
+        end
+        setBilingual(row.Sub, table.concat(es, " · "), table.concat(en, " · "))
+    end
+end
+
+local function refreshAllRows()
+    for _, row in pairs(rows) do
+        rowRefresh(row)
+    end
+end
+
+local lastSection = nil
+for i, item in ipairs(HC.Items) do
+    if item.Section ~= lastSection then
+        lastSection = item.Section
+        if item.Section == "HUD" then
+            sectionLabel("HUD", "HUD", i * 2)
+        elseif item.Section == "TOP" then
+            sectionLabel("BARRA SUPERIOR (CELULAR)", "TOP BAR (MOBILE)", i * 2)
+        else
+            sectionLabel("BOTONES (CELULAR)", "BUTTONS (MOBILE)", i * 2)
+        end
+    end
+    local frame = new("TextButton", {
+        Name = "ColorRow_" .. item.Key,
+        Text = "",
+        AutoButtonColor = false,
+        Size = UDim2.new(1, 0, 0, 56),
+        BackgroundColor3 = pal().Secondary,
+        BackgroundTransparency = 0.72,
+        BorderSizePixel = 0,
+        LayoutOrder = i * 2 + 1,
+        ZIndex = 10,
+    }, page)
+    frame:SetAttribute("ThemeRole", "Secondary")
+    corner(frame, 12)
+    local rowStroke = stroke(frame, 0.55)
+
+    local tile = new("Frame", {
+        Size = UDim2.fromOffset(38, 38),
+        Position = UDim2.fromOffset(10, 9),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+        BackgroundTransparency = 0.45,
+        BorderSizePixel = 0,
+        ZIndex = 12,
+    }, frame)
+    corner(tile, 11)
+    local image, isJumpSheet = previewImage(item)
+    local preview = new("ImageLabel", {
+        Size = UDim2.fromOffset(26, 26),
+        Position = UDim2.fromOffset(6, 6),
+        BackgroundTransparency = 1,
+        Image = image,
+        ScaleType = Enum.ScaleType.Fit,
+        ZIndex = 13,
+    }, tile)
+    if isJumpSheet then
+        -- mismo recorte de la hoja que usa TouchJump (boton sin presionar)
+        preview.ImageRectOffset = Vector2.new(1, 146)
+        preview.ImageRectSize = Vector2.new(144, 144)
+    end
+
+    textLabel(frame, item.Es, item.En, 14, Enum.Font.GothamBold, "Text", {
+        Size = UDim2.new(1, -150, 0, 18),
+        Position = UDim2.fromOffset(58, 10),
+    })
+    local sub = textLabel(frame, "Original", "Original", 11, Enum.Font.GothamMedium, "TextDim", {
+        Size = UDim2.new(1, -150, 0, 14),
+        Position = UDim2.fromOffset(58, 30),
+    })
+
+    -- un circulo por parte (icono / fondo / borde)
+    local dotsHolder = new("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.fromOffset(0, 24),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Position = UDim2.new(1, -36, 0.5, 0),
+        BackgroundTransparency = 1,
+        ZIndex = 12,
+    }, frame)
+    new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, -6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, dotsHolder)
+    local dots = {}
+    for p = 1, #item.Parts do
+        local dot = new("Frame", {
+            Size = UDim2.fromOffset(24, 24),
+            BorderSizePixel = 0,
+            LayoutOrder = p,
+            ZIndex = 12 + p,
+        }, dotsHolder)
+        corner(dot, 999)
+        local dotStroke = new("UIStroke", { Color = WHITE, Thickness = 2, Transparency = 0.6 }, dot)
+        dots[p] = { Frame = dot, Stroke = dotStroke }
+    end
+
+    local chevron = textLabel(frame, "›", "›", 22, Enum.Font.GothamBold, "TextDim", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.fromOffset(20, 20),
+        Position = UDim2.new(1, -10, 0.5, 0),
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextTruncate = Enum.TextTruncate.None,
+    })
+
+    local row = { Item = item, Frame = frame, Preview = preview, Sub = sub, Dots = dots, Stroke = rowStroke,
+        Chevron = chevron, NoTint = false }
+    rows[item.Key] = row
+    frame.Activated:Connect(function()
+        openPicker(row)
+    end)
+end
+
+-- ---------- selector de color (mismo sistema que el creador de temas) ----------
+local mainFrame = page:FindFirstAncestor("Main") or page.Parent
+local Pk = { Row = nil, Part = nil, H = 0, S = 0, V = 1, Before = {}, Drag = nil, Chips = {} }
+
+local overlay = new("Frame", {
+    Name = "ColorPickerOverlay",
+    Active = true,
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BackgroundTransparency = 0.28,
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 270,
+}, mainFrame)
+
+local panel = new("Frame", {
+    Size = UDim2.new(0.9, 0, 0.9, 0),
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundColor3 = pal().Background,
+    BorderSizePixel = 0,
+    Active = true,
+    ZIndex = 271,
+}, overlay)
+panel:SetAttribute("ThemeRole", "Background")
+corner(panel, 12)
+local panelStroke = new("UIStroke", { Color = pal().Stroke, Thickness = 1.4, Transparency = 0.2 }, panel)
+panelStroke:SetAttribute("ThemeRole", "Stroke")
+
+local pickerTitle = textLabel(panel, "Color", "Color", 15, Enum.Font.GothamBold, "Text", {
+    Size = UDim2.new(1, -60, 0, 26),
+    Position = UDim2.fromOffset(14, 8),
+    ZIndex = 272,
+})
+textLabel(panel, "Tocá el área para elegir saturación y brillo · se ve en vivo", "Tap the area to choose saturation and brightness · live preview", 9, Enum.Font.GothamMedium, "TextDim", {
+    Size = UDim2.new(1, -60, 0, 14),
+    Position = UDim2.fromOffset(14, 33),
+    ZIndex = 272,
+})
+local pickerClose = new("TextButton", {
+    Size = UDim2.fromOffset(30, 30),
+    Position = UDim2.new(1, -40, 0, 9),
+    BackgroundColor3 = pal().Secondary,
+    BorderSizePixel = 0,
+    Text = "×",
+    TextColor3 = pal().Text,
+    TextSize = 21,
+    Font = Enum.Font.GothamBold,
+    ZIndex = 273,
+}, panel)
+pickerClose:SetAttribute("ThemeRole", "Secondary")
+pickerClose:SetAttribute("ThemeTextRole", "Text")
+corner(pickerClose, 8)
+
+-- partes (Icono / Fondo / Borde)
+local chipRow = new("Frame", {
+    Size = UDim2.new(1, -28, 0, 28),
+    Position = UDim2.fromOffset(14, 52),
+    BackgroundTransparency = 1,
+    ZIndex = 272,
+}, panel)
+new("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal,
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, chipRow)
+for order, part in ipairs({ "icon", "main", "bg", "border" }) do -- "main" solo aparece en el botón de saltar
+    local chip = new("TextButton", {
+        Size = UDim2.fromOffset(0, 28),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundColor3 = pal().Secondary,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = "",
+        LayoutOrder = order,
+        ZIndex = 273,
+    }, chipRow)
+    corner(chip, 999)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 12) }, chip)
+    new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, chip)
+    local chipDot = new("Frame", { Size = UDim2.fromOffset(12, 12), BorderSizePixel = 0, LayoutOrder = 1, ZIndex = 274 }, chip)
+    corner(chipDot, 999)
+    new("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0.4 }, chipDot)
+    local chipText = textLabel(chip, PART_NAMES[part][1], PART_NAMES[part][2], 11, Enum.Font.GothamBold, "Text", {
+        Size = UDim2.fromOffset(0, 28),
+        AutomaticSize = Enum.AutomaticSize.X,
+        TextTruncate = Enum.TextTruncate.None,
+        LayoutOrder = 2,
+        ZIndex = 274,
+    })
+    local chipStroke = new("UIStroke", { Color = pal().Accent, Thickness = 1.5, Transparency = 1 }, chip)
+    Pk.Chips[part] = { Button = chip, Dot = chipDot, Text = chipText, Stroke = chipStroke }
+end
+
+local TOP = 88 -- debajo de las partes
+local pickerArea = new("Frame", {
+    Size = UDim2.new(0.5, -14, 1, -(TOP + 126)),
+    Position = UDim2.fromOffset(14, TOP),
+    BackgroundColor3 = Color3.fromHSV(0, 1, 1),
+    BorderSizePixel = 0,
+    Active = true,
+    ZIndex = 272,
+}, panel)
+corner(pickerArea, 8)
+local whiteLayer = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 273 }, pickerArea)
+corner(whiteLayer, 8)
+new("UIGradient", {
+    Color = ColorSequence.new(WHITE),
+    Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
+}, whiteLayer)
+local blackLayer = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 274 }, whiteLayer)
+corner(blackLayer, 8)
+new("UIGradient", {
+    Rotation = 90,
+    Color = ColorSequence.new(Color3.new(0, 0, 0)),
+    Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }),
+}, blackLayer)
+local svHandle = new("Frame", {
+    Size = UDim2.fromOffset(17, 17),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(1, 0, 0, 0),
+    BackgroundColor3 = Color3.fromRGB(8, 8, 8),
+    BorderSizePixel = 0,
+    ZIndex = 276,
+}, pickerArea)
+corner(svHandle, 20)
+new("UIStroke", { Color = WHITE, Thickness = 2 }, svHandle)
+
+local hueBar = new("Frame", {
+    Size = UDim2.new(0, 16, 1, -(TOP + 126)),
+    Position = UDim2.new(0.5, 8, 0, TOP),
+    BackgroundColor3 = Color3.fromRGB(255, 0, 0),
+    BorderSizePixel = 0,
+    Active = true,
+    ZIndex = 272,
+}, panel)
+corner(hueBar, 8)
+new("UIGradient", {
+    Rotation = 90,
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
+        ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+        ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
+        ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
+        ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
+        ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+        ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0)),
+    }),
+}, hueBar)
+local hueHandle = new("Frame", {
+    Size = UDim2.new(1, 8, 0, 5),
+    Position = UDim2.new(0.5, 0, 0, 0),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundColor3 = WHITE,
+    BorderSizePixel = 0,
+    ZIndex = 276,
+}, hueBar)
+corner(hueHandle, 4)
+
+-- columna derecha: antes/despues + Hex + R G B
+local column = new("Frame", {
+    Size = UDim2.new(0.5, -50, 1, -(TOP + 126)),
+    Position = UDim2.new(0.5, 36, 0, TOP),
+    BackgroundTransparency = 1,
+    ZIndex = 272,
+}, panel)
+new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, column)
+local previewBox = new("Frame", {
+    Size = UDim2.new(1, 0, 0, 34),
+    BackgroundTransparency = 1,
+    LayoutOrder = 1,
+    ZIndex = 272,
+}, column)
+local beforeSwatch = new("Frame", { Size = UDim2.new(0.5, 0, 1, 0), BorderSizePixel = 0, ZIndex = 273 }, previewBox)
+corner(beforeSwatch, 7)
+local afterSwatch = new("Frame", { Size = UDim2.new(0.5, 0, 1, 0), Position = UDim2.new(0.5, 0, 0, 0), BorderSizePixel = 0, ZIndex = 273 }, previewBox)
+corner(afterSwatch, 7)
+local previewStroke = new("UIStroke", { Color = pal().Stroke, Thickness = 1, Transparency = 0.34 }, previewBox)
+previewStroke:SetAttribute("ThemeRole", "Stroke")
+
+local function pickerInput(placeholderEs, placeholderEn, parent, size, order)
+    local field = new("TextBox", {
+        Size = size,
+        BackgroundColor3 = pal().Secondary,
+        BorderSizePixel = 0,
+        Text = "",
+        PlaceholderText = scriptText(placeholderEs, placeholderEn),
+        PlaceholderColor3 = pal().TextDim,
+        TextColor3 = pal().Text,
+        TextSize = 11,
+        Font = Enum.Font.Code,
+        ClearTextOnFocus = false,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        LayoutOrder = order or 0,
+        ZIndex = 273,
+    }, parent)
+    field:SetAttribute("ThemeRole", "Secondary")
+    field:SetAttribute("ThemeTextRole", "Text")
+    field:SetAttribute("PlaceholderSpanish", placeholderEs)
+    field:SetAttribute("PlaceholderEnglish", placeholderEn)
+    corner(field, 7)
+    return field
+end
+local hexField = pickerInput("#RRGGBB · Hex", "#RRGGBB · Hex", column, UDim2.new(1, 0, 0, 29), 2)
+local rgbRow = new("Frame", { Size = UDim2.new(1, 0, 0, 29), BackgroundTransparency = 1, LayoutOrder = 3, ZIndex = 272 }, column)
+new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, rgbRow)
+local redField = pickerInput("R", "R", rgbRow, UDim2.new(1 / 3, -4, 1, 0), 1)
+local greenField = pickerInput("G", "G", rgbRow, UDim2.new(1 / 3, -4, 1, 0), 2)
+local blueField = pickerInput("B", "B", rgbRow, UDim2.new(1 / 3, -4, 1, 0), 3)
+
+-- v71: cambiar la imagen del ícono (ID) del botón elegido. Se guarda en YinYang_HudIcons.json y se reafirma cada
+-- segundo porque el juego puede volver a poner su imagen (al reaparecer o al cambiar de estado).
+do
+    local ICON_FILE = "YinYang_HudIcons.json"
+    HC.IconIds = HC.IconIds or {}
+    HC.IconOrig = setmetatable({}, { __mode = "k" })
+    pcall(function()
+        if type(isfile) == "function" and isfile(ICON_FILE) then
+            local data = HttpService:JSONDecode(readfile(ICON_FILE))
+            if type(data) == "table" then
+                for k, v in pairs(data) do
+                    if type(v) == "string" then HC.IconIds[k] = v end
+                end
+            end
+        end
+    end)
+    local function saveIcons()
+        pcall(function()
+            if type(writefile) == "function" then writefile(ICON_FILE, HttpService:JSONEncode(HC.IconIds)) end
+        end)
+    end
+    -- acepta "123", "rbxassetid://123" o un link con id=123
+    local function normalize(text)
+        text = tostring(text or ""):gsub("%s", "")
+        local id = text:match("^(%d+)$") or text:match("rbxassetid://(%d+)") or text:match("[?&]id=(%d+)")
+            or text:match("/(%d+)/") or text:match("/(%d+)$")
+        return id and ("rbxassetid://" .. id) or nil
+    end
+    local function applyIcon(item)
+        local entry = entryOf(item, "icon")
+        if not entry then return end
+        local ok, targets = pcall(collectTargets, entry)
+        if not ok or type(targets) ~= "table" then return end
+        local want = HC.IconIds[item.Key]
+        for _, t in ipairs(targets) do
+            local inst = t[1]
+            if inst and (inst:IsA("ImageLabel") or inst:IsA("ImageButton")) then
+                if want then
+                    if HC.IconOrig[inst] == nil then HC.IconOrig[inst] = inst.Image end
+                    if inst.Image ~= want then inst.Image = want end
+                elseif HC.IconOrig[inst] ~= nil then
+                    inst.Image = HC.IconOrig[inst]
+                    HC.IconOrig[inst] = nil
+                end
+            end
+        end
+    end
+    task.spawn(function()
+        task.wait(3)
+        while true do
+            for _, item in ipairs(HC.Items) do
+                if HC.IconIds[item.Key] then pcall(applyIcon, item) end
+            end
+            task.wait(1)
+        end
+    end)
+
+    -- fila propia encima de los colores rápidos (el selector se achicó 34 px para hacerle lugar)
+    local iconRow = new("Frame", { Size = UDim2.new(1, -28, 0, 28), Position = UDim2.new(0, 14, 1, -118),
+        BackgroundTransparency = 1, ZIndex = 272 }, panel)
+    new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, iconRow)
+    local iconField = pickerInput("ID del ícono", "Icon ID", iconRow, UDim2.new(1, -66, 1, 0), 1)
+    local function miniButton(text, role, order)
+        local b = new("TextButton", {
+            Size = UDim2.fromOffset(28, 29), BackgroundColor3 = pal()[role], BorderSizePixel = 0, AutoButtonColor = false,
+            Text = text, TextColor3 = AvatarContrastColor(pal()[role]), TextSize = 14, Font = Enum.Font.GothamBold,
+            LayoutOrder = order, ZIndex = 273,
+        }, iconRow)
+        b:SetAttribute("ThemeRole", role)
+        corner(b, 7)
+        return b
+    end
+    local useIcon = miniButton("✓", "Accent", 2)
+    local resetIcon = miniButton("↺", "AccentOff", 3)
+
+    -- se llama al abrir el selector: solo los ítems con ícono muestran este campo
+    function YYIconEditorFor(row)
+        local item = row and row.Item
+        local has = item ~= nil and table.find(item.Parts, "icon") ~= nil
+        iconRow.Visible = has
+        if has then
+            local cur = HC.IconIds[item.Key]
+            iconField.Text = cur and (cur:match("%d+") or "") or ""
+        end
+    end
+    useIcon.Activated:Connect(function()
+        local row = Pk.Row
+        if not row then return end
+        local id = normalize(iconField.Text)
+        if not id then
+            iconField.Text = ""
+            pcall(notifyLoadStatus, "Escribí un ID de imagen válido", 3, "Enter a valid image ID")
+            return
+        end
+        HC.IconIds[row.Item.Key] = id
+        saveIcons()
+        applyIcon(row.Item)
+        iconField.Text = id:match("%d+")
+    end)
+    resetIcon.Activated:Connect(function()
+        local row = Pk.Row
+        if not row then return end
+        HC.IconIds[row.Item.Key] = nil
+        saveIcons()
+        applyIcon(row.Item)
+        iconField.Text = ""
+    end)
+end
+
+-- colores rapidos
+local PRESETS = {
+    Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 82, 82), Color3.fromRGB(255, 150, 60),
+    Color3.fromRGB(255, 214, 70), Color3.fromRGB(112, 255, 73), Color3.fromRGB(60, 230, 190),
+    Color3.fromRGB(70, 200, 255), Color3.fromRGB(80, 120, 255), Color3.fromRGB(170, 100, 255),
+    Color3.fromRGB(255, 105, 200), Color3.fromRGB(30, 30, 34), Color3.fromRGB(0, 0, 0),
+}
+local presetRow = new("Frame", {
+    Size = UDim2.new(1, -28, 0, 24),
+    Position = UDim2.new(0, 14, 1, -84),
+    BackgroundTransparency = 1,
+    ZIndex = 272,
+}, panel)
+new("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal,
+    HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    VerticalAlignment = Enum.VerticalAlignment.Center,
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, presetRow)
+local setPickerColor -- forward
+for i, c in ipairs(PRESETS) do
+    local sw = new("TextButton", {
+        Text = "",
+        AutoButtonColor = false,
+        Size = UDim2.fromOffset(22, 22),
+        BackgroundColor3 = c,
+        BorderSizePixel = 0,
+        LayoutOrder = i,
+        ZIndex = 273,
+    }, presetRow)

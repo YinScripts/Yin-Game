@@ -1,0 +1,629 @@
+        findPath(mobile, "Right", "Mobile"),
+    }) do
+        local b = parent and parent:FindFirstChild(name)
+        if b then
+            return b
+        end
+    end
+    return nil
+end
+
+local function hasImage(inst)
+    return (inst:IsA("ImageButton") or inst:IsA("ImageLabel")) and tostring(inst.Image or "") ~= ""
+end
+
+-- Devuelve { {inst, prop}, ... } de una entrada (item + parte)
+local function collectTargets(entry)
+    local item, part = entry.Item, entry.Part
+    local out, extras = {}, {}
+    local function add(inst, prop)
+        out[#out + 1] = { inst, prop }
+    end
+    -- extra: propiedad que se cambia mientras la parte esta personalizada (y se restaura en Original)
+    local function addExtra(inst, prop, value)
+        extras[#extras + 1] = { inst, prop, value }
+    end
+
+    if item.Kind == "jump" then
+        if HC.Jump and HC.Jump.Parent then
+            if part == "border" then
+                -- anillo propio dentro del botón de saltar (el botón de Roblox es solo una imagen, sin borde)
+                local ring = HC.Jump:FindFirstChild("YYJumpRing")
+                local ringStroke = ring and ring:FindFirstChildOfClass("UIStroke")
+                if ringStroke then
+                    add(ringStroke, "Color")
+                    addExtra(ringStroke, "Transparency", 0.05)
+                end
+            else
+                add(HC.Jump, "ImageColor3")
+            end
+        end
+        return out, extras
+    end
+
+    if item.Kind == "topbar" then
+        -- botones creados por el script en la barra superior (marcados con el atributo YYTopbar)
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        -- también en "YYTopbarDock": la barra propia donde van los botones si la de Evade no se deja correr
+        local bars = {}
+        for _, barName in ipairs({ "TopbarStandard", "YYTopbarDock" }) do
+            local found = pg and pg:FindFirstChild(barName)
+            if found then bars[#bars + 1] = found end
+        end
+        for _, bar in ipairs(bars) do
+            for _, button in ipairs(bar:GetDescendants()) do
+                if button.Name == item.TopName and button:GetAttribute("YYTopbar") then
+                    local iconButton = button:FindFirstChild("IconButton")
+                    local iconImage = iconButton and iconButton:FindFirstChild("IconImage")
+                    local ring = iconButton and iconButton:FindFirstChild("YYRing")
+                    local ringStroke = ring and ring:FindFirstChildOfClass("UIStroke")
+                    if part == "icon" and iconImage then
+                        add(iconImage, "ImageColor3")
+                    elseif part == "bg" and iconButton then
+                        add(iconButton, "BackgroundColor3")
+                    elseif part == "border" and ringStroke then
+                        add(ringStroke, "Color")
+                        addExtra(ringStroke, "Transparency", 0.05)
+                    end
+                end
+            end
+        end
+        return out, extras
+    end
+
+    -- v77: HUD nuevo de Evade (versión 5100, verificado en el dump del 24/11): PlayerGui.GameHud, armado por
+    -- Client.UI.Game. Vida y velocidad son "placas" (Client.UI.Game.Plate: Content.Icon, Content.Value, InnerStroke);
+    -- la de velocidad va directo en Root.BottomLeft y la de vida en Root.BottomLeft.Row (Status.Mount).
+    -- Las ruedas (Components.Wheel) son un Frame "Wheel" en Root por rueda; se distinguen por Hub.Header
+    -- ("EMOTES" / "USABLES") y cada porción es un ImageLabel "Plate" dentro de su grupo.
+    local gameHud = HC.GameHud
+    local root = gameHud and gameHud.Parent and gameHud:FindFirstChild("Root")
+    if root and (item.Kind == "health" or item.Kind == "speed" or item.Kind == "wheel") then
+        local function plateParts(plate, withStroke)
+            local content = plate and plate:FindFirstChild("Content")
+            local icon = content and content:FindFirstChild("Icon")
+            local value = content and content:FindFirstChild("Value")
+            if icon and icon:IsA("ImageLabel") then add(icon, "ImageColor3") end
+            if value and value:IsA("TextLabel") then add(value, "TextColor3") end
+            local inner = withStroke and plate:FindFirstChild("InnerStroke")
+            if inner and inner:IsA("UIStroke") then add(inner, "Color") end
+        end
+        local bottomLeft = root:FindFirstChild("BottomLeft")
+        if item.Kind == "health" then
+            plateParts(findPath(bottomLeft, "Row", "Plate"), true)
+        elseif item.Kind == "speed" then
+            plateParts(bottomLeft and bottomLeft:FindFirstChild("Plate"), false)
+        elseif part == "bg" then
+            local title = (item.Popup == "Emote") and "EMOTES" or "USABLES"
+            for _, wheel in ipairs(root:GetChildren()) do
+                local header = findPath(wheel, "Hub", "Header")
+                if wheel.Name == "Wheel" and header and header:IsA("TextLabel") and string.upper(header.Text) == title then
+                    for _, group in ipairs(wheel:GetChildren()) do
+                        local plate = group:IsA("Frame") and group:FindFirstChild("Plate")
+                        if plate and plate:IsA("ImageLabel") then add(plate, "ImageColor3") end
+                    end
+                end
+            end
+        end
+        return out, extras
+    end
+
+    local hud = HC.Hud
+    if not hud then
+        return out, extras
+    end
+
+    if item.Kind == "wheel" then
+        -- PopupService.Types.Emote/Usables: en celular los anillos se ocultan (ImageTransparency = 1)
+        -- y lo que se ve es el fondo de EmoteN.Button / ItemN.Button. En PC se ven los anillos.
+        local popup = findPath(hud, "Interactors", "Popups", item.Popup)
+        if popup then
+            for _, wheelName in ipairs({ "Wheel", "Wheel2" }) do
+                local wheel = popup:FindFirstChild(wheelName)
+                if wheel then
+                    for _, child in ipairs(wheel:GetChildren()) do
+                        local slotButton = child:IsA("Frame") and child:FindFirstChild("Button")
+                        if part == "bg" and slotButton and slotButton:IsA("GuiObject") then
+                            add(slotButton, "BackgroundColor3")
+                        elseif part == "border" and child:IsA("ImageLabel") and child.Name:match("^Ring%d+$") then
+                            -- anillos (solo se ven en PC); los UIStroke de los casilleros son el contorno de los textos
+                            add(child, "ImageColor3")
+                        end
+                    end
+                end
+            end
+        end
+    elseif item.Kind == "health" then
+        local health = findPath(hud, "Overlay", "CharacterStatus", "BottomLeft", "Health")
+        if health then
+            local icon = health:FindFirstChild("HealthIcon")
+            local text = health:FindFirstChild("Health")
+            local stroke = findPath(health, "BackgroundStroke", "UIStroke")
+            if icon then add(icon, "ImageColor3") end
+            if text then add(text, "TextColor3") end
+            if stroke then add(stroke, "Color") end
+        end
+    elseif item.Kind == "speed" then
+        -- Speedometer: numero "Speed" + icono "ImageLabel"; los dos tienen un UIGradient (el naranja) que
+        -- multiplica el color, asi que se apaga mientras haya color elegido. "Background" es la sombra: no se toca.
+        local speed = findPath(hud, "Overlay", "CharacterStatus", "BottomLeft", "Speedometer")
+        if speed then
+            local number = speed:FindFirstChild("Speed")
+            local icon = speed:FindFirstChild("ImageLabel")
+            if number and number:IsA("TextLabel") then
+                add(number, "TextColor3")
+                local g = number:FindFirstChildOfClass("UIGradient")
+                if g then addExtra(g, "Enabled", false) end
+            end
+            if icon and icon:IsA("ImageLabel") then
+                add(icon, "ImageColor3")
+                local g = icon:FindFirstChildOfClass("UIGradient")
+                if g then addExtra(g, "Enabled", false) end
+            end
+        end
+    elseif item.Kind == "button" then
+        for _, buttonName in ipairs(item.Buttons or { item.Button }) do
+        local button = findButton(hud, buttonName)
+        if button then
+            local iconChildren = {}
+            for _, child in ipairs(button:GetChildren()) do
+                if child:IsA("ImageLabel") or child:IsA("TextLabel") then
+                    iconChildren[#iconChildren + 1] = child
+                end
+            end
+            if part == "icon" then
+                for _, child in ipairs(iconChildren) do
+                    add(child, child:IsA("ImageLabel") and "ImageColor3" or "TextColor3")
+                end
+                -- sin hijos de icono: el dibujo es la imagen del propio boton
+                if #iconChildren == 0 and hasImage(button) then
+                    add(button, "ImageColor3")
+                end
+            elseif part == "bg" then
+                add(button, "BackgroundColor3")
+            elseif part == "border" then
+                -- borde exterior = UIStroke hijo directo (viene casi invisible: Transparency 0.8).
+                -- El UIStroke del Frame interno es la sombra negra: no se toca.
+                local outer = button:FindFirstChildOfClass("UIStroke")
+                if outer then
+                    add(outer, "Color")
+                    addExtra(outer, "Transparency", 0.15)
+                end
+            end
+        end
+        end
+    end
+    return out, extras
+end
+
+-- Colores que el juego pone a proposito y que NO se pisan (avisos del juego)
+local function isGameStateColor(entry, value)
+    local kind, part = entry.Item.Kind, entry.Part
+    if kind == "wheel" and part == "bg" and HC.GameHud and HC.GameHud.Parent then
+        -- v77: rueda nueva: el juego pasa la porción a Highlight al pasar por encima y a Warning si no se puede usar
+        -- (Wheel:_paint, con tween). Solo se pinta cuando la porción está en su color normal (el de la plantilla).
+        if HC.WheelDefault == nil then
+            pcall(function()
+                HC.WheelDefault = ReplicatedStorage.Client.UI.Components.Wheel.Plate.ImageColor3
+            end)
+        end
+        if HC.WheelDefault then
+            return not sameColor(value, HC.WheelDefault)
+        end
+        return sameColor(value, Color3.fromRGB(212, 175, 122)) or sameColor(value, Color3.fromRGB(255, 107, 107))
+    elseif kind == "wheel" and part == "border" then
+        return sameColor(value, WHITE)          -- hover / seleccion (anillo)
+    elseif kind == "button" and part == "icon" then
+        return sameColor(value, PRESS_GRAY)     -- boton presionado
+    elseif kind == "button" and part == "bg" then
+        return sameColor(value, PRESS_BG)       -- boton presionado
+    elseif kind == "health" then
+        -- poca vida: HUD viejo (255,78,78) y HUD nuevo (Theme.Warning 255,107,107 en Status.SetTerm, vida < 25)
+        return sameColor(value, GAME_LOW_HP) or sameColor(value, Color3.fromRGB(255, 107, 107))
+    end
+    return false
+end
+
+-- ---------- bordes animados (UIGradient + tween nativo en bucle: sin loops de Lua por frame) ----------
+HC.Anim = { Mode = "off", Speed = "normal", Style = "spin", Locked = true } -- Locked: sin el pase "Yin Yang Colors" no se animan
+HC.AnimFile = "YinYang_HudAnim.json"
+HC.AnimGrads = setmetatable({}, { __mode = "k" }) -- [inst] = UIGradient puesto por el script
+local ANIM_SPEEDS = { slow = 6, normal = 3, fast = 1.4 }
+local function gradientOf(colors)
+    local keys = {}
+    for i, c in ipairs(colors) do
+        keys[i] = ColorSequenceKeypoint.new((i - 1) / (#colors - 1), c)
+    end
+    return ColorSequence.new(keys)
+end
+local ANIM_MODES = {
+    rainbow = gradientOf({ Color3.fromRGB(255, 90, 90), Color3.fromRGB(255, 210, 80), Color3.fromRGB(110, 255, 120),
+        Color3.fromRGB(80, 200, 255), Color3.fromRGB(170, 110, 255), Color3.fromRGB(255, 90, 90) }),
+    neon = gradientOf({ Color3.fromRGB(0, 255, 230), Color3.fromRGB(255, 0, 200), Color3.fromRGB(0, 255, 230) }),
+    fire = gradientOf({ Color3.fromRGB(255, 40, 0), Color3.fromRGB(255, 150, 0), Color3.fromRGB(255, 235, 90), Color3.fromRGB(255, 40, 0) }),
+    ice = gradientOf({ Color3.fromRGB(180, 240, 255), Color3.fromRGB(60, 140, 255), Color3.fromRGB(240, 250, 255), Color3.fromRGB(180, 240, 255) }),
+    -- colores premium nuevos
+    gold = gradientOf({ Color3.fromRGB(255, 200, 60), Color3.fromRGB(255, 245, 190), Color3.fromRGB(200, 130, 20), Color3.fromRGB(255, 200, 60) }),
+    galaxy = gradientOf({ Color3.fromRGB(80, 40, 190), Color3.fromRGB(200, 80, 255), Color3.fromRGB(60, 160, 255), Color3.fromRGB(80, 40, 190) }),
+    sunset = gradientOf({ Color3.fromRGB(255, 95, 80), Color3.fromRGB(255, 165, 60), Color3.fromRGB(255, 90, 170), Color3.fromRGB(255, 95, 80) }),
+    ocean = gradientOf({ Color3.fromRGB(0, 90, 200), Color3.fromRGB(0, 200, 220), Color3.fromRGB(120, 255, 230), Color3.fromRGB(0, 90, 200) }),
+    toxic = gradientOf({ Color3.fromRGB(60, 255, 60), Color3.fromRGB(200, 255, 0), Color3.fromRGB(20, 140, 40), Color3.fromRGB(60, 255, 60) }),
+    candy = gradientOf({ Color3.fromRGB(255, 120, 200), Color3.fromRGB(255, 255, 255), Color3.fromRGB(120, 220, 255), Color3.fromRGB(255, 120, 200) }),
+    aurora = gradientOf({ Color3.fromRGB(60, 255, 170), Color3.fromRGB(60, 160, 255), Color3.fromRGB(190, 90, 255), Color3.fromRGB(60, 255, 170) }),
+    blood = gradientOf({ Color3.fromRGB(110, 0, 0), Color3.fromRGB(255, 30, 30), Color3.fromRGB(110, 0, 0) }),
+    mono = gradientOf({ Color3.fromRGB(255, 255, 255), Color3.fromRGB(30, 30, 30), Color3.fromRGB(255, 255, 255) }),
+}
+-- variantes de movimiento del borde (todas con tween nativo en bucle, nada por frame)
+local ANIM_STYLES = {
+    spin = true,   -- gira
+    swing = true,  -- va y vuelve
+    sweep = true,  -- barrido de un lado al otro
+}
+local function startAnimTween(g)
+    local duration = ANIM_SPEEDS[HC.Anim.Speed] or 3
+    local style = ANIM_STYLES[HC.Anim.Style] and HC.Anim.Style or "spin"
+    if style == "swing" then
+        g.Rotation = -90
+        KeyTweenService:Create(g, TweenInfo.new(duration / 2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Rotation = 90 }):Play()
+    elseif style == "sweep" then
+        g.Rotation = 0
+        g.Offset = Vector2.new(-1, 0)
+        KeyTweenService:Create(g, TweenInfo.new(duration / 1.5, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Offset = Vector2.new(1, 0) }):Play()
+    else
+        g.Rotation = 0
+        KeyTweenService:Create(g, TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 }):Play()
+    end
+end
+
+local function isAnimEntry(entry)
+    return not HC.Anim.Locked and HC.Anim.Mode ~= "off" and entry.Part == "border" and (entry.Item.Kind == "button" or entry.Item.Kind == "wheel" or entry.Item.Kind == "topbar" or entry.Item.Kind == "jump")
+end
+
+-- Color que se busca poner: con borde animado el borde va en blanco (el UIGradient multiplica el color)
+local function wantOf(entry)
+    if isAnimEntry(entry) then
+        return WHITE
+    end
+    return HC.Saved[entry.Key]
+end
+
+local function animSequence(entry)
+    if HC.Anim.Mode == "theme" then
+        -- "Mi color": el color elegido para ese borde (o el acento del hub) con un brillo que gira
+        local c = HC.Saved[entry.Key] or GetAvatarPalette().Accent
+        local h, sat = c:ToHSV()
+        return gradientOf({ c, Color3.fromHSV(h, sat * 0.3, 1), c })
+    end
+    return ANIM_MODES[HC.Anim.Mode] or ANIM_MODES.rainbow
+end
+
+local function applyAnim(entry)
+    local on = isAnimEntry(entry)
+    for _, t in ipairs(entry.Targets) do
+        local inst = t[1]
+        local g = HC.AnimGrads[inst]
+        if on and inst.Parent then
+            if not g or g.Parent ~= inst then
+                g = YYKitMake("UIGradient")
+                g.Name = "YY_AnimBorder"
+                g.Rotation = 0
+                g.Color = animSequence(entry)
+                g.Parent = inst
+                HC.AnimGrads[inst] = g
+                startAnimTween(g)
+            else
+                g.Color = animSequence(entry)
+            end
+        elseif g then
+            HC.AnimGrads[inst] = nil
+            pcall(function() g:Destroy() end)
+        end
+    end
+end
+
+-- Al cambiar la velocidad se borran y se vuelven a crear (el tween infinito no cambia de duracion)
+local function resetAnimGradients()
+    for inst, g in pairs(HC.AnimGrads) do
+        HC.AnimGrads[inst] = nil
+        pcall(function() g:Destroy() end)
+    end
+end
+
+local function paintTarget(entry, t)
+    local inst, prop = t[1], t[2]
+    local want = wantOf(entry)
+    if not want or not inst.Parent then
+        return
+    end
+    local current = inst[prop]
+    if sameColor(current, want) or isGameStateColor(entry, current) then
+        return
+    end
+    t.Painting = true
+    inst[prop] = want
+    t.Painting = false
+end
+
+local function unbindEntry(entry)
+    for _, c in ipairs(entry.Conns) do
+        pcall(function() c:Disconnect() end)
+    end
+    entry.Conns = {}
+    entry.Targets = {}
+    entry.Extras = {}
+end
+
+local function applyExtras(entry)
+    local custom = wantOf(entry) ~= nil
+    for _, x in ipairs(entry.Extras or {}) do
+        local inst, prop = x[1], x[2]
+        local orig = HC.Orig[inst]
+        if inst.Parent and orig and orig[prop] ~= nil then
+            local want = orig[prop]
+            if custom then
+                want = x[3] -- puede ser false (UIGradient.Enabled): no usar "and/or"
+            end
+            if inst[prop] ~= want then
+                pcall(function() inst[prop] = want end)
+            end
+        end
+    end
+end
+
+local function bindEntry(entry)
+    unbindEntry(entry)
+    local targets, extras = collectTargets(entry)
+    for _, x in ipairs(extras) do
+        local orig = HC.Orig[x[1]]
+        if not orig then
+            orig = {}
+            HC.Orig[x[1]] = orig
+        end
+        if orig[x[2]] == nil then
+            orig[x[2]] = x[1][x[2]] -- valor original del juego (se conserva en re-escaneos)
+        end
+    end
+    entry.Extras = extras
+    applyExtras(entry)
+    for _, pair in ipairs(targets) do
+        local t = { pair[1], pair[2] }
+        local orig = HC.Orig[t[1]]
+        if not orig then
+            orig = {}
+            HC.Orig[t[1]] = orig
+        end
+        if orig[t[2]] == nil then
+            orig[t[2]] = t[1][t[2]] -- color del juego antes de pintar (se conserva en re-escaneos)
+        end
+        entry.Targets[#entry.Targets + 1] = t
+        entry.Conns[#entry.Conns + 1] = t[1]:GetPropertyChangedSignal(t[2]):Connect(function()
+            if t.Painting then
+                return
+            end
+            local value = t[1][t[2]]
+            local want = wantOf(entry)
+            if not (want and sameColor(value, want)) then
+                HC.Orig[t[1]][t[2]] = value -- ultimo color que puso el juego (para restaurar)
+            end
+            paintTarget(entry, t)
+        end)
+        paintTarget(entry, t)
+    end
+    applyAnim(entry)
+end
+
+local function applyEntry(entry)
+    applyExtras(entry)
+    if wantOf(entry) then
+        for _, t in ipairs(entry.Targets) do
+            paintTarget(entry, t)
+        end
+    else
+        for _, t in ipairs(entry.Targets) do
+            local orig = HC.Orig[t[1]]
+            local gameColor = orig and orig[t[2]]
+            if t[1].Parent and gameColor then
+                t.Painting = true
+                pcall(function() t[1][t[2]] = gameColor end)
+                t.Painting = false
+            end
+        end
+    end
+    applyAnim(entry)
+end
+
+local statusRefresh -- se define con la UI
+
+local function bindKind(filter)
+    for _, entry in ipairs(HC.Entries) do
+        if filter(entry.Item.Kind) then
+            bindEntry(entry)
+        end
+    end
+    if statusRefresh then
+        statusRefresh()
+    end
+end
+
+local function isHudKind(kind) return kind ~= "jump" end
+local function isJumpKind(kind) return kind == "jump" end
+
+local function setHud(hud)
+    for _, c in ipairs(HC.HudConns) do
+        pcall(function() c:Disconnect() end)
+    end
+    HC.HudConns = {}
+    HC.Hud = hud
+    bindKind(isHudKind)
+    if not hud then
+        return
+    end
+    -- Algunas piezas (botones de celular, etc.) pueden aparecer un poco despues: un re-escaneo corto
+    task.delay(2, function()
+        if HC.Hud == hud and hud.Parent then
+            bindKind(isHudKind)
+        end
+    end)
+    HC.HudConns[#HC.HudConns + 1] = hud.AncestryChanged:Connect(function()
+        if not hud:IsDescendantOf(game) and HC.Hud == hud then
+            setHud(nil)
+        end
+    end)
+end
+
+local function tryGameGui(gui)
+    -- v77: HUD nuevo (PlayerGui.GameHud): vida, velocidad y ruedas
+    if gui and gui.Name == "GameHud" and gui:IsA("ScreenGui") then
+        HC.GameHud = gui
+        bindKind(isHudKind)
+        task.delay(2, function()
+            if HC.GameHud == gui and gui.Parent then bindKind(isHudKind) end
+        end)
+        gui.AncestryChanged:Connect(function()
+            if not gui:IsDescendantOf(game) and HC.GameHud == gui then
+                HC.GameHud = nil
+                bindKind(isHudKind)
+            end
+        end)
+        return
+    end
+    if not gui or gui.Name ~= "Game" or not gui:IsA("ScreenGui") then
+        return
+    end
+    task.spawn(function()
+        local hud = gui:WaitForChild("HUD", 10)
+        if hud and gui.Parent then
+            setHud(hud)
+        end
+    end)
+end
+
+-- Boton de saltar de Roblox (PlayerModule.ControlModule.TouchJump): se puede recrear al rotar/redimensionar
+local function setJump(button)
+    HC.Jump = button
+    if button and not button:FindFirstChild("YYJumpRing") then
+        pcall(function()
+            local ring = YYKitMake("Frame")
+            ring.Name = "YYJumpRing"
+            ring.AnchorPoint = Vector2.new(0.5, 0.5)
+            ring.Position = UDim2.fromScale(0.5, 0.5)
+            ring.Size = UDim2.fromScale(0.9, 0.9)
+            ring.BackgroundTransparency = 1
+            ring.Active = false
+            ring.Parent = button
+            local c = YYKitMake("UICorner")
+            c.CornerRadius = UDim.new(1, 0)
+            c.Parent = ring
+            local st = YYKitMake("UIStroke")
+            st.Thickness = 3
+            st.Color = Color3.fromRGB(150, 150, 150)
+            st.Transparency = 1 -- invisible hasta que se elija un color o un borde animado
+            st.Parent = ring
+        end)
+    end
+    bindKind(isJumpKind)
+end
+
+local function watchTouchFrame(frame)
+    local function check(child)
+        if child.Name == "JumpButton" and child:IsA("ImageButton") then
+            setJump(child)
+            child.AncestryChanged:Connect(function()
+                if HC.Jump == child and not child:IsDescendantOf(game) then
+                    setJump(nil)
+                end
+            end)
+        end
+    end
+    for _, child in ipairs(frame:GetChildren()) do
+        check(child)
+    end
+    frame.ChildAdded:Connect(check)
+end
+
+local function tryTouchGui(gui)
+    if not gui or gui.Name ~= "TouchGui" then
+        return
+    end
+    task.spawn(function()
+        local frame = gui:WaitForChild("TouchControlFrame", 10)
+        if frame then
+            watchTouchFrame(frame)
+        end
+    end)
+end
+
+-- ---------- UI de la pestaña ----------
+local function pal()
+    return GetAvatarPalette()
+end
+
+local function new(class, props, parent)
+    local o = YYKitMake(class)
+    for k, v in pairs(props) do
+        o[k] = v
+    end
+    if parent then
+        o.Parent = parent
+    end
+    return o
+end
+
+local function corner(parent, r)
+    return new("UICorner", { CornerRadius = UDim.new(0, r) }, parent)
+end
+
+local function stroke(parent, transparency, role)
+    local s = new("UIStroke", { Color = pal()[role or "Stroke"], Thickness = 1, Transparency = transparency or 0.55 }, parent)
+    s:SetAttribute("ThemeRole", role or "Stroke")
+    return s
+end
+
+local function textLabel(parent, es, en, size, font, role, props)
+    local l = new("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = scriptText(es, en),
+        TextColor3 = pal()[role or "Text"],
+        TextSize = size,
+        Font = font,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 12,
+    }, parent)
+    l:SetAttribute("ThemeTextRole", role or "Text")
+    l:SetAttribute("IgnoreTextEffect", true)
+    l:SetAttribute("TextSpanish", es)
+    l:SetAttribute("TextEnglish", en)
+    for k, v in pairs(props or {}) do
+        l[k] = v
+    end
+    return l
+end
+
+local function setBilingual(label, es, en)
+    label:SetAttribute("TextSpanish", es)
+    label:SetAttribute("TextEnglish", en)
+    label.Text = scriptText(es, en)
+end
+
+-- Icono real del juego (plantilla en ReplicatedStorage, solo lectura) para la vista previa
+local TEMPLATE_HUD = findPath(ReplicatedStorage, "Assets", "UI", "Game", "HUD")
+local function previewImage(item)
+    local image = ""
+    pcall(function()
+        local inst = nil
+        if item.Kind == "button" then
+            local b = findButton(TEMPLATE_HUD, item.Button)
+            inst = b and (b:FindFirstChildWhichIsA("ImageLabel") or (hasImage(b) and b))
+        elseif item.Kind == "health" and not findPath(TEMPLATE_HUD, "Overlay", "CharacterStatus") then
+            image = "rbxassetid://18788896053" -- v77: icono de vida del HUD nuevo (Client.UI.Game.Status)
+        elseif item.Kind == "health" then
+            inst = findPath(TEMPLATE_HUD, "Overlay", "CharacterStatus", "BottomLeft", "Health", "HealthIcon")
+        elseif item.Kind == "speed" and not findPath(TEMPLATE_HUD, "Overlay", "CharacterStatus") then
+            image = "rbxassetid://13492318225" -- v77: icono de velocidad del HUD nuevo (Client.UI.Game.Status)
+        elseif item.Kind == "speed" then
+            local s = findPath(TEMPLATE_HUD, "Overlay", "CharacterStatus", "BottomLeft", "Speedometer")
+            inst = s and s:FindFirstChild("ImageLabel")
+        elseif item.Kind == "wheel" then
+            inst = findPath(TEMPLATE_HUD, "Interactors", "Popups", item.Popup, "Wheel", "Ring1")
+            if not inst then

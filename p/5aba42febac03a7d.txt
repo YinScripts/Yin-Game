@@ -1,0 +1,688 @@
+
+        local right   = lissajousCenterCF.RightVector
+        local forward = lissajousCenterCF.LookVector
+        local origin  = lissajousCenterCF.Position
+
+        local worldPos = origin + right * localX + forward * localZ
+        worldPos = Vector3.new(worldPos.X, origin.Y, worldPos.Z)
+
+        local worldTan = right * tanX + forward * tanZ
+        local tanMag   = worldTan.Magnitude
+
+        local newCF
+        if tanMag > 0.01 then
+            newCF = CFrame.new(worldPos, worldPos + worldTan)
+        else
+            newCF = CFrame.new(worldPos, worldPos + forward)
+        end
+
+        hrp2.CFrame = newCF
+        hrp2.AssemblyLinearVelocity  = Vector3.zero
+        hrp2.AssemblyAngularVelocity = Vector3.zero
+    end)
+end
+end -- fin del bloque de locales
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if Config.EnableLissajous then
+        Config.EnableLissajous = false
+        StopLissajousLoop()
+        print("[Lissajous] Character respawned — loop deactivated automatically")
+    end
+end)
+
+print("OK LISSAJOUS LOOP: Function loaded successfully")
+
+do -- bloque de locales: libera 5 variables locales del script principal
+local spiroT            = 0
+local spiroCenterCF     = nil
+local spiroConn         = nil
+local spiroPrevAnchor   = false
+local spiroPrevWalkSpd  = 16
+
+function StopSpiroLoop()
+    if spiroConn then
+        spiroConn:Disconnect()
+        spiroConn = nil
+    end
+    local char = LocalPlayer.Character
+    if char then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = spiroPrevWalkSpd end
+    end
+    spiroCenterCF = nil
+    print("X Spirograph Loop STOPPED")
+end
+
+function StartSpiroLoop()
+    StopSpiroLoop()
+
+    local char = LocalPlayer.Character
+    if not char then
+        warn("[Spirograph] No character found")
+        return
+    end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then
+        warn("[Spirograph] HumanoidRootPart or Humanoid not found")
+        return
+    end
+
+    spiroPrevAnchor  = hrp.Anchored
+    spiroPrevWalkSpd = hum.WalkSpeed
+
+    hum.WalkSpeed = 0
+    spiroT        = 0
+
+    local lookVec = hrp.CFrame.LookVector
+    spiroCenterCF = CFrame.new(hrp.Position)
+        * CFrame.Angles(0, math.atan2(lookVec.X, lookVec.Z), 0)
+
+    print("✓ Spirograph Loop STARTED at " .. tostring(hrp.Position))
+
+    spiroConn = RunService.Heartbeat:Connect(function(dt)
+        if not Config.EnableSpiro then return end
+
+        local char2 = LocalPlayer.Character
+        if not char2 then return end
+        local hrp2 = char2:FindFirstChild("HumanoidRootPart")
+        if not hrp2 then return end
+
+        spiroT = spiroT + Config.SpiroSpeed * dt
+
+        local R  = Config.SpiroRadius
+        local r  = R * Config.SpiroRatio
+        local Rr = R - r
+        local k  = Rr / r
+        local t  = spiroT
+
+        local localX = Rr * math.cos(t) + r * math.cos(k * t)
+        local localZ = Rr * math.sin(t) - r * math.sin(k * t)
+        local tanX   = -Rr * math.sin(t) - r * k * math.sin(k * t)
+        local tanZ   =  Rr * math.cos(t) - r * k * math.cos(k * t)
+
+        local right   = spiroCenterCF.RightVector
+        local forward = spiroCenterCF.LookVector
+        local origin  = spiroCenterCF.Position
+
+        local worldPos = origin + right * localX + forward * localZ
+        worldPos = Vector3.new(worldPos.X, origin.Y, worldPos.Z)
+
+        local worldTan = right * tanX + forward * tanZ
+        local tanMag   = worldTan.Magnitude
+
+        local newCF
+        if tanMag > 0.01 then
+            newCF = CFrame.new(worldPos, worldPos + worldTan)
+        else
+            newCF = CFrame.new(worldPos, worldPos + forward)
+        end
+
+        hrp2.CFrame = newCF
+        hrp2.AssemblyLinearVelocity  = Vector3.zero
+        hrp2.AssemblyAngularVelocity = Vector3.zero
+    end)
+end
+end -- fin del bloque de locales
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if Config.EnableSpiro then
+        Config.EnableSpiro = false
+        StopSpiroLoop()
+        print("[Spirograph] Character respawned — loop deactivated automatically")
+    end
+end)
+
+print("OK SPIROGRAPH LOOP: Function loaded successfully")
+
+local MovementStatModule = nil
+local originalSpeedChange = nil
+local speedMultiplierHooked = false
+local inEmote = false
+getgenv().YYSpeedApplyRequested = Config.EnableSpeedMultiplier == true
+
+function FindMovementStat()
+    if MovementStatModule then return MovementStatModule end
+    local ok, gcTable = pcall(getgc, true)
+    if not ok or not gcTable then return nil end
+
+    for i = 1, #gcTable do
+        local v = gcTable[i]
+        if type(v) == "table" then
+            local ok2, isValid = pcall(function()
+                return rawget(v, "SpeedChange") and type(v.SpeedChange) == "function"
+            end)
+            if ok2 and isValid then
+                MovementStatModule = v
+                break
+            end
+        end
+    end
+
+    -- Si todavia no aparecio ningun personaje, el modulo MoveStats no esta en getgc: se carga directo (es el mismo
+    -- modulo que usa el juego: ReplicatedStorage.Objects.Game.Character.Client.Movement.MoveStats)
+    if not MovementStatModule then
+        local okR, mod = pcall(function()
+            return require(ReplicatedStorage.Objects.Game.Character.Client.Movement.MoveStats)
+        end)
+        if okR and type(mod) == "table" and type(rawget(mod, "SpeedChange")) == "function" then
+            MovementStatModule = mod
+        end
+    end
+
+    return MovementStatModule
+end
+
+function SetupSpeedMultiplierHook()
+    if speedMultiplierHooked then return end
+    if not hookfunction then return end
+
+    local movementStat = FindMovementStat()
+    if not movementStat then return end
+
+    inEmote = false
+
+    local ok = pcall(function()
+        originalSpeedChange = hookfunction(movementStat.SpeedChange, function(self, state, value)
+            if state == "Emote" then
+                if value ~= nil then
+                    inEmote = true
+                    inEvadeEmote = true
+                    if Config.EnableEmoteSpeed then
+                        return originalSpeedChange(self, state, Config.EmoteSpeedMultiplier)
+                    end
+                    return originalSpeedChange(self, state, value)
+                else
+                    inEmote = false
+                    inEvadeEmote = false
+                    task.spawn(cleanupActiveEmote)
+                    return originalSpeedChange(self, state, value)
+                end
+            end
+            if state == "State" then
+                lastSpeedSelf, lastSpeedState, lastSpeedValue = self, state, value
+                if getgenv().YYSpeedRestoreRequested and not Config.EnableSpeedMultiplier then
+                    task.defer(function()
+                        if getgenv().YYRestoreSpeedMultiplier then
+                            getgenv().YYRestoreSpeedMultiplier()
+                        end
+                    end)
+                end
+            end
+            if (state ~= "State" and state ~= "Emote") or not Config.EnableSpeedMultiplier then
+                return originalSpeedChange(self, state, value)
+            end
+            return originalSpeedChange(self, state, Config.SpeedMultiplierValue)
+        end)
+    end)
+
+    if ok then
+        speedMultiplierHooked = true
+        print("✓ SPEED MULTIPLIER: Hook conectado")
+        if Config.EnableSpeedMultiplier then
+            getgenv().YYSpeedApplyRequested = true
+            task.defer(function()
+                if getgenv().YYApplySpeedMultiplier then getgenv().YYApplySpeedMultiplier() end
+            end)
+        end
+        if getgenv().YYSpeedRestoreRequested and not Config.EnableSpeedMultiplier then
+            task.defer(function()
+                if getgenv().YYRestoreSpeedMultiplier then
+                    getgenv().YYRestoreSpeedMultiplier()
+                end
+            end)
+        end
+    end
+end
+
+getgenv().YYApplySpeedMultiplier = function()
+    if not Config.EnableSpeedMultiplier or not originalSpeedChange then return false end
+    local target = lastSpeedSelf
+    if not target then
+        -- MovementStatModule es la CLASE (no tiene SpeedChanges, la llamada fallaba): se usa el MoveStats de tu personaje
+        pcall(function()
+            local cs = require(ReplicatedStorage.Services.Asset.CharacterService)
+            local ch = cs:GetLocalCharacter()
+            target = ch and ch.Movement and ch.Movement.MoveStats or nil
+        end)
+    end
+    target = target or MovementStatModule
+    if not target then return false end
+    local ok = pcall(originalSpeedChange, target, "State", Config.SpeedMultiplierValue)
+    if ok then getgenv().YYSpeedApplyRequested = false end
+    return ok
+end
+
+getgenv().YYRestoreSpeedMultiplier = function()
+    if not originalSpeedChange or not lastSpeedSelf or lastSpeedState ~= "State" then
+        return false
+    end
+    if lastSpeedValue == nil then
+        return false
+    end
+
+    local ok = pcall(originalSpeedChange, lastSpeedSelf, lastSpeedState, lastSpeedValue)
+    if ok then
+        getgenv().YYSpeedRestoreRequested = false
+        lastSpeedSelf, lastSpeedState, lastSpeedValue = nil, nil, nil
+    end
+    return ok
+end
+
+local speedHookDiagLabel = TabEmote:CreateLabel(
+    "Speed Hook: esperando...",
+    "Speed Hook: waiting...",
+    11
+)
+
+-- v91 (pedido de Nick): PRUEBA "¿los demás ven el emote?". Reproduce la animación del emote elegido en la lista de
+-- abajo (cambio de emote) en tu PERSONAJE REAL (LocalPlayer.Character), no en la copia visual de workspace.Rigs
+-- (esa la arma cada cliente con RigService y nunca le llega a nadie). Dura 10 s. Si el amigo la ve, las animaciones
+-- de tu personaje real llegan a los demás. En la consola queda "[Prueba emote]" con lo que pasó de tu lado.
+do
+    local busy = false
+    local function runTest()
+        if busy then return end
+        local emote = EmoteState.emoteIdx and EMOTES[EmoteState.emoteIdx]
+        if not emote or not emote.animId or emote.animId == "" then
+            notifyLoadStatus("Elegí primero un emote de la lista de abajo.", 4, "Pick an emote from the list below first.")
+            return
+        end
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local animator = hum and hum:FindFirstChildOfClass("Animator")
+        if not animator then
+            print("[Prueba emote] tu personaje real no tiene Humanoid/Animator:", char and char:GetFullName() or "sin personaje")
+            notifyLoadStatus("Tu personaje no tiene Animator: la prueba no se puede hacer.", 5, "Your character has no Animator: can't run the test.")
+            return
+        end
+        busy = true
+        local anim = Instance.new("Animation")
+        anim.AnimationId = emote.animId
+        anim.Parent = hum
+        local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
+        if not ok or not track then
+            print("[Prueba emote] no se pudo cargar la animación:", tostring(track))
+            anim:Destroy()
+            busy = false
+            return
+        end
+        track.Priority = Enum.AnimationPriority.Action
+        track.Looped = true
+        track:Play()
+        print("[Prueba emote] reproduciendo", emote.animId, "en", char:GetFullName(), "(10 s)")
+        notifyLoadStatus("Prueba 10 s: pedile a tu amiga que mire tu personaje.", 5, "10 s test: ask your friend to look at your character.")
+        task.delay(1, function()
+            print("[Prueba emote] a 1 s, de tu lado sigue sonando:", tostring(track.IsPlaying))
+        end)
+        task.delay(10, function()
+            pcall(function() track:Stop(0.2) end)
+            pcall(function() anim:Destroy() end)
+            print("[Prueba emote] terminó")
+            busy = false
+        end)
+    end
+    TabEmote:CreateButton("Prueba: ¿lo ven los demás?", "Test: can others see it?", function()
+        task.spawn(function()
+            local ok, err = pcall(runTest)
+            if not ok then
+                busy = false
+                print("[Prueba emote] error:", tostring(err))
+            end
+        end)
+    end)
+end
+
+local function TryHookSpeedMultiplier()
+    if speedMultiplierHooked then return end
+    pcall(SetupSpeedMultiplierHook)
+    if speedHookDiagLabel then
+        if speedMultiplierHooked then
+            speedHookDiagLabel.Text = scriptText("✓ Speed Hook: logrado", "✓ Speed Hook: hooked")
+        else
+            speedHookDiagLabel.Text = scriptText("X Speed Hook: fallo, reintentará en el próximo respawn", "X Speed Hook: failed, will retry on next respawn")
+        end
+    end
+end
+
+TryHookSpeedMultiplier()
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if speedMultiplierHooked then return end
+    task.defer(TryHookSpeedMultiplier)
+end)
+
+task.spawn(function()
+    local updateMapBound = false
+    local stateBound = false
+    for _ = 1, 90 do
+        if speedMultiplierHooked then break end
+
+        local events = ReplicatedStorage:FindFirstChild("Events")
+        local updateMap = YYGetRemote("Session", "UpdateMap") -- antes: Events.UpdateMap (ya no existe)
+        if not updateMapBound and updateMap and updateMap:IsA("RemoteEvent") then
+            updateMapBound = true
+            updateMap.OnClientEvent:Connect(function()
+                if speedMultiplierHooked then return end
+                task.defer(TryHookSpeedMultiplier)
+            end)
+        end
+
+        local services = ReplicatedStorage:FindFirstChild("Services")
+        local data = services and services:FindFirstChild("Data")
+        local registry = data and data:FindFirstChild("ServerStateRegistryService")
+        local changedEvent = registry and registry:FindFirstChild("ChangedEvent")
+        if not stateBound and changedEvent and changedEvent:IsA("BindableEvent") then
+            stateBound = true
+            changedEvent.Event:Connect(function(key, value)
+                if speedMultiplierHooked then return end
+                if (key == "MapLoading" and value == true)
+                or (key == "Voting" and value == true) then
+                    task.defer(TryHookSpeedMultiplier)
+                end
+            end)
+        end
+        -- Evade 5073: ServerStateRegistryService ya no tiene el BindableEvent "ChangedEvent"; ahora expone .Changed (Signal) con (key, value)
+        if not stateBound and registry and registry:IsA("ModuleScript") then
+            local okReg, regModule = pcall(require, registry)
+            local changedSignal = okReg and type(regModule) == "table" and regModule.Changed or nil
+            if changedSignal then
+                stateBound = true
+                changedSignal:Connect(function(key, value)
+                    if speedMultiplierHooked then return end
+                    if (key == "MapLoading" and value == true)
+                    or (key == "Voting" and value == true) then
+                        task.defer(TryHookSpeedMultiplier)
+                    end
+                end)
+            end
+        end
+
+        if updateMapBound and stateBound then break end
+        task.wait(1)
+    end
+end)
+
+print("✓ SPEED MULTIPLIER: Function loaded successfully")
+
+local trimpWasAir = false
+
+function applyAutoTrimp()
+    if not Config.EnableAutoTrimp and not Config.EnableTrimpTeleport then return end
+
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not root or not humanoid then return end
+    if humanoid.Health <= 0 then return end
+
+    local isAir = humanoid.FloorMaterial == Enum.Material.Air
+
+    pcall(function()
+        if isAir then
+            local vel = root.AssemblyLinearVelocity
+            if vel.Y < 0 then
+                root.AssemblyLinearVelocity = Vector3.new(
+                    vel.X,
+                    vel.Y * Config.AutoTrimpFallSpeed,
+                    vel.Z
+                )
+            end
+        else
+            if trimpWasAir then
+                local vel = root.AssemblyLinearVelocity
+                local horizontalSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+                local impulse = math.max(horizontalSpeed, 20) * Config.AutoTrimpMultiplier
+                root.AssemblyLinearVelocity = Vector3.new(
+                    vel.X,
+                    impulse,
+                    vel.Z
+                )
+            end
+        end
+    end)
+
+    trimpWasAir = isAir
+end
+
+print("OK AUTO TRIMP: Function loaded successfully")
+
+print("\nActivating main loop...")
+
+local function mainLoopTick()
+    applyTeleportWalk()
+    applyEnhancedJump()
+    applyAutoJump()
+    applyAutoCrouch()
+    applyImpulseJump()
+    applyGravityModification()
+    applyFrontalJump()
+    applyRampMultiplier()
+    applyBackJump()
+    applyAutoTrimp()
+end
+
+-- v99 (reporte de beluga2024: "apago Bhop / Front Jump y sigue saltando"): si el script se ejecuta otra vez sin
+-- salir del juego, el bucle de la ejecución anterior seguía corriendo con SUS opciones prendidas. Ahora se corta.
+pcall(function()
+    local old = getgenv().YY_MainLoopConn
+    if old then old:Disconnect() end
+end)
+local connection = RunService.Heartbeat:Connect(function()
+    pcall(mainLoopTick)
+end)
+pcall(function() getgenv().YY_MainLoopConn = connection end)
+
+print("✓ LOOP: Main loop started")
+
+print("\n" .. string.rep("=", 80))
+print("OK: EVADE v5.2 BETA - FULLY FUNCTIONAL")
+print(string.rep("=", 80))
+
+print("\nSUMMARY:")
+print("   ✓ Yin Yang v27 Final library loaded")
+print("   ✓ UI with 2 tabs (Move + Map)")
+print("   ✓ FloatingToggle on all options")
+print("   ✓ Frontal Jump ADDED to Move")
+print("   ✓ FullBright ADDED to Map")
+print("   ✓ Beta with Yellow-Black rainbow")
+print("   ✓ Movement functions COMPLETE")
+
+print("\nHOW TO USE:")
+print("   1. Go to the MOVE tab for movement features")
+print("   2. Go to the MAP tab for map features (FullBright)")
+print("   3. Enable 'FullBright' to illuminate the map")
+print("   4. FloatingToggles can be moved freely")
+
+print("\n" .. string.rep("=", 80) .. "\n")
+
+
+-- ===== PESTAÑA COLOR: colores del HUD de Evade (ruedas, vida, velocidad y botones de celular) =====
+-- El juego vuelve a pintar varios de estos elementos (SetHealth, ButtonActive, hover de las ruedas),
+-- asi que cada propiedad se escucha con GetPropertyChangedSignal y se repinta con el color elegido.
+-- No hay nada por frame: solo reacciona cuando el juego cambia un color.
+-- El HUD (PlayerGui.Game) se borra y se vuelve a crear entre partidas: se re-engancha solo.
+-- Los colores se guardan en su propio archivo (no toca SaveSettings).
+function setupColorTab()
+local TabColor = UI:CreateTab("Color", "Color", "rbxassetid://78348824672381")
+local page = TabColor.Page
+
+local HC = {
+    File = "YinYang_HudColors.json",
+    Saved = {},      -- ["Item:parte"] = Color3 elegido (nil = color original del juego)
+    Items = {},
+    Entries = {},    -- una por item+parte
+    Hud = nil,       -- PlayerGui.Game.HUD actual
+    Jump = nil,      -- PlayerGui.TouchGui.TouchControlFrame.JumpButton actual
+    HudConns = {},
+    LastLive = 0,
+    Orig = setmetatable({}, { __mode = "k" }), -- [inst] = { [prop] = ultimo color puesto por el juego }
+}
+
+local WHITE = Color3.new(1, 1, 1)
+local PRESS_GRAY = Color3.new(0.1, 0.1, 0.1)      -- MobileButtons:ButtonActive (icono presionado)
+local PRESS_BG = Color3.new(0.5, 0.5, 0.5)        -- MobileButtons:ButtonActive (fondo presionado)
+local GAME_LOW_HP = Color3.fromRGB(255, 78, 78)   -- CharacterStatus:SetHealth (vida < 25)
+
+local PART_NAMES = {
+    icon = { "Icono", "Icon" },
+    bg = { "Fondo", "Background" },
+    border = { "Borde", "Border" },
+    main = { "Color", "Color" },
+}
+
+local function sameColor(a, b)
+    if typeof(a) ~= "Color3" or typeof(b) ~= "Color3" then
+        return false
+    end
+    return math.abs(a.R - b.R) < 0.004 and math.abs(a.G - b.G) < 0.004 and math.abs(a.B - b.B) < 0.004
+end
+
+local function toHex(c)
+    return string.format("%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+end
+
+local function fromHex(s)
+    s = tostring(s or ""):gsub("#", ""):gsub("%s", "")
+    if not s:match("^%x%x%x%x%x%x$") then
+        return nil
+    end
+    return Color3.fromRGB(tonumber(s:sub(1, 2), 16), tonumber(s:sub(3, 4), 16), tonumber(s:sub(5, 6), 16))
+end
+
+-- ---------- items ----------
+-- kind: "wheel" (rueda), "health", "speed", "jump" (boton de Roblox), "button" (boton de celular del juego)
+local function addItem(def)
+    HC.Items[#HC.Items + 1] = def
+    for _, part in ipairs(def.Parts) do
+        local entry = { Item = def, Part = part, Key = def.Key .. ":" .. part, Targets = {}, Conns = {} }
+        HC.Entries[#HC.Entries + 1] = entry
+    end
+    return def
+end
+
+local function entryOf(item, part)
+    for _, e in ipairs(HC.Entries) do
+        if e.Item == item and e.Part == part then
+            return e
+        end
+    end
+    return nil
+end
+
+-- v77: las ruedas del HUD nuevo (Evade 5100) son porciones de color, sin anillo: solo "Fondo"
+addItem({ Key = "EmoteWheel", Kind = "wheel", Popup = "Emote", Parts = { "bg" }, Section = "HUD",
+    Es = "Rueda de emotes", En = "Emote wheel" })
+addItem({ Key = "UsableWheel", Kind = "wheel", Popup = "Usables", Parts = { "bg" }, Section = "HUD",
+    Es = "Rueda de objetos", En = "Items wheel" })
+addItem({ Key = "Health", Kind = "health", Parts = { "main" }, Section = "HUD",
+    Es = "Vida", En = "Health" })
+addItem({ Key = "Speed", Kind = "speed", Parts = { "main" }, Section = "HUD",
+    Es = "Velocidad", En = "Speed" })
+addItem({ Key = "RobloxJump", Kind = "jump", Parts = { "main", "border" }, Section = "BTN",
+    Es = "Saltar (Roblox)", En = "Jump (Roblox)" })
+
+local BUTTONS = {
+    { "WhistleButton", "Silbar", "Whistle" },
+    { "ChangePovButton", "Cámara", "Camera" },
+    { "EmoteButton", "Emotes", "Emotes" },
+    { "CrouchButton", "Agacharse", "Crouch" },
+    { "MeleeButton", "Golpe", "Melee" },
+    { "InteractButton", "Interactuar", "Interact" },
+    { "ReloadButton", "Recargar", "Reload" },
+    { "UseButton", "Usar", "Use" },
+    { "UseSecondaryButton", "Usar secundario", "Use secondary" },
+    { "BackpackButton", "Mochila", "Backpack" },
+    { "MenuButton", "Menú", "Menu" },
+    { "VIPButton", "VIP", "VIP" },
+    { "CarryIcon", "Cargar", "Carry" },
+    { "UncarryIcon", "Soltar", "Drop" },
+    { "HealIcon", "Curar", "Heal" },
+    { "PerkButton", "Habilidad", "Perk" },
+    { "PlaceWrench", "Llave", "Wrench" },
+    { "ExitIcon", "Salir", "Exit" },
+    { "LeaveVehicle", "Bajar del vehículo", "Leave vehicle" },
+    { "ExitVehicle", "Salir del vehículo", "Exit vehicle" },
+}
+-- "Mochila": la que se ve arriba a la derecha es UsableButton (misma imagen); BackpackButton existe pero
+-- esta oculto (Visible=false, confirmado con el diagnostico del HUD). Se pintan los dos con el mismo color.
+local EXTRA_BUTTONS = { BackpackButton = { "UsableButton" } }
+for _, b in ipairs(BUTTONS) do
+    local names = { b[1] }
+    for _, extra in ipairs(EXTRA_BUTTONS[b[1]] or {}) do
+        names[#names + 1] = extra
+    end
+    addItem({ Key = b[1], Kind = "button", Button = b[1], Buttons = names, Parts = { "icon", "bg", "border" }, Section = "BTN",
+        Es = b[2], En = b[3] })
+end
+
+-- Botones de la barra superior que crea el script (Zoom / Tabla): solo táctil
+addItem({ Key = "TopZoom", Kind = "topbar", TopName = "SecondaryButton", Icon = "rbxassetid://126943351764139",
+    Parts = { "icon", "bg", "border" }, Section = "TOP", Es = "Acercar (zoom)", En = "Zoom" })
+addItem({ Key = "TopStats", Kind = "topbar", TopName = "LeaderboardButton", Icon = "rbxassetid://5107166345",
+    Parts = { "icon", "bg", "border" }, Section = "TOP", Es = "Tabla / stats", En = "Leaderboard / stats" })
+addItem({ Key = "TopShop", Kind = "topbar", TopName = "YYPassesButton", Icon = "rbxthumb://type=GamePass&id=2026508642&w=150&h=150",
+    Parts = { "icon", "bg", "border" }, Section = "TOP", Es = "Pases (tienda)", En = "Passes (shop)" })
+
+-- ---------- archivo ----------
+local function loadSaved()
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(HC.File) then
+            local data = HttpService:JSONDecode(readfile(HC.File))
+            if type(data) == "table" then
+                for key, hex in pairs(data) do
+                    local c = fromHex(hex)
+                    if c then
+                        if not tostring(key):find(":") then
+                            -- formato de la v5 (una sola parte por item): se pasa a la parte que pintaba
+                            local item
+                            for _, it in ipairs(HC.Items) do
+                                if it.Key == key then item = it end
+                            end
+                            if item then
+                                local part = item.Kind == "button" and "icon" or (item.Kind == "wheel" and "border" or "main")
+                                key = key .. ":" .. part
+                            end
+                        end
+                        HC.Saved[key] = c
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function saveFile()
+    pcall(function()
+        if type(writefile) ~= "function" then
+            return
+        end
+        local data = {}
+        for key, c in pairs(HC.Saved) do
+            data[key] = toHex(c)
+        end
+        writefile(HC.File, HttpService:JSONEncode(data))
+    end)
+end
+
+-- ---------- busqueda en el HUD (rutas leidas del codigo del juego) ----------
+local function findPath(root, ...)
+    local cur = root
+    for _, name in ipairs({ ... }) do
+        cur = cur and cur:FindFirstChild(name)
+    end
+    return cur
+end
+
+-- Contenedores de botones: MobileButtons.ButtonInfo:GetButtonChildren
+local function findButton(hud, name)
+    local mobile = hud and hud:FindFirstChild("Mobile")
+    if not mobile then
+        return nil
+    end
+    for _, parent in ipairs({
+        findPath(mobile, "Center", "Interact", "Interact"),
+        findPath(mobile, "Left", "Mobile"),

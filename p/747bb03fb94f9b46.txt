@@ -1,0 +1,728 @@
+        end
+    }
+
+    spyderToggle = TabExtra:CreateFloatingToggle("Spyder Beta", "Spyder Beta", false, function(state)
+        if not setSpider(state) and state and spyderToggle and spyderToggle.SetValue then
+            spyderToggle.SetValue(false)
+        end
+    end)
+
+    TabExtra:CreateSlider(
+        "Spyder Speed",
+        10, 80, CFG.Speed,
+        function(value)
+            CFG.Speed = math.clamp(tonumber(value) or 28, 10, 80)
+            Config.SpyderSpeed = CFG.Speed
+            SaveSettings()
+        end
+    )
+
+    TabExtra:CreateSlider(
+        "Spyder Hover",
+        1.5, 5, CFG.Hover,
+        function(value)
+            CFG.Hover = math.clamp(tonumber(value) or 2.75, 1.5, 5)
+            Config.SpyderHover = CFG.Hover
+            SaveSettings()
+        end
+    )
+
+    TabExtra:CreateSlider(
+        "Spyder Turn",
+        0.1, 1, CFG.RotAlpha,
+        function(value)
+            CFG.RotAlpha = math.clamp(tonumber(value) or 0.35, 0.1, 1)
+            Config.SpyderRotAlpha = CFG.RotAlpha
+            SaveSettings()
+        end
+    )
+
+    TabExtra:CreateFloatingToggle("Spyder esquinas", "Spyder Corners", false, function(state)
+        CFG.Corners = state
+        log(state and "Esquinas/Techo ON (experimental)" or "Esquinas/Techo OFF")
+    end)
+end
+
+TabExtra:CreateDivider()
+
+-- ===== Toggles portados de Dara Hub: Remove Fog / Timer Display / Special Round Display / Show Player Stats =====
+do
+    local startNoFog, stopNoFog
+    local originalFogEnd = Lighting.FogEnd
+    local originalAtmospheres = {}
+
+    for _, v in pairs(Lighting:GetDescendants()) do
+    if v:IsA("Atmosphere") then
+    table.insert(originalAtmospheres, v)
+    end
+    end
+    function startNoFog()
+    originalFogEnd = Lighting.FogEnd
+    Lighting.FogEnd = 1000000
+    for _, v in pairs(Lighting:GetDescendants()) do
+    if v:IsA("Atmosphere") then
+    v:Destroy()
+    end
+    end
+    end
+
+    function stopNoFog()
+    Lighting.FogEnd = originalFogEnd
+    for _, atmosphere in pairs(originalAtmospheres) do
+    if not atmosphere.Parent then
+    local newAtmosphere = Instance.new("Atmosphere")
+    for _, prop in pairs({"Density", "Offset", "Color", "Decay", "Glare", "Haze"}) do
+    if atmosphere[prop] then
+    newAtmosphere[prop] = atmosphere[prop]
+    end
+    end
+    newAtmosphere.Parent = Lighting
+    end
+    end
+    end
+
+    YYPlace(TabMap, 1.20)
+    TabMap:CreateFloatingToggle("Sin niebla", "No Fog", false, function(state)
+        if state then
+            startNoFog()
+        else
+            stopNoFog()
+        end
+    end)
+    TabMap:CreateDivider()
+end
+
+do
+    local createTimerGUI, destroyTimerGUI, ensureTimerGUI, GetRoundTitle, SetTime, SetSpecialRound, SetStatus, SetTimerVisible, SetSpecialRoundVisible, CheckGameTimerVisibility, StartGameTimerCheck, StopGameTimerCheck, UpdateFromAttributes, StartAttributeMonitor, StopAttributeMonitor, handleTimerToggles
+    local ServerStateRegistryService = nil
+    local function resolveServerState()
+        if ServerStateRegistryService then return ServerStateRegistryService end
+        local services = ReplicatedStorage:FindFirstChild("Services")
+        local data = services and services:FindFirstChild("Data")
+        local module = data and data:FindFirstChild("ServerStateRegistryService")
+        if not module then return nil end
+        local ok, result = pcall(require, module)
+        if ok then
+            ServerStateRegistryService = result
+        end
+        return ServerStateRegistryService
+    end
+    local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+    local TimerGUI = nil
+    local TimerEnabled = false
+    local SpecialRoundEnabled = false
+    local CurrentSpecialRoundName = ""
+    local OriginalTimerVisible = false
+    local CheckingGameTimer = false
+    local _attributeConnection = nil
+    local _attributeConnection2 = nil
+    local _attributeConnection3 = nil
+
+    function createTimerGUI()
+    local RoundTimerTemplate = ReplicatedStorage.Assets.UI.Game.HUD.Overlay.RoundOverlay.RoundTimer.RoundTimer
+    local ScreenGui = YYKitMake("ScreenGui")
+    ScreenGui.Name = "TimerGUI"
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    ScreenGui.Parent = PlayerGui
+
+    local Timer = YYKitMake("Frame")
+    Timer.Name = "Timer"
+    Timer.BackgroundTransparency = 1
+    Timer.Size = UDim2.new(1, 0, 1, 0)
+    Timer.Parent = ScreenGui
+
+    local Top = YYKitMake("Frame")
+    Top.Name = "Top"
+    Top.AnchorPoint = Vector2.new(0.5, 0)
+    Top.BackgroundTransparency = 1
+    Top.Position = UDim2.new(0.5, 0, 0, 0)
+    Top.Size = UDim2.new(1, 0, 1, 0)
+    Top.Parent = Timer
+
+    local AspectRatioConstraint = YYKitMake("UIAspectRatioConstraint")
+    AspectRatioConstraint.Parent = Top
+
+    local SizeConstraint = YYKitMake("UISizeConstraint")
+    SizeConstraint.MaxSize = Vector2.new(900, 900)
+    SizeConstraint.Parent = Top
+
+    local MainTimer = RoundTimerTemplate:Clone()
+    MainTimer.Name = "MainTimer"
+    MainTimer.AnchorPoint = Vector2.new(0.5, 0)
+    MainTimer.Position = UDim2.new(0.5, 0, 0.04, 0)
+    MainTimer.Size = UDim2.new(0.25, 0, 0.1, 0)
+    MainTimer.Parent = Top
+    MainTimer.Visible = false
+
+    local TimeDisplay = MainTimer:FindFirstChild("Timer")
+    if not TimeDisplay then
+    TimeDisplay = YYKitMake("TextLabel")
+    TimeDisplay.Name = "Timer"
+    TimeDisplay.FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal)
+    TimeDisplay.Text = "0:00"
+    TimeDisplay.TextColor3 = Color3.fromRGB(165, 194, 255)
+    TimeDisplay.TextScaled = true
+    TimeDisplay.TextSize = 14
+    TimeDisplay.TextStrokeTransparency = 0.95
+    TimeDisplay.TextWrapped = true
+    TimeDisplay.AnchorPoint = Vector2.new(0.5, 0.5)
+    TimeDisplay.BackgroundTransparency = 1
+    TimeDisplay.Position = UDim2.new(0.5, 0, 0.65, 0)
+    TimeDisplay.Size = UDim2.new(0.5, 0, 0.5, 0)
+    TimeDisplay.ZIndex = 3
+    TimeDisplay.Parent = MainTimer
+    local TimeStroke = YYKitMake("UIStroke")
+    TimeStroke.Thickness = 3
+    TimeStroke.Transparency = 0.7
+    TimeStroke.Parent = TimeDisplay
+    local TimeGradient = YYKitMake("UIGradient")
+    TimeGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(194, 194, 194))
+    })
+    TimeGradient.Rotation = 90
+    TimeGradient.Parent = TimeDisplay
+    end
+
+    local StatusLabel = MainTimer:FindFirstChild("About")
+    if not StatusLabel then
+    StatusLabel = YYKitMake("TextLabel")
+    StatusLabel.Name = "About"
+    StatusLabel.FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal)
+    StatusLabel.Text = scriptText("RONDA ACTIVA", "ROUND ACTIVE")
+    StatusLabel.TextColor3 = Color3.fromRGB(165, 194, 255)
+    StatusLabel.TextScaled = true
+    StatusLabel.TextSize = 14
+    StatusLabel.TextStrokeTransparency = 0.95
+    StatusLabel.TextWrapped = true
+    StatusLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+    StatusLabel.BackgroundTransparency = 1
+    StatusLabel.Position = UDim2.new(0.5, 0, 0.25, 0)
+    StatusLabel.Size = UDim2.new(0.8, 0, 0.25, 0)
+    StatusLabel.ZIndex = 3
+    StatusLabel.Parent = MainTimer
+    local StatusStroke = YYKitMake("UIStroke")
+    StatusStroke.Thickness = 2
+    StatusStroke.Transparency = 0.7
+    StatusStroke.Parent = StatusLabel
+    local StatusGradient = YYKitMake("UIGradient")
+    StatusGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(194, 194, 194))
+    })
+    StatusGradient.Rotation = 90
+    StatusGradient.Parent = StatusLabel
+    end
+
+    local MainTimerStroke = MainTimer:FindFirstChildOfClass("UIStroke")
+    if not MainTimerStroke then
+    MainTimerStroke = YYKitMake("UIStroke")
+    MainTimerStroke.Transparency = 0.8
+    MainTimerStroke.Parent = MainTimer
+    end
+
+    local MainTimerImage = MainTimer:FindFirstChildOfClass("ImageLabel")
+    if not MainTimerImage then
+    MainTimerImage = YYKitMake("ImageLabel")
+    MainTimerImage.Name = "Background"
+    MainTimerImage.Image = "rbxassetid://196969716"
+    MainTimerImage.ImageColor3 = Color3.fromRGB(21, 21, 21)
+    MainTimerImage.ImageTransparency = 0.7
+    MainTimerImage.AnchorPoint = Vector2.new(0.5, 0.5)
+    MainTimerImage.BackgroundTransparency = 1
+    MainTimerImage.Position = UDim2.new(0.5, 0, 0.5, 0)
+    MainTimerImage.Size = UDim2.new(1, 0, 1, 0)
+    MainTimerImage.ZIndex = 0
+    MainTimerImage.Parent = MainTimer
+    local MainTimerImageCorner = YYKitMake("UICorner")
+    MainTimerImageCorner.CornerRadius = UDim.new(0, 4)
+    MainTimerImageCorner.Parent = MainTimerImage
+    end
+
+    local SpecialRound = YYKitMake("Frame")
+    SpecialRound.Name = "SpecialRound"
+    SpecialRound.AnchorPoint = Vector2.new(0.5, 0)
+    SpecialRound.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    SpecialRound.BackgroundTransparency = 0.6
+    SpecialRound.BorderSizePixel = 0
+    SpecialRound.Position = UDim2.new(0.5, 0, 0.15, 0)
+    SpecialRound.Size = UDim2.new(0.23, 0, 0.05, 0)
+    SpecialRound.Parent = Top
+    SpecialRound.Visible = false
+
+    local SpecialRoundLabel = YYKitMake("TextLabel")
+    SpecialRoundLabel.Name = "Label"
+    SpecialRoundLabel.FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal)
+    SpecialRoundLabel.Text = scriptText("Sin datos", "No Data")
+    SpecialRoundLabel.TextColor3 = Color3.fromRGB(255, 208, 115)
+    SpecialRoundLabel.TextScaled = true
+    SpecialRoundLabel.TextSize = 14
+    SpecialRoundLabel.TextStrokeTransparency = 0.95
+    SpecialRoundLabel.TextWrapped = true
+    SpecialRoundLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+    SpecialRoundLabel.BackgroundTransparency = 1
+    SpecialRoundLabel.Position = UDim2.new(0.5, 0, 0.5, 0)
+    SpecialRoundLabel.Size = UDim2.new(0.9, 0, 0.6, 0)
+    SpecialRoundLabel.ZIndex = 3
+    SpecialRoundLabel.Parent = SpecialRound
+
+    local SpecialRoundStroke = YYKitMake("UIStroke")
+    SpecialRoundStroke.Thickness = 2
+    SpecialRoundStroke.Transparency = 0.7
+    SpecialRoundStroke.Parent = SpecialRoundLabel
+
+    local SpecialRoundEmptyFrame = YYKitMake("Frame")
+    SpecialRoundEmptyFrame.AnchorPoint = Vector2.new(0, 0.5)
+    SpecialRoundEmptyFrame.BackgroundTransparency = 1
+    SpecialRoundEmptyFrame.Position = UDim2.new(0.775, 0, 0.6, 0)
+    SpecialRoundEmptyFrame.Size = UDim2.new(0.225, 0, 0.45, 0)
+    SpecialRoundEmptyFrame.Parent = SpecialRound
+
+    local SpecialRoundListLayout = YYKitMake("UIListLayout")
+    SpecialRoundListLayout.FillDirection = Enum.FillDirection.Horizontal
+    SpecialRoundListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    SpecialRoundListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    SpecialRoundListLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+    SpecialRoundListLayout.Parent = SpecialRoundEmptyFrame
+
+    local SpecialRoundCorner = YYKitMake("UICorner")
+    SpecialRoundCorner.CornerRadius = UDim.new(0, 4)
+    SpecialRoundCorner.Parent = SpecialRound
+
+    local SpecialRoundBackground = YYKitMake("ImageLabel")
+    SpecialRoundBackground.Name = "Background"
+    SpecialRoundBackground.Image = "rbxassetid://196969716"
+    SpecialRoundBackground.ImageColor3 = Color3.fromRGB(21, 21, 21)
+    SpecialRoundBackground.ImageTransparency = 0.7
+    SpecialRoundBackground.AnchorPoint = Vector2.new(0.5, 0.5)
+    SpecialRoundBackground.BackgroundTransparency = 1
+    SpecialRoundBackground.Position = UDim2.new(0.5, 0, 0.5, 0)
+    SpecialRoundBackground.Size = UDim2.new(1, 0, 1, 0)
+    SpecialRoundBackground.ZIndex = 0
+    SpecialRoundBackground.Parent = SpecialRound
+
+    local SpecialRoundBackgroundCorner = YYKitMake("UICorner")
+    SpecialRoundBackgroundCorner.CornerRadius = UDim.new(0, 4)
+    SpecialRoundBackgroundCorner.Parent = SpecialRoundBackground
+
+    local SpecialRoundUIStroke = YYKitMake("UIStroke")
+    SpecialRoundUIStroke.Transparency = 0.8
+    SpecialRoundUIStroke.Parent = SpecialRound
+
+    return {
+    ScreenGui = ScreenGui,
+    TimeDisplay = TimeDisplay,
+    SpecialRoundLabel = SpecialRoundLabel,
+    StatusLabel = StatusLabel,
+    MainTimer = MainTimer,
+    SpecialRound = SpecialRound,
+    MainTimerStroke = MainTimerStroke,
+    MainTimerImage = MainTimerImage
+    }
+    end
+
+    function destroyTimerGUI()
+    if TimerGUI then
+    StopGameTimerCheck()
+    StopAttributeMonitor()
+    TimerGUI.ScreenGui:Destroy()
+    TimerGUI = nil
+    end
+    TimerEnabled = false
+    SpecialRoundEnabled = false
+    end
+
+    function ensureTimerGUI()
+    if not TimerGUI then
+    TimerGUI = createTimerGUI()
+    end
+    end
+
+    function GetRoundTitle(roundName)
+    if not roundName or roundName == "" then
+    return ""
+    end
+
+    local specialRoundsFolder = ReplicatedStorage:FindFirstChild("Info")
+    if not specialRoundsFolder then return roundName end
+
+    specialRoundsFolder = specialRoundsFolder:FindFirstChild("SpecialRounds")
+    if not specialRoundsFolder then return roundName end
+
+    local roundModule = specialRoundsFolder:FindFirstChild(roundName)
+    if not roundModule then return roundName end
+
+    local success, moduleData = pcall(function()
+    return require(roundModule)
+    end)
+
+    if success and moduleData and moduleData.Title then
+    return moduleData.Title
+    end
+
+    return roundName
+    end
+
+    function SetTime(seconds)
+    if not TimerGUI then return end
+    if type(seconds) == "number" then
+    local minutes = math.floor(seconds / 60)
+    local remainingSeconds = math.floor(seconds % 60)
+    TimerGUI.TimeDisplay.Text = string.format("%d:%02d", minutes, remainingSeconds)
+
+    if seconds <= 5 then
+    TimerGUI.TimeDisplay.TextColor3 = Color3.fromRGB(215, 100, 100)
+    TimerGUI.StatusLabel.TextColor3 = Color3.fromRGB(215, 100, 100)
+    if TimerGUI.MainTimerStroke then
+    TimerGUI.MainTimerStroke.Color = Color3.fromRGB(255, 138, 138)
+    end
+    if TimerGUI.MainTimerImage then
+    TimerGUI.MainTimerImage.ImageColor3 = Color3.fromRGB(255, 138, 138)
+    end
+    else
+    TimerGUI.TimeDisplay.TextColor3 = Color3.fromRGB(165, 194, 255)
+    TimerGUI.StatusLabel.TextColor3 = Color3.fromRGB(165, 194, 255)
+    if TimerGUI.MainTimerStroke then
+    TimerGUI.MainTimerStroke.Color = Color3.fromRGB(165, 194, 255)
+    end
+    if TimerGUI.MainTimerImage then
+    TimerGUI.MainTimerImage.ImageColor3 = Color3.fromRGB(21, 21, 21)
+    end
+    end
+    else
+    TimerGUI.TimeDisplay.Text = tostring(seconds)
+    end
+    end
+
+    function SetSpecialRound(roundName)
+    if not TimerGUI then return end
+    if roundName and roundName ~= "" then
+    CurrentSpecialRoundName = roundName
+    local roundTitle = GetRoundTitle(roundName)
+    TimerGUI.SpecialRoundLabel.Text = roundTitle
+    TimerGUI.SpecialRound.Visible = SpecialRoundEnabled
+    else
+    CurrentSpecialRoundName = ""
+    TimerGUI.SpecialRound.Visible = false
+    end
+    end
+
+    function SetStatus(text)
+    if not TimerGUI then return end
+    TimerGUI.StatusLabel.Text = text:upper()
+    end
+
+    function SetTimerVisible(visible)
+    TimerEnabled = visible
+    OriginalTimerVisible = visible
+
+    if CheckingGameTimer then
+    CheckGameTimerVisibility()
+    else
+    if TimerGUI then
+    TimerGUI.MainTimer.Visible = visible
+    end
+    end
+    end
+
+    function SetSpecialRoundVisible(visible)
+    SpecialRoundEnabled = visible
+
+    if TimerGUI and visible and CurrentSpecialRoundName ~= "" then
+    TimerGUI.SpecialRound.Visible = true
+    elseif TimerGUI then
+    TimerGUI.SpecialRound.Visible = false
+    end
+    end
+
+    function CheckGameTimerVisibility()
+    if not TimerEnabled or not TimerGUI then
+    if TimerGUI then TimerGUI.MainTimer.Visible = false end
+    return
+    end
+
+    local hud = PlayerGui:FindFirstChild("Shared")
+    if not hud then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    return
+    end
+
+    hud = hud:FindFirstChild("HUD")
+    if not hud then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    return
+    end
+
+    hud = hud:FindFirstChild("Overlay")
+    if not hud then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    return
+    end
+
+    hud = hud:FindFirstChild("Default")
+    if not hud then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    return
+    end
+
+    hud = hud:FindFirstChild("RoundOverlay")
+    if not hud then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    return
+    end
+
+    hud = hud:FindFirstChild("Round")
+    if not hud then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    return
+    end
+
+    local roundTimer = hud:FindFirstChild("RoundTimer")
+    if not roundTimer then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    return
+    end
+
+    if roundTimer.Visible then
+    TimerGUI.MainTimer.Visible = false
+    else
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    end
+    end
+
+    function StartGameTimerCheck()
+    if CheckingGameTimer then return end
+
+    CheckingGameTimer = true
+
+    spawn(function()
+    while CheckingGameTimer do
+    CheckGameTimerVisibility()
+    wait(0.1)
+    end
+    end)
+    end
+
+    function StopGameTimerCheck()
+    CheckingGameTimer = false
+    if TimerGUI then
+    TimerGUI.MainTimer.Visible = OriginalTimerVisible
+    end
+    end
+
+    function UpdateFromAttributes()
+    if not resolveServerState() then return end
+    local timerValue = ServerStateRegistryService.Registry.Time
+    local specialRoundValue = ServerStateRegistryService.Registry.SpecialRound
+    local roundStatus = ServerStateRegistryService.Registry.RoundStatus
+
+    if timerValue and timerValue ~= -1 then
+    SetTime(timerValue)
+    end
+
+    if roundStatus == 2 then
+    SetStatus(scriptText("Ronda activa", "Round Active"))
+    elseif roundStatus == 1 or 0 then
+    SetStatus(scriptText("Intermedio", "Intermission"))
+    else
+    SetStatus("nil")
+    end
+
+    if specialRoundValue and specialRoundValue ~= false then
+    SetSpecialRound(tostring(specialRoundValue))
+    else
+    SetSpecialRound("")
+    end
+    end
+
+    function StartAttributeMonitor()
+    StopAttributeMonitor()
+    if not resolveServerState() then
+    warn("[Timer] ServerStateRegistryService no disponible")
+    return
+    end
+
+    local lastTimer = ServerStateRegistryService.Registry.Time
+    local lastRoundStatus = ServerStateRegistryService.Registry.RoundStatus
+    local lastSpecialRound = ServerStateRegistryService.Registry.SpecialRound
+
+    _attributeConnection = RunService.Heartbeat:Connect(function()
+    local currentTimer = ServerStateRegistryService.Registry.Time
+    local currentRoundStatus = ServerStateRegistryService.Registry.RoundStatus
+    local currentSpecialRound = ServerStateRegistryService.Registry.SpecialRound
+
+    if currentTimer ~= lastTimer or currentRoundStatus ~= lastRoundStatus or currentSpecialRound ~= lastSpecialRound then
+    lastTimer = currentTimer
+    lastRoundStatus = currentRoundStatus
+    lastSpecialRound = currentSpecialRound
+    UpdateFromAttributes()
+    end
+    end)
+
+    UpdateFromAttributes()
+    end
+
+    function StopAttributeMonitor()
+    if _attributeConnection then
+    _attributeConnection:Disconnect()
+    _attributeConnection = nil
+    end
+    if _attributeConnection2 then
+    _attributeConnection2:Disconnect()
+    _attributeConnection2 = nil
+    end
+    if _attributeConnection3 then
+    _attributeConnection3:Disconnect()
+    _attributeConnection3 = nil
+    end
+    end
+
+    function handleTimerToggles()
+    local timerOn = TimerEnabled
+    local specialOn = SpecialRoundEnabled
+
+    if not timerOn and not specialOn then
+    destroyTimerGUI()
+    else
+    ensureTimerGUI()
+    if timerOn then
+    SetTimerVisible(true)
+    StartAttributeMonitor()
+    StartGameTimerCheck()
+    end
+    if specialOn then
+    SetSpecialRoundVisible(true)
+    end
+    end
+    end
+
+    YYPlace(TabExtra, 3.30)
+    TabExtra:CreateFloatingToggle("Temporizador", "Timer", false, function(state)
+        TimerEnabled = state
+        handleTimerToggles()
+    end)
+
+    TabExtra:CreateFloatingToggle("Ronda especial", "Special Round", false, function(state)
+        SpecialRoundEnabled = state
+        handleTimerToggles()
+    end)
+end
+
+-- ===== VER STATS (v46): tarjeta nueva =====
+-- Datos (verificados en el código de Evade): ClientHooks useCurrency (Tokens/Points), useProgression (Level, XP,
+-- RequiredXP(level), Progress), useEvent (tickets), useCounters (Survivals/Streak, mismas claves que usa
+-- "Modificar stats"). En vivo, del personaje propio de CharacterService: State.State, DataRegistry "Speed",
+-- "Carrying", "EquippedName" (nombre del objeto en mano, lo escribe ToolProfile:Equip). Bots = AI == true.
+-- La sesión cuenta desde que prendés la tarjeta.
+function setupStatsCard()
+    local TweenService = game:GetService("TweenService")
+    local hooks = {}
+    local Card = nil
+    local observers = {}
+    local session = nil
+
+    local function fmt(n)
+        n = math.floor(tonumber(n) or 0)
+        local s = tostring(math.abs(n))
+        local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+        if out:sub(1, 1) == "," then out = out:sub(2) end
+        return (n < 0 and "-" or "") .. out
+    end
+    local function short(n)
+        n = tonumber(n) or 0
+        if math.abs(n) >= 1e6 then return string.format("%.1fM", n / 1e6) end
+        if math.abs(n) >= 1e4 then return string.format("%.1fK", n / 1e3) end
+        return fmt(n)
+    end
+    local function call(hook, fn, ...)
+        local h = hooks[hook]
+        if not h or type(h[fn]) ~= "function" then return nil end
+        local ok, v = pcall(h[fn], ...)
+        return ok and v or nil
+    end
+    local function currency(name)
+        local v = call("useCurrency", "Balance", name)
+        if v == nil then
+            local all = call("useCurrency", "All")
+            v = type(all) == "table" and all[name] or nil
+        end
+        return tonumber(v) or 0
+    end
+    local function counter(name)
+        local v = call("useCounters", "Get", name)
+        if (v == nil or v == 0) then
+            local all = call("useCurrency", "All") -- respaldo: la versión vieja lo leía de acá
+            if type(all) == "table" and all[name] then v = all[name] end
+        end
+        return tonumber(v) or 0
+    end
+    local function localChar()
+        local cs = FindCharService and FindCharService()
+        if not cs then return nil, {} end
+        local ok, chars = pcall(function() return cs:GetCharacters() end)
+        if not ok or type(chars) ~= "table" then return nil, {} end
+        local mine, bots = nil, {}
+        for i = 1, #chars do
+            local v = chars[i]
+            if type(v) == "table" and v.Done and v.PrimaryPart then
+                if v.Local then mine = v elseif v.AI == true then bots[#bots + 1] = v end
+            end
+        end
+        return mine, bots
+    end
+    local function pretty(name)
+        name = tostring(name or "")
+        if name == "" or name == "Weaponless" then return scriptText("Nada", "Nothing") end
+        return (name:gsub("(%l)(%u)", "%1 %2"))
+    end
+
+    local function destroyCard()
+        for _, d in ipairs(observers) do pcall(d) end
+        observers = {}
+        if Card then pcall(function() Card.Gui:Destroy() end) end
+        Card = nil
+    end
+
+    local function buildCard()
+        -- la tarjeta la da la librería (YinYang.Kit.Window); acá solo se dice qué mostrar
+        local K = YYKit()
+        if not (K and K.Window) then warn("[Ver stats] La librería UI no tiene el kit de ventanas (actualizala)") return end
+        local W = K.Window({ Name = "PlayerStats", DisplayOrder = 333, Width = 286, Position = UDim2.fromOffset(16, 110), Avatar = LocalPlayer.UserId,
+            Title = LocalPlayer.DisplayName, Subtitle = "@" .. LocalPlayer.Name, Badge = true, Minimize = true, Close = false, Gap = 10 })
+        W:SetBadge(scriptText("NV ", "LV ") .. "1")
+        -- barra de XP (queda visible al minimizar)
+        local xp = W:Pinned():Progress()
+        xp:Set(0, "XP 0 / 0", "0%")
+        -- monedas y contadores (3 columnas)
+        W:Section(scriptText("CUENTA", "ACCOUNT"))
+        local tiles = W:Tiles({
+            { Key = "Tokens", Label = scriptText("Tokens", "Tokens"), Icon = "rbxassetid://7149239101", Color = Color3.fromRGB(163, 255, 87) },
+            { Key = "Points", Label = scriptText("Puntos", "Points"), Icon = "rbxassetid://4648327306", Color = Color3.fromRGB(255, 255, 255) },
+            { Key = "Tickets", Label = scriptText("Tickets", "Tickets"), Icon = "rbxassetid://14478137255", Color = Color3.fromRGB(255, 121, 121) },
+            { Key = "Survivals", Label = scriptText("Victorias", "Wins"), Icon = "rbxassetid://88681516628510", Color = Color3.fromRGB(255, 188, 110) },
+            { Key = "Streak", Label = scriptText("Racha", "Streak"), Icon = "rbxassetid://13518130183", Color = Color3.fromRGB(255, 217, 78) },
+            { Key = "ToLevel", Label = scriptText("Para subir", "To level up"), Icon = "rbxassetid://4648327306" },
+        })
+        local tileMap = {}
+        for key, it in pairs(tiles.Items) do tileMap[key] = { value = it.Value, pop = it.Pop, last = nil } end
+        -- ahora: estado, velocidad, objeto, bot
+        W:Section(scriptText("AHORA", "NOW"))
+        local now = W:Box()
+        local stateChip, stateStroke, speedText = now:ChipValue()
+        local speedFill = now:Bar()
+        local itemText = now:Row(scriptText("Objeto en mano", "Holding"))
+        local botText = now:Row(scriptText("Bot más cerca", "Nearest bot"))
+        -- sesión
+        W:Section(scriptText("ESTA SESIÓN", "THIS SESSION"))
+        local ses = W:Box({ Gap = 4 })
+        local sesTime = ses:Row(scriptText("Tiempo", "Time"), { Split = 0.4 })
+        local sesXP = ses:Row(scriptText("XP ganada", "XP earned"), { Split = 0.4 })
+        local sesTokens = ses:Row(scriptText("Tokens", "Tokens"), { Split = 0.4 })
+        local sesPoints = ses:Row(scriptText("Puntos", "Points"), { Split = 0.4 })
+        local sesWins = ses:Row(scriptText("Victorias", "Wins"), { Split = 0.4 })
+
+        Card = {
+            Gui = W.Gui, Level = W.BadgeChip, XPLeft = xp.Left, XPRight = xp.Right, Fill = xp.Fill, Tiles = tileMap,
+            StateChip = stateChip, StateStroke = stateStroke, Speed = speedText, SpeedFill = speedFill, Item = itemText, Bot = botText,

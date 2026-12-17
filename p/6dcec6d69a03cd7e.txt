@@ -1,0 +1,650 @@
+
+    	if not at(2.6) then return finish() end
+    	-- las mitades cruzan: blanca desde la izquierda, negra desde la derecha
+    	tween(halfW, 0.25, { Position = UDim2.fromScale(0.5, 0.5) }, Enum.EasingStyle.Quint)
+    	tween(halfB, 0.25, { Position = UDim2.fromScale(0.5, 0.5) }, Enum.EasingStyle.Quint)
+    	punch(0.2, 0.35); shake(14, 0.25)
+
+    	if not at(3.0) then return finish() end
+    	-- se cruzan del todo y salen
+    	tween(halfW, 0.3, { Position = UDim2.fromScale(1.5, 0.5) }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+    	tween(halfB, 0.3, { Position = UDim2.fromScale(-0.5, 0.5) }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+    	glitch(0.25); streaks(6, true); doFlash(0.45, 0.15)
+
+    	if not at(3.35) then return finish() end
+    	punch(0.14); ring(3, 0.5, 0.9, 2.2)
+
+    	-- 3.7 – 5.0  TÍTULO: suena la voz y caen las letras
+    	if not at(3.7) then return finish() end
+    	playVoice()
+    	tween(logoHolder, 0.5, { Position = UDim2.fromScale(0.5, 0.38) }, Enum.EasingStyle.Quint)
+    	for i, L in ipairs(letters) do
+    		if WORD[i] ~= " " then
+    			tween(L.label, 0.16, { TextTransparency = 0 })
+    			tween(L.stroke, 0.16, { Transparency = 0.2 })
+    			tween(L.scale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+    			if i == 3 or i == #letters then shake(12, 0.2) end
+    			if not at(os.clock() - T0 + 0.07) then return finish() end
+    		end
+    	end
+    	doFlash(0.5, 0.2)
+    	ring(4, 0.6, 0.9, 2.6)
+    	tween(underline, 0.5, { Size = UDim2.new(0.44, 0, 0, 2) })
+    	-- subtítulo tipo máquina de escribir
+    	local SUB = "S  C  R  I  P  T"
+    	for n = 1, #SUB do
+    		sub.Text = string.sub(SUB, 1, n)
+    		if not at(os.clock() - T0 + 0.025) then return finish() end
+    	end
+
+    	-- 5.0  GIRO del logo + zoom lento de la escena
+    	if not at(5.0) then return finish() end
+    	tween(logo, 0.6, { Rotation = 360 }, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut)
+    	tween(stageScale, 1.4, { Scale = 1.07 }, Enum.EasingStyle.Sine)
+    	glitch(0.15)
+
+    	-- 5.7  PULSO FINAL
+    	if not at(5.7) then return finish() end
+    	logo.Rotation = 0
+    	punch(0.25, 0.4)
+    	ring(6, 0.8, 0.9, 3.2)
+    	ring(2, 1, 1, 3.8)
+    	streaks(10, false)
+    	shake(20, 0.4)
+    	doFlash(0.85, 0.35)
+
+    	-- 6.6  SALIDA con zoom
+    	if not at(6.6) then return finish() end
+    	tween(stageScale, 0.4, { Scale = 1.3 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+    	finish()
+    end)
+
+    -- espera a que la intro termine antes de seguir cargando (máximo 10 s)
+    local waitStart = os.clock()
+    while gui.Parent and os.clock() - waitStart < 10 do
+        task.wait(0.1)
+    end
+end
+
+local ENABLE_KEY_SYSTEM_UI = true
+-- v83 (pedido de Nick): estos usuarios no ven la ventana de key ni tienen que verificar (solo ellos)
+do
+    local SIN_KEY = { ["vx6x7x"] = true, ["sephtis_morana"] = true, ["mousoza"] = true }
+    local nombre = ""
+    pcall(function() nombre = string.lower(game:GetService("Players").LocalPlayer.Name) end)
+    if SIN_KEY[nombre] then ENABLE_KEY_SYSTEM_UI = false end
+end
+
+-- Sistema key DESACTIVADO (no se borró nada): no se abre la ventana de key ni se pide validar. Para volver a
+-- activarlo, sacar el "false and" de la línea de abajo. La intro y la ventana de Discord (más abajo) siguen igual.
+if ENABLE_KEY_SYSTEM_UI and not createKeySystemUI() then
+    warn("YIN YANG KEY: closed without a valid key")
+    return
+end
+
+-- v76 (pedido de Nick): despues de verificar la key, mini ventana de Yin Yang & Hydra para unirse al Discord (si quieren).
+-- Blanco y negro, sin emojis, traducida segun el idioma de la cuenta. No frena la carga del script (va en task.spawn).
+do
+	local TweenService = game:GetService("TweenService")
+	task.spawn(function()
+		local DISCORD = "https://discord.gg/CKe6ZVsy2"
+
+		-- textos segun el idioma de la cuenta (LocaleId de Roblox); si no esta en la lista, ingles
+		local IDIOMAS = {
+			es = {aviso = "COMUNIDAD", sub = "Unite a nuestro <b>Discord</b>: novedades, <b>actualizaciones</b> y soporte", boton = "Discord", copiado = "¡Link copiado!"},
+			en = {aviso = "COMMUNITY", sub = "Join our <b>Discord</b>: news, <b>updates</b> and support", boton = "Discord", copiado = "Link copied!"},
+			pt = {aviso = "COMUNIDADE", sub = "Entre no nosso <b>Discord</b>: novidades, <b>atualizações</b> e suporte", boton = "Discord", copiado = "Link copiado!"},
+			fr = {aviso = "COMMUNAUTÉ", sub = "Rejoins notre <b>Discord</b> : nouveautés, <b>mises à jour</b> et support", boton = "Discord", copiado = "Lien copié !"},
+			de = {aviso = "COMMUNITY", sub = "Tritt unserem <b>Discord</b> bei: News, <b>Updates</b> und Support", boton = "Discord", copiado = "Link kopiert!"},
+			it = {aviso = "COMMUNITY", sub = "Unisciti al nostro <b>Discord</b>: novità, <b>aggiornamenti</b> e supporto", boton = "Discord", copiado = "Link copiato!"},
+			ru = {aviso = "СООБЩЕСТВО", sub = "Присоединяйся к нашему <b>Discord</b>: новости, <b>обновления</b> и поддержка", boton = "Discord", copiado = "Ссылка скопирована!"},
+			tr = {aviso = "TOPLULUK", sub = "<b>Discord</b>'umuza katıl: haberler, <b>güncellemeler</b> ve destek", boton = "Discord", copiado = "Bağlantı kopyalandı!"},
+			id = {aviso = "KOMUNITAS", sub = "Gabung <b>Discord</b> kami: berita, <b>pembaruan</b>, dan bantuan", boton = "Discord", copiado = "Tautan disalin!"},
+			vi = {aviso = "CỘNG ĐỒNG", sub = "Tham gia <b>Discord</b> của chúng tôi: tin tức, <b>cập nhật</b> và hỗ trợ", boton = "Discord", copiado = "Đã sao chép link!"},
+			ar = {aviso = "المجتمع", sub = "انضم إلى <b>Discord</b> الخاص بنا: أخبار و<b>تحديثات</b> ودعم", boton = "Discord", copiado = "تم نسخ الرابط!"},
+			ja = {aviso = "コミュニティ", sub = "<b>Discord</b>に参加しよう：お知らせ・<b>アップデート</b>・サポート", boton = "Discord", copiado = "リンクをコピーしました！"},
+			ko = {aviso = "커뮤니티", sub = "<b>Discord</b>에 참여하세요: 소식, <b>업데이트</b>, 지원", boton = "Discord", copiado = "링크가 복사되었습니다!"},
+			zh = {aviso = "社区", sub = "加入我们的 <b>Discord</b>：新闻、<b>更新</b>与支持", boton = "Discord", copiado = "链接已复制！"},
+		}
+		local locale = ""
+		pcall(function() locale = game:GetService("LocalizationService").RobloxLocaleId end)
+		if locale == "" then pcall(function() locale = LocalPlayer.LocaleId end) end
+		local L = IDIOMAS[string.lower(string.sub(locale or "", 1, 2))] or IDIOMAS.en
+
+		local function N(clase, props, padre)
+			local o = Instance.new(clase)
+			for k, v in pairs(props) do o[k] = v end
+			if padre then o.Parent = padre end
+			return o
+		end
+		local function tw(o, t, props, estilo, dir)
+			local x = TweenService:Create(o, TweenInfo.new(t, estilo or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props)
+			x:Play()
+			return x
+		end
+
+		-- contenedor (executor: gethui / CoreGui; si no, PlayerGui)
+		local padre
+		pcall(function() if gethui then padre = gethui() end end)
+		if not padre then pcall(function() padre = game:GetService("CoreGui") end) end
+		if not padre then padre = LocalPlayer:WaitForChild("PlayerGui") end
+		local vieja = padre:FindFirstChild("YinHydraDiscord")
+		if vieja then vieja:Destroy() end
+
+		local gui = N("ScreenGui", {Name = "YinHydraDiscord", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999})
+		pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
+		gui.Parent = padre
+
+		local fondo = N("Frame", {Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0}, gui)
+
+		-- v3 (pedido de Nick): solo blanco y negro, sin emojis, sin lineas en los bordes
+		local BLANCO = Color3.new(1, 1, 1)
+		local NEGRO = Color3.fromRGB(10, 10, 10)
+		local GRIS = Color3.fromRGB(150, 150, 150)
+
+		-- tarjeta
+		local tarjeta = N("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.56), Size = UDim2.fromScale(0.5, 0.5),
+			BackgroundColor3 = NEGRO, BackgroundTransparency = 1, BorderSizePixel = 0}, fondo)
+		N("UIAspectRatioConstraint", {AspectRatio = 1.55}, tarjeta)
+		N("UISizeConstraint", {MinSize = Vector2.new(300, 190), MaxSize = Vector2.new(560, 360)}, tarjeta)
+		N("UICorner", {CornerRadius = UDim.new(0, 18)}, tarjeta)
+		N("UIGradient", {Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(28, 28, 28), Color3.fromRGB(8, 8, 8))}, tarjeta)
+
+		local caja = N("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2}, tarjeta)
+		N("UIPadding", {PaddingTop = UDim.new(0.08, 0), PaddingBottom = UDim.new(0.08, 0), PaddingLeft = UDim.new(0.07, 0), PaddingRight = UDim.new(0.07, 0)}, caja)
+		N("UIListLayout", {HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0.045, 0), SortOrder = Enum.SortOrder.LayoutOrder}, caja)
+
+		local textos = {}
+		local function texto(orden, t, alto, fuente, color)
+			local l = N("TextLabel", {LayoutOrder = orden, Size = UDim2.fromScale(1, alto), BackgroundTransparency = 1, Text = t, TextScaled = true,
+				Font = fuente, TextColor3 = color or Color3.new(1, 1, 1), TextTransparency = 1, RichText = true, ZIndex = 2}, caja)
+			N("UITextSizeConstraint", {MaxTextSize = 44}, l)
+			textos[#textos + 1] = l
+			return l
+		end
+
+		local chip = texto(1, L.aviso, 0.1, Enum.Font.GothamBold, GRIS)
+		local titulo = texto(2, "Yin Yang &amp; Hydra", 0.22, Enum.Font.GothamBlack)
+		local tituloGrad = N("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, BLANCO), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(175, 175, 175)), ColorSequenceKeypoint.new(1, BLANCO)})}, titulo)
+		local sub = texto(3, L.sub, 0.13, Enum.Font.GothamMedium, Color3.fromRGB(220, 220, 220))
+		local linea = N("Frame", {LayoutOrder = 4, Size = UDim2.new(0.55, 0, 0, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 2}, caja)
+		N("UIGradient", {Color = ColorSequence.new(BLANCO, BLANCO), Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1)})}, linea)
+
+		-- boton del discord
+		local boton = N("TextButton", {LayoutOrder = 5, Size = UDim2.fromScale(0.68, 0.2), BackgroundColor3 = BLANCO, BackgroundTransparency = 1, AutoButtonColor = false,
+			Text = "", ZIndex = 2}, caja)
+		N("UICorner", {CornerRadius = UDim.new(1, 0)}, boton)
+		local botonTxt = N("TextLabel", {Size = UDim2.fromScale(0.86, 0.62), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1,
+			Text = L.boton, TextScaled = true, Font = Enum.Font.GothamBlack, TextColor3 = NEGRO, TextTransparency = 1, ZIndex = 3}, boton)
+		local link = texto(6, (DISCORD:gsub("https://", "")), 0.08, Enum.Font.Gotham, GRIS)
+
+		-- cerrar
+		local cerrar = N("TextButton", {AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(30, 30), BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BackgroundTransparency = 1, Text = "X", TextColor3 = Color3.new(1, 1, 1), TextTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 16, ZIndex = 3, AutoButtonColor = false}, tarjeta)
+		N("UICorner", {CornerRadius = UDim.new(1, 0)}, cerrar)
+
+		-- entrada
+		tw(fondo, 0.4, {BackgroundTransparency = 0.45})
+		tw(tarjeta, 0.6, {Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 0}, Enum.EasingStyle.Back)
+		task.delay(0.15, function()
+			for i, l in ipairs(textos) do
+				task.delay((i - 1) * 0.08, function() tw(l, 0.45, {TextTransparency = 0}) end)
+			end
+			tw(linea, 0.5, {BackgroundTransparency = 0})
+			tw(boton, 0.5, {BackgroundTransparency = 0})
+			tw(botonTxt, 0.5, {TextTransparency = 0})
+			tw(cerrar, 0.5, {BackgroundTransparency = 0.9, TextTransparency = 0.2})
+		end)
+
+		-- animacion continua: brillo que recorre el titulo
+		local vivo = true
+		local con = RunService.RenderStepped:Connect(function()
+			local t = os.clock()
+			tituloGrad.Offset = Vector2.new(math.sin(t * 1.5) * 0.4, 0)
+		end)
+
+		-- hover / click
+		boton.MouseEnter:Connect(function() tw(boton, 0.2, {Size = UDim2.fromScale(0.72, 0.21)}) end)
+		boton.MouseLeave:Connect(function() tw(boton, 0.2, {Size = UDim2.fromScale(0.68, 0.2)}) end)
+		cerrar.MouseEnter:Connect(function() tw(cerrar, 0.15, {BackgroundTransparency = 0.75}) end)
+		cerrar.MouseLeave:Connect(function() tw(cerrar, 0.15, {BackgroundTransparency = 0.9}) end)
+
+		local copiando = false
+		boton.Activated:Connect(function()
+			if copiando then return end
+			copiando = true
+			local ok = pcall(function() setclipboard(DISCORD) end)
+			if not ok then ok = pcall(function() toclipboard(DISCORD) end) end
+			botonTxt.Text = ok and L.copiado or DISCORD
+			tw(boton, 0.15, {BackgroundColor3 = Color3.fromRGB(200, 200, 200)})
+			task.wait(1.8)
+			botonTxt.Text = L.boton
+			tw(boton, 0.25, {BackgroundColor3 = BLANCO})
+			copiando = false
+		end)
+
+		cerrar.Activated:Connect(function()
+			if not vivo then return end
+			vivo = false
+			tw(fondo, 0.35, {BackgroundTransparency = 1})
+			tw(tarjeta, 0.35, {Position = UDim2.fromScale(0.5, 0.56), BackgroundTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+			for _, l in ipairs(textos) do tw(l, 0.25, {TextTransparency = 1}) end
+			tw(linea, 0.25, {BackgroundTransparency = 1})
+			tw(boton, 0.25, {BackgroundTransparency = 1})
+			tw(botonTxt, 0.25, {TextTransparency = 1})
+			tw(cerrar, 0.25, {BackgroundTransparency = 1, TextTransparency = 1})
+			task.wait(0.4)
+			con:Disconnect()
+			gui:Destroy()
+		end)
+	end)
+end
+
+-- v61: ventana "Probá nuestro juego" desactivada (no se borró). Para volver a mostrarla, sacar el "false and".
+if false and ENABLE_KEY_SYSTEM_UI then
+    showSocialPromoUI()
+end
+
+do
+    local _destroyed = false
+
+    local function _selfDestruct(reason)
+        if _destroyed then return end
+        _destroyed = true
+        pcall(function()
+            local targets = {"SAEKeySystem", "YinYangUI", "YinYangMain"}
+            for _, guiParent in ipairs({
+                game:GetService("CoreGui"),
+                LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui"),
+            }) do
+                if guiParent then
+                    for _, name in ipairs(targets) do
+                        local g = guiParent:FindFirstChild(name)
+                        if g then g:Destroy() end
+                    end
+                    for _, child in ipairs(guiParent:GetChildren()) do
+                        if child:IsA("ScreenGui") then
+                            pcall(function() child:Destroy() end)
+                        end
+                    end
+                end
+            end
+        end)
+        pcall(function()
+            if type(isfile) == "function" and type(delfile) == "function" then
+                if isfile(KEY_CACHE_FILE) then
+                    delfile(KEY_CACHE_FILE)
+                end
+            end
+        end)
+        error("__YY_PROTECTED__" .. (reason or ""), 0)
+    end
+
+    pcall(function()
+        local _db = debug
+        if type(_db) == "table" then
+            local _dangerousFns = {
+                "getinfo", "getupvalue", "setupvalue", "getlocal",
+                "setlocal", "getmetatable", "setmetatable",
+                "traceback", "sethook", "getfenv", "setfenv"
+            }
+            for _, fnName in ipairs(_dangerousFns) do
+                local original = _db[fnName]
+                if type(original) == "function" then
+                    _db[fnName] = function(...)
+                        local args = {...}
+                        local _isDangerousCall = (
+                            fnName == "getinfo" or fnName == "getupvalue" or fnName == "setupvalue"
+                            or fnName == "getmetatable" or fnName == "setmetatable"
+                            or fnName == "getfenv" or fnName == "setfenv"
+                            or fnName == "getlocal" or fnName == "setlocal"
+                            or fnName == "sethook"
+                        )
+                        if _isDangerousCall then
+                            _selfDestruct("debug_api_intercepted:" .. fnName)
+                        end
+                        return original(...)
+                    end
+                end
+            end
+        end
+    end)
+
+    pcall(function()
+        if type(decompile) == "function" then
+            local _origDecompile = decompile
+            getgenv().decompile = function(obj, ...)
+                if obj and (obj:IsA("LocalScript") or obj:IsA("ModuleScript") or obj:IsA("Script")) then
+                    _selfDestruct("decompile_attempt")
+                end
+                return _origDecompile(obj, ...)
+            end
+        end
+    end)
+
+    pcall(function()
+        local _dumpFunctions = {"getscriptbytecode", "dumpstring", "getscripthash"}
+        local _genv = type(getgenv) == "function" and getgenv() or _G
+        for _, fnName in ipairs(_dumpFunctions) do
+            if type(_genv[fnName]) == "function" then
+                local _orig = _genv[fnName]
+                _genv[fnName] = function(...)
+                    _selfDestruct("bytecode_dump_intercepted:" .. fnName)
+                    return _orig(...)
+                end
+            end
+        end
+    end)
+
+    local _envSnapshot = {}
+    pcall(function()
+        if type(getgenv) == "function" then
+            local _genv = getgenv()
+            for k, _ in pairs(_genv) do
+                _envSnapshot[k] = true
+            end
+        end
+    end)
+
+    pcall(function()
+        local _isStudio = RunService:IsStudio()
+        if _isStudio then
+            if not LocalPlayer then
+                _selfDestruct("studio_no_player")
+            end
+        end
+    end)
+
+    task.spawn(function()
+        local _checkInterval = 3
+        local _iteraciones = 0
+        while not _destroyed do
+            _iteraciones = _iteraciones + 1
+            task.wait(_checkInterval)
+            if _destroyed then break end
+
+            pcall(function()
+                if type(decompile) == "function" then
+                    local _src = tostring(decompile)
+                    if _src:find("native") or _src:find("C function") then
+                        _selfDestruct("decompile_restored_native")
+                    end
+                end
+            end)
+
+            pcall(function()
+                if type(getgenv) == "function" then
+                    local _genv = getgenv()
+                    local _dumpSignals = {
+                        "getscriptbytecode", "dumpstring", "getscripthash",
+                        "readbytecode", "getfuncinfo", "getprotolist"
+                    }
+                    for _, fnName in ipairs(_dumpSignals) do
+                        if type(_genv[fnName]) == "function" and not _envSnapshot[fnName] then
+                            _selfDestruct("injected_dump_fn:" .. fnName)
+                        end
+                    end
+                end
+            end)
+        end
+    end)
+end
+
+print("\nSERVICES: Initialized successfully")
+
+local Config = {
+    EnableSpeedMultiplier = false,
+    SpeedMultiplierValue = 1,
+    
+    TeleportMovementSpeed = 5,
+    EnableTeleportWalk = false,
+    JumpHeight = 50,
+    EnableEnhancedJump = false,
+    EnableInfiniteSlide = false,
+    InfiniteSlideBoost = 8,
+    AutoJump = false,
+    AutoJumpSpeed = 1.5,
+    AutoCrouch = false,
+    AutoCrouchSpeed = 1.5,
+    AutoCrouchNoPause = false,
+    EnableJumpAcceleration = false,
+    JumpAccelerationSpeed = 42,
+    
+    EnableGravityMod = false,
+    GravityScale = 0.5,
+    
+    EnableFrontalJump = false,
+
+    EnableRampMultiplier = false,
+    
+    EnableBackJump = false,
+    BackJumpSpeed = 42,
+    
+    EnableFullBright = false,
+    EnableAutoTicket = false,
+    AutoTicketSpeed = 100, -- fix9: % de la velocidad original del Auto ticket (100 = igual que antes)
+    AutoTicketInstant = false, -- fix9: true = se teletransporta directo al ticket, sin deslizarse
+    EnableAfkMap     = false,
+    EnableGagMap     = false,
+    EnableAntiAfk    = false,
+    EnableWhistleESP = false,
+    
+    EnableReviveAura = false,
+    EnableAutoSave   = false,
+    EnableEspDown    = false,
+    EnableAutoCarry = false,
+    CarryRange    = 30,
+    CarryInterval = 0.2,
+    EnableAutoForceSpawn = false,
+    EnableAntiBot = false,
+    AntiBotDistance = 10,
+    AntiBotCooldown = 0.15,
+
+    EnableEmoteSpeed = false,
+    EmoteSpeedMultiplier = 1.5,
+
+    EnableLayerJumps = false,
+    LayerJumpsCount = 2,
+
+    EnableImpulseJump = false,
+    ImpulseJumpSpeed = 42,
+
+    EnableAutoTrimp = false,
+    AutoTrimpMultiplier = 2.5,
+    AutoTrimpFallSpeed = 0.5,
+    EnableTrimpTeleport = false,
+
+    EnableFigure8  = false,
+    Figure8Speed   = 1.5,
+    Figure8Radius  = 8,
+    EnableLissajous  = false,
+    LissajousSpeed   = 1.5,
+    LissajousRadius  = 8,
+    EnableSpiro      = false,
+    SpiroSpeed       = 0.8,
+    SpiroRadius      = 12,
+    SpiroRatio       = 0.35,
+
+    EnableRemoveWalls = false,
+
+    SpyderSpeed    = 28,
+    SpyderHover    = 2.75,
+    SpyderRotAlpha = 0.35,
+}
+
+local camera = Workspace.CurrentCamera
+getgenv().FrontalJumpSpeed = 42
+-- v100 (beluga2024: "el Front Jump salta muy poco, no llego de una reja a otra"): altura propia del salto frontal.
+-- 0 = como siempre (la altura normal del juego); más = sube con esa fuerza en los saltos comunes del Front Jump.
+getgenv().FrontalJumpHeight = 0
+getgenv().RampMultiplier = 1.55
+getgenv().RampMultiplierValue = 1.55
+local maxExtraSpeed = 80
+local currentSpeed = getgenv().FrontalJumpSpeed
+local airAccumulator = 0
+local lastTick = tick()
+local wasAir = false
+local activeBV = nil
+local lastJumpTime = tick()
+local jumpInterval = 0.65
+local autoJumpNextTime = 0
+local autoCrouchNextTime = 0
+local rampLocked = false
+
+getgenv().BackJumpSpeed = 42
+getgenv().BackRampMultiplier = 0
+local backCurrentSpeed = getgenv().BackJumpSpeed
+local backAirAccumulator = 0
+local backLastTick = tick()
+local backWasAir = false
+local backActiveBV = nil
+local backLastJumpTime = tick()
+local backJumpInterval = 0.65
+local backRampLocked = false
+
+local _rpFrontal = RaycastParams.new()
+_rpFrontal.FilterType = Enum.RaycastFilterType.Blacklist
+local _rpBack = RaycastParams.new()
+_rpBack.FilterType = Enum.RaycastFilterType.Blacklist
+local _rpRamp = RaycastParams.new()
+_rpRamp.FilterType = Enum.RaycastFilterType.Blacklist
+local _rpAntiBot = RaycastParams.new()
+_rpAntiBot.FilterType = Enum.RaycastFilterType.Blacklist
+
+local Lighting = game:GetService("Lighting")
+
+local fullBrightState = {
+    Enabled = false,
+    Connection = nil,
+    Original = nil,
+}
+
+local fullBrightHooks = {
+    SaveSettings = nil,
+}
+
+function captureFullBrightState()
+    if fullBrightState.Original then
+        return
+    end
+
+    local ok, snapshot = pcall(function()
+        return {
+            Brightness = Lighting.Brightness,
+            Ambient = Lighting.Ambient,
+            OutdoorAmbient = Lighting.OutdoorAmbient,
+            ColorShift_Bottom = Lighting.ColorShift_Bottom,
+            ColorShift_Top = Lighting.ColorShift_Top,
+            GlobalShadows = Lighting.GlobalShadows,
+            ClockTime = Lighting.ClockTime,
+            ExposureCompensation = Lighting.ExposureCompensation,
+            FogColor = Lighting.FogColor,
+            FogEnd = Lighting.FogEnd,
+            FogStart = Lighting.FogStart,
+            EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+            EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+        }
+    end)
+
+    if ok and snapshot then
+        fullBrightState.Original = snapshot
+    end
+end
+
+function disconnectFullBrightConnection()
+    if fullBrightState.Connection then
+        pcall(function()
+            fullBrightState.Connection:Disconnect()
+        end)
+        fullBrightState.Connection = nil
+    end
+end
+
+function restoreFullBrightState()
+    local original = fullBrightState.Original
+    if not original then
+        return
+    end
+
+    pcall(function()
+        Lighting.Brightness = original.Brightness
+        Lighting.Ambient = original.Ambient
+        Lighting.OutdoorAmbient = original.OutdoorAmbient
+        Lighting.ColorShift_Bottom = original.ColorShift_Bottom
+        Lighting.ColorShift_Top = original.ColorShift_Top
+        Lighting.GlobalShadows = original.GlobalShadows
+        Lighting.ClockTime = original.ClockTime
+        Lighting.ExposureCompensation = original.ExposureCompensation
+        Lighting.FogColor = original.FogColor
+        Lighting.FogEnd = original.FogEnd
+        Lighting.FogStart = original.FogStart
+        Lighting.EnvironmentDiffuseScale = original.EnvironmentDiffuseScale
+        Lighting.EnvironmentSpecularScale = original.EnvironmentSpecularScale
+    end)
+end
+
+function applyFullBright()
+    pcall(function()
+        if Lighting.GlobalShadows ~= false then
+            Lighting.GlobalShadows = false
+        end
+
+        if Lighting.Brightness ~= 1 then
+            Lighting.Brightness = 1
+        end
+
+        local white = Color3.new(1, 1, 1)
+        if Lighting.Ambient ~= white then
+            Lighting.Ambient = white
+        end
+        if Lighting.OutdoorAmbient ~= white then
+            Lighting.OutdoorAmbient = white
+        end
+        if Lighting.ColorShift_Bottom ~= white then
+            Lighting.ColorShift_Bottom = white
+        end
+        if Lighting.ColorShift_Top ~= white then
+            Lighting.ColorShift_Top = white
+        end
+
+        if Lighting.ClockTime ~= 12 then
+            Lighting.ClockTime = 12
+        end
+
+        if Lighting.ExposureCompensation ~= 0 then
+            Lighting.ExposureCompensation = 0
+        end
+
+        if Lighting.FogColor ~= white then
+            Lighting.FogColor = white
+        end
+
+        if Lighting.FogEnd ~= 1e10 then
+            Lighting.FogEnd = 1e10
+        end
+
+        if Lighting.FogStart ~= 0 then
+            Lighting.FogStart = 0
+        end
+
+        if Lighting.EnvironmentDiffuseScale ~= 1 then
+            Lighting.EnvironmentDiffuseScale = 1
+        end
+
+        if Lighting.EnvironmentSpecularScale ~= 1 then
+            Lighting.EnvironmentSpecularScale = 1
+        end
+    end)
+end
+
+function setFullBrightEnabled(state)
+    local enabled = state and true or false
+
+    fullBrightState.Enabled = enabled
+    Config.EnableFullBright = enabled
+
+    if enabled then
+        captureFullBrightState()
+        applyFullBright()
+
+        if not fullBrightState.Connection then

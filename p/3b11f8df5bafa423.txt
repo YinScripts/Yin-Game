@@ -1,0 +1,632 @@
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 0, 64),
+            ZIndex = 4,
+        }, card)
+        K.corner(band, 16)
+        K.new("UIGradient", {
+            Rotation = 35,
+            Color = ColorSequence.new(data.color, data.color2),
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0.55),
+                NumberSequenceKeypoint.new(1, 0.85),
+            }),
+        }, band)
+        local bandFade = K.new("Frame", {
+            BackgroundColor3 = Color3.fromRGB(16, 16, 18),
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 0, 64),
+            ZIndex = 4,
+        }, card)
+        K.corner(bandFade, 16)
+        K.new("UIGradient", {
+            Rotation = 90,
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(1, 0),
+            }),
+        }, bandFade)
+
+        local iconRing = K.new("Frame", {
+            BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(16, 14),
+            Size = UDim2.fromOffset(62, 62),
+            ZIndex = 5,
+        }, card)
+        K.corner(iconRing, 999)
+        K.new("UIStroke", {Color = data.color, Thickness = 2, Transparency = 0.1}, iconRing)
+        local icon = K.new("ImageLabel", {
+            BackgroundTransparency = 1,
+            Image = data.icon,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(46, 46),
+            ZIndex = 6,
+        }, iconRing)
+        K.corner(icon, 999)
+
+        local nameLabel = K.new("TextLabel", {
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamBlack,
+            Text = data.name,
+            TextColor3 = T.Text,
+            TextSize = 15,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Position = UDim2.fromOffset(92, 22),
+            Size = UDim2.new(1, -104, 0, 18),
+            ZIndex = 5,
+        }, card)
+        local descLabel = K.new("TextLabel", {
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamMedium,
+            Text = es and data.descES or data.descEN,
+            TextColor3 = T.TextDim,
+            TextSize = 10,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Position = UDim2.fromOffset(92, 44),
+            Size = UDim2.new(1, -104, 0, 28),
+            ZIndex = 5,
+        }, card)
+
+        local copyButton = K.new("TextButton", {
+            Name = "CopyLink",
+            AutoButtonColor = false,
+            BackgroundColor3 = data.color,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBlack,
+            Text = data.placeId and (es and "COPIAR LINK DEL JUEGO" or "COPY GAME LINK") or (es and "COPIAR LINK" or "COPY LINK"),
+            TextColor3 = data.textColor or Color3.new(1, 1, 1),
+            TextSize = 11,
+            AnchorPoint = Vector2.new(0.5, 1),
+            Position = UDim2.new(0.5, 0, 1, -12),
+            Size = UDim2.new(1, -24, 0, 34),
+            ZIndex = 5,
+        }, card)
+        K.corner(copyButton, 11)
+        K.new("UIGradient", {
+            Rotation = 90,
+            Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(200, 200, 200)),
+        }, copyButton)
+        K.pressable(copyButton)
+
+        if data.banner then
+            band.Visible = false
+            bandFade.Visible = false
+            local banner = K.new("ImageLabel", {
+                Name = "GameBanner",
+                BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+                BorderSizePixel = 0,
+                Image = data.banner,
+                ScaleType = Enum.ScaleType.Crop,
+                Size = UDim2.new(1, 0, 0, 140),
+                ZIndex = 4,
+            }, card)
+            K.corner(banner, 16)
+            local bannerFade = K.new("Frame", {
+                BackgroundColor3 = Color3.fromRGB(16, 16, 18),
+                BorderSizePixel = 0,
+                Position = UDim2.fromOffset(0, 70),
+                Size = UDim2.new(1, 0, 0, 72),
+                ZIndex = 4,
+            }, card)
+            K.new("UIGradient", {
+                Rotation = 90,
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 1),
+                    NumberSequenceKeypoint.new(1, 0),
+                }),
+            }, bannerFade)
+            iconRing.Position = UDim2.fromOffset(14, 108)
+            iconRing.Size = UDim2.fromOffset(58, 58)
+            icon.Size = UDim2.fromOffset(50, 50)
+            nameLabel.Position = UDim2.fromOffset(82, 146)
+            nameLabel.Size = UDim2.new(1, -94, 0, 18)
+            nameLabel.TextSize = 17
+            descLabel.Position = UDim2.fromOffset(82, 167)
+            descLabel.Size = UDim2.new(1, -94, 0, 26)
+        end
+
+        local originalText = copyButton.Text
+        copyButton.MouseEnter:Connect(function() K.tween(cardScale, 0.18, {Scale = 1.02}) end)
+        copyButton.MouseLeave:Connect(function() K.tween(cardScale, 0.2, {Scale = 1}) end)
+        if data.placeId then
+            task.spawn(function()
+                local ok, info = pcall(function()
+                    return game:GetService("MarketplaceService"):GetProductInfo(data.placeId, Enum.InfoType.Asset)
+                end)
+                if not ok or type(info) ~= "table" or not card.Parent then return end
+                if type(info.Name) == "string" and info.Name ~= "" then
+                    nameLabel.Text = info.Name
+                end
+            end)
+        end
+        copyButton.Activated:Connect(function()
+            if data.placeId then
+                if setclipboard then
+                    pcall(setclipboard, data.url)
+                    copyButton.Text = es and "COPIADO · PEGALO EN EL NAVEGADOR" or "COPIED · PASTE IT IN YOUR BROWSER"
+                    K.tween(copyButton, 0.2, {BackgroundColor3 = K.OK})
+                else
+                    copyButton.Text = es and "SIN SOPORTE" or "NOT SUPPORTED"
+                    K.tween(copyButton, 0.2, {BackgroundColor3 = K.ERR})
+                end
+                task.delay(3, function()
+                    if copyButton.Parent then
+                        copyButton.Text = originalText
+                        K.tween(copyButton, 0.3, {BackgroundColor3 = data.color})
+                    end
+                end)
+                return
+            end
+            if setclipboard then
+                pcall(setclipboard, data.url)
+                copyButton.Text = es and "¡COPIADO!" or "COPIED!"
+                K.tween(copyButton, 0.2, {BackgroundColor3 = K.OK})
+            else
+                copyButton.Text = es and "SIN SOPORTE" or "NOT SUPPORTED"
+                K.tween(copyButton, 0.2, {BackgroundColor3 = K.ERR})
+            end
+            task.delay(1.4, function()
+                if copyButton.Parent then
+                    copyButton.Text = originalText
+                    K.tween(copyButton, 0.3, {BackgroundColor3 = data.color})
+                end
+            end)
+        end)
+
+        return card
+    end
+
+    for i, data in ipairs(SOCIAL_LINKS) do
+        buildSocialCard(data, i)
+    end
+
+    local continueButton = K.new("TextButton", {
+        AutoButtonColor = false,
+        Name = "Continue",
+        BackgroundColor3 = T.Text,
+        BorderSizePixel = 0,
+        Font = Enum.Font.GothamBlack,
+        Text = es and "CONTINUAR  →" or "CONTINUE  →",
+        TextColor3 = T.Background,
+        TextSize = 13,
+        Position = UDim2.new(0, 18, 1, -62),
+        Size = UDim2.new(1, -36, 0, 44),
+        ZIndex = 3,
+    }, panel)
+    K.corner(continueButton, 14)
+    K.new("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(205, 205, 205)),
+    }, continueButton)
+    K.pressable(continueButton)
+
+    local closed = false
+    close.Activated:Connect(function()
+        closed = true
+    end)
+    continueButton.Activated:Connect(function()
+        closed = true
+    end)
+
+    K.tween(shade, 0.3, {BackgroundTransparency = 0.25})
+    K.tween(panelScale, 0.45, {Scale = 1}, Enum.EasingStyle.Back)
+
+    while not closed do
+        task.wait()
+    end
+
+    pcall(function() ringSpin:Cancel() end)
+    K.tween(shade, 0.22, {BackgroundTransparency = 1})
+    local out = K.tween(panelScale, 0.22, {Scale = 0.9}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    out.Completed:Wait()
+    if gui.Parent then
+        gui:Destroy()
+    end
+end
+
+-- ===== INTRO YIN YANG: se reproduce al aceptar la key (~7 s, tocar la pantalla la salta) =====
+-- Todo dentro de la función: no suma locales al chunk principal (límite de 200).
+function YYPlayIntro()
+    local Players = game:GetService("Players")
+    local TweenService = game:GetService("TweenService")
+    local Lighting = game:GetService("Lighting")
+    local UserInputService = game:GetService("UserInputService")
+    local SoundService = game:GetService("SoundService")
+    local RunService = game:GetService("RunService")
+
+    local LocalPlayer = Players.LocalPlayer
+    local LOGO = (YYIntroLogo and YYIntroLogo.asset) or "rbxassetid://124269281862697"
+    local VOICE_URL = "https://raw.githubusercontent.com/YinScripts/Yin-logos/main/Madoka-2026-10-26-16-15-%5Bthoughtful%2C-balanced-tone%5D-Yin-yang.mp3"
+    local VOICE_FILE = "YinYang_IntroVoice.mp3"
+    local WHITE = Color3.fromRGB(255, 255, 255)
+    local BLACK = Color3.fromRGB(0, 0, 0)
+    local GREY = Color3.fromRGB(150, 150, 150)
+
+    ------------------------------------------------------------------
+    -- Utilidades
+    ------------------------------------------------------------------
+    local function guiParent()
+    	local ok, hui = pcall(function() return gethui and gethui() end)
+    	if ok and hui then return hui end
+    	local okCore = pcall(function()
+    		local probe = Instance.new("Folder")
+    		probe.Parent = game:GetService("CoreGui")
+    		probe:Destroy()
+    	end)
+    	if okCore then return game:GetService("CoreGui") end
+    	return LocalPlayer:WaitForChild("PlayerGui")
+    end
+    local function new(class, props)
+    	local o = Instance.new(class)
+    	for k, v in pairs(props) do
+    		if k ~= "Parent" then o[k] = v end
+    	end
+    	o.Parent = props.Parent
+    	return o
+    end
+    local function tween(obj, t, goal, style, dir, rep, rev)
+    	local tw = TweenService:Create(obj, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out, rep or 0, rev or false), goal)
+    	tw:Play()
+    	return tw
+    end
+    local function round(obj)
+    	new("UICorner", { Parent = obj, CornerRadius = UDim.new(1, 0) })
+    end
+    local function square(obj)
+    	new("UIAspectRatioConstraint", { Parent = obj, AspectRatio = 1 })
+    end
+
+    local parent = guiParent()
+    local old = parent:FindFirstChild("YY_Intro")
+    if old then old:Destroy() end
+    local oldBlur = Lighting:FindFirstChild("YY_IntroBlur")
+    if oldBlur then oldBlur:Destroy() end
+
+    local gui = new("ScreenGui", {
+    	Parent = parent, Name = "YY_Intro", IgnoreGuiInset = true, ResetOnSpawn = false,
+    	DisplayOrder = 10000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    })
+    local blur = new("BlurEffect", { Parent = Lighting, Name = "YY_IntroBlur", Size = 0 })
+    local loops = {}
+
+    ------------------------------------------------------------------
+    -- Voz (descarga en segundo plano; si no está lista a tiempo, no suena)
+    ------------------------------------------------------------------
+    local voice = nil
+    task.spawn(function()
+    	local okAsset = pcall(function()
+    		if not (writefile and isfile and getcustomasset) then error("sin soporte") end
+    		if not isfile(VOICE_FILE) then
+    			local data = game:HttpGet(VOICE_URL)
+    			if type(data) ~= "string" or #data < 1000 then error("descarga vacía") end
+    			writefile(VOICE_FILE, data)
+    		end
+    		local s = Instance.new("Sound")
+    		s.Name = "YY_IntroVoice"
+    		s.Volume = 0.8
+    		s.SoundId = getcustomasset(VOICE_FILE)
+    		if not gui.Parent then s:Destroy() return end -- la intro ya terminó o se saltó
+    		s.Parent = SoundService
+    		voice = s
+    	end)
+    	if not okAsset then voice = nil end
+    end)
+    local function playVoice()
+    	if voice and voice.Parent then pcall(function() voice:Play() end) end
+    end
+
+    ------------------------------------------------------------------
+    -- Fondo
+    ------------------------------------------------------------------
+    local bg = new("Frame", {
+    	Parent = gui, Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK,
+    	BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 1,
+    })
+    -- halo suave en el centro
+    local halo = new("Frame", {
+    	Parent = gui, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.42),
+    	Size = UDim2.fromScale(0.9, 0.9), BackgroundColor3 = WHITE, BackgroundTransparency = 1,
+    	BorderSizePixel = 0, ZIndex = 1,
+    })
+    square(halo)
+    round(halo)
+    new("UIGradient", {
+    	Parent = halo, Rotation = 90,
+    	Transparency = NumberSequence.new({
+    		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.9), NumberSequenceKeypoint.new(1, 1),
+    	}),
+    })
+
+    -- mitades blanca y negra que cruzan la pantalla (guiño al yin yang)
+    local halfW = new("Frame", {
+    	Parent = gui, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(0, 0.5),
+    	Size = UDim2.fromScale(0.5, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 2,
+    })
+    local halfB = new("Frame", {
+    	Parent = gui, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(1, 0.5),
+    	Size = UDim2.fromScale(0.5, 1), BackgroundColor3 = BLACK, BorderSizePixel = 0, ZIndex = 2,
+    })
+
+    -- escena que tiembla
+    local stage = new("Frame", {
+    	Parent = gui, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+    	Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 3,
+    })
+    local stageScale = new("UIScale", { Parent = stage, Scale = 1 })
+
+    -- partículas que suben despacio
+    for i = 1, 30 do
+    	local size = math.random(2, 5)
+    	local p = new("Frame", {
+    		Parent = stage, AnchorPoint = Vector2.new(0.5, 0.5),
+    		Position = UDim2.fromScale(math.random(2, 98) / 100, math.random(60, 115) / 100),
+    		Size = UDim2.fromOffset(size, size), BackgroundColor3 = WHITE,
+    		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 3,
+    	})
+    	round(p)
+    	local d = math.random(55, 90) / 10
+    	task.delay(math.random(0, 12) / 10, function()
+    		if not p.Parent then return end
+    		tween(p, 0.8, { BackgroundTransparency = math.random(30, 70) / 100 }, Enum.EasingStyle.Sine)
+    		tween(p, d, { Position = UDim2.fromScale(p.Position.X.Scale + math.random(-6, 6) / 100, p.Position.Y.Scale - math.random(45, 80) / 100) }, Enum.EasingStyle.Linear)
+    	end)
+    end
+
+    ------------------------------------------------------------------
+    -- Logo
+    ------------------------------------------------------------------
+    local LOGO_POS = UDim2.fromScale(0.5, 0.42)
+    local logoHolder = new("Frame", {
+    	Parent = stage, AnchorPoint = Vector2.new(0.5, 0.5), Position = LOGO_POS,
+    	Size = UDim2.fromScale(0.36, 0.36), BackgroundTransparency = 1, ZIndex = 6,
+    })
+    square(logoHolder)
+    local logoScale = new("UIScale", { Parent = logoHolder, Scale = 1.7 })
+
+    local glow = new("ImageLabel", {
+    	Parent = logoHolder, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+    	Size = UDim2.fromScale(1.25, 1.25), BackgroundTransparency = 1, Image = LOGO,
+    	ImageColor3 = WHITE, ImageTransparency = 1, ZIndex = 5,
+    })
+    local ghostA = new("ImageLabel", {
+    	Parent = logoHolder, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = LOGO,
+    	ImageTransparency = 1, ZIndex = 5,
+    })
+    local ghostB = new("ImageLabel", {
+    	Parent = logoHolder, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = LOGO,
+    	ImageColor3 = GREY, ImageTransparency = 1, ZIndex = 5,
+    })
+    local logo = new("ImageLabel", {
+    	Parent = logoHolder, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = LOGO,
+    	ImageTransparency = 1, ZIndex = 7, Rotation = -40,
+    })
+    -- si el PNG todavía se está bajando, se pone apenas esté listo
+    if YYIntroLogo and not YYIntroLogo.done then
+    	task.spawn(function()
+    		local w0 = os.clock()
+    		while not YYIntroLogo.done and os.clock() - w0 < 6 do task.wait(0.05) end
+    		if YYIntroLogo.asset and logo.Parent then
+    			for _, img in ipairs({ logo, glow, ghostA, ghostB }) do img.Image = YYIntroLogo.asset end
+    		end
+    	end)
+    end
+
+    -- anillo que "dibuja" el logo al entrar (franja de luz que gira)
+    local drawRing = new("Frame", {
+    	Parent = stage, AnchorPoint = Vector2.new(0.5, 0.5), Position = LOGO_POS,
+    	Size = UDim2.fromScale(0.44, 0.44), BackgroundTransparency = 1, ZIndex = 6,
+    })
+    square(drawRing)
+    round(drawRing)
+    local drawStroke = new("UIStroke", { Parent = drawRing, Color = WHITE, Thickness = 3, Transparency = 1 })
+    local drawGrad = new("UIGradient", {
+    	Parent = drawStroke,
+    	Transparency = NumberSequence.new({
+    		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.42, 1),
+    		NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(0.58, 1), NumberSequenceKeypoint.new(1, 1),
+    	}),
+    })
+
+    ------------------------------------------------------------------
+    -- Efectos
+    ------------------------------------------------------------------
+    local function ring(thick, dur, startScale, endScale)
+    	local r = new("Frame", {
+    		Parent = stage, AnchorPoint = Vector2.new(0.5, 0.5), Position = LOGO_POS,
+    		Size = UDim2.fromScale(0.36, 0.36), BackgroundTransparency = 1, ZIndex = 4,
+    	})
+    	square(r)
+    	round(r)
+    	local s = new("UIStroke", { Parent = r, Color = WHITE, Thickness = thick, Transparency = 0.05 })
+    	local sc = new("UIScale", { Parent = r, Scale = startScale or 0.9 })
+    	tween(sc, dur, { Scale = endScale or 2.4 }, Enum.EasingStyle.Quart)
+    	tween(s, dur, { Transparency = 1, Thickness = 0.5 }, Enum.EasingStyle.Quad)
+    	task.delay(dur + 0.05, function() r:Destroy() end)
+    end
+
+    local function streaks(n, fromLeft)
+    	for i = 1, n do
+    		local y = math.random(6, 94) / 100
+    		local s = new("Frame", {
+    			Parent = stage, AnchorPoint = Vector2.new(0.5, 0.5),
+    			Position = UDim2.new(fromLeft and -0.3 or 1.3, 0, y, 0),
+    			Size = UDim2.new(math.random(25, 60) / 100, 0, 0, math.random(2, 5)),
+    			BackgroundColor3 = WHITE, BackgroundTransparency = math.random(10, 50) / 100,
+    			BorderSizePixel = 0, ZIndex = 4,
+    		})
+    		new("UIGradient", {
+    			Parent = s,
+    			Transparency = NumberSequence.new({
+    				NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1),
+    			}),
+    		})
+    		local d = math.random(18, 34) / 100
+    		tween(s, d, { Position = UDim2.new(fromLeft and 1.3 or -0.3, 0, y, 0) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    		task.delay(d + 0.05, function() s:Destroy() end)
+    	end
+    end
+
+    local flash = new("Frame", {
+    	Parent = gui, Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 1,
+    	BorderSizePixel = 0, ZIndex = 60,
+    })
+    local function doFlash(strength, dur, color)
+    	flash.BackgroundColor3 = color or WHITE
+    	flash.BackgroundTransparency = 1 - (strength or 0.85)
+    	tween(flash, dur or 0.25, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+    end
+
+    local shakeId = 0
+    local function shake(power, dur)
+    	shakeId = shakeId + 1
+    	local id = shakeId
+    	task.spawn(function()
+    		local t0 = os.clock()
+    		while id == shakeId and os.clock() - t0 < dur and stage.Parent do
+    			local k = 1 - (os.clock() - t0) / dur
+    			stage.Position = UDim2.new(0.5, math.random(-power, power) * k, 0.5, math.random(-power, power) * k)
+    			stage.Rotation = math.random(-12, 12) / 10 * k
+    			task.wait(0.03)
+    		end
+    		if id == shakeId and stage.Parent then
+    			stage.Position = UDim2.fromScale(0.5, 0.5)
+    			stage.Rotation = 0
+    		end
+    	end)
+    end
+
+    local function glitch(dur)
+    	task.spawn(function()
+    		local t0 = os.clock()
+    		while os.clock() - t0 < dur and logo.Parent do
+    			local ox, oy = math.random(-16, 16), math.random(-6, 6)
+    			ghostA.Position = UDim2.fromOffset(ox, oy)
+    			ghostB.Position = UDim2.fromOffset(-ox, -oy)
+    			ghostA.ImageTransparency = math.random(30, 70) / 100
+    			ghostB.ImageTransparency = math.random(40, 80) / 100
+    			logo.Position = UDim2.fromOffset(math.random(-4, 4), 0)
+    			task.wait(0.04)
+    		end
+    		if logo.Parent then
+    			ghostA.ImageTransparency, ghostB.ImageTransparency = 1, 1
+    			logo.Position = UDim2.fromOffset(0, 0)
+    		end
+    	end)
+    end
+
+    local function punch(amount, dur)
+    	logoScale.Scale = 1 + amount
+    	tween(logoScale, dur or 0.3, { Scale = 1 })
+    end
+
+    ------------------------------------------------------------------
+    -- Texto
+    ------------------------------------------------------------------
+    local title = new("Frame", {
+    	Parent = stage, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0.66),
+    	Size = UDim2.fromScale(0.9, 0.11), BackgroundTransparency = 1, ZIndex = 8,
+    })
+    new("UIListLayout", {
+    	Parent = title, FillDirection = Enum.FillDirection.Horizontal,
+    	HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center,
+    	Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder,
+    })
+    local WORD = { "Y", "I", "N", " ", "Y", "A", "N", "G" }
+    local letters = {}
+    for i, ch in ipairs(WORD) do
+    	local l = new("TextLabel", {
+    		Parent = title, LayoutOrder = i, BackgroundTransparency = 1,
+    		Size = UDim2.new(ch == " " and 0.025 or 0.07, 0, 1, 0),
+    		Font = Enum.Font.GothamBlack, Text = ch, TextScaled = true,
+    		TextColor3 = WHITE, TextTransparency = 1, ZIndex = 8,
+    	})
+    	local st = new("UIStroke", { Parent = l, Color = BLACK, Thickness = 2, Transparency = 1 })
+    	letters[i] = { label = l, stroke = st, scale = new("UIScale", { Parent = l, Scale = 3 }) }
+    end
+    local underline = new("Frame", {
+    	Parent = stage, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0.785),
+    	Size = UDim2.new(0, 0, 0, 2), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 8,
+    })
+    local sub = new("TextLabel", {
+    	Parent = stage, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0.8),
+    	Size = UDim2.fromScale(0.6, 0.035), BackgroundTransparency = 1,
+    	Font = Enum.Font.GothamBold, Text = "", TextScaled = true,
+    	TextColor3 = Color3.fromRGB(200, 200, 200), ZIndex = 8,
+    })
+
+    ------------------------------------------------------------------
+    -- Línea de tiempo (segundos desde el inicio)
+    ------------------------------------------------------------------
+    local skipped = false
+    local skipConn = UserInputService.InputBegan:Connect(function(input)
+    	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+    		skipped = true
+    	end
+    end)
+    local T0 = os.clock()
+    local function at(t) -- espera hasta el segundo t; false si se saltó
+    	while os.clock() - T0 < t do
+    		if skipped then return false end
+    		RunService.Heartbeat:Wait()
+    	end
+    	return not skipped
+    end
+
+    local finished = false
+    local function finish()
+    	if finished then return end
+    	finished = true
+    	shakeId = shakeId + 1
+    	pcall(function() skipConn:Disconnect() end)
+    	for _, tw in ipairs(loops) do pcall(function() tw:Cancel() end) end
+    	tween(blur, 0.4, { Size = 0 })
+    	for _, o in ipairs(gui:GetDescendants()) do
+    		if o:IsA("ImageLabel") then tween(o, 0.4, { ImageTransparency = 1 }) end
+    		if o:IsA("TextLabel") then tween(o, 0.4, { TextTransparency = 1 }) end
+    		if o:IsA("Frame") then tween(o, 0.4, { BackgroundTransparency = 1 }) end
+    		if o:IsA("UIStroke") then tween(o, 0.4, { Transparency = 1 }) end
+    	end
+    	task.wait(0.45)
+    	pcall(function() blur:Destroy() end)
+    	gui:Destroy()
+    	task.delay(1.5, function()
+    		if voice then pcall(function() voice:Destroy() end) end
+    	end)
+    end
+
+    task.spawn(function()
+    	-- 0.0 – 1.4  ENTRADA LENTA: oscuridad, partículas, el logo aparece grande y suave mientras el anillo lo "dibuja"
+    	tween(bg, 0.6, { BackgroundTransparency = 0.12 })
+    	tween(blur, 0.8, { Size = 22 })
+    	tween(halo, 1.4, { BackgroundTransparency = 0 }, Enum.EasingStyle.Sine)
+    	tween(logo, 1.3, { ImageTransparency = 0.55 }, Enum.EasingStyle.Sine)
+    	tween(logoScale, 1.35, { Scale = 1.25 }, Enum.EasingStyle.Sine)
+    	tween(logo, 1.35, { Rotation = -12 }, Enum.EasingStyle.Sine)
+    	drawStroke.Transparency = 0
+    	tween(drawGrad, 1.3, { Rotation = 720 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    	if not at(1.4) then return finish() end
+
+    	-- 1.4  DROP: el logo cae de golpe
+    	tween(drawStroke, 0.2, { Transparency = 1 })
+    	logo.ImageTransparency = 0
+    	logoScale.Scale = 1.5
+    	tween(logoScale, 0.5, { Scale = 1 }, Enum.EasingStyle.Back)
+    	tween(logo, 0.5, { Rotation = 0 }, Enum.EasingStyle.Back)
+    	doFlash(1, 0.4)
+    	ring(5, 0.7, 0.8, 2.8)
+    	ring(2, 0.9, 1, 3.4)
+    	streaks(8, true)
+    	shake(24, 0.45)
+    	glow.ImageTransparency = 0.75
+    	table.insert(loops, tween(glow, 0.8, { ImageTransparency = 0.92, Size = UDim2.fromScale(1.35, 1.35) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true))
+
+    	-- 1.8 – 3.6  RÁFAGA al ritmo
+    	if not at(1.8) then return finish() end
+    	punch(0.16); glitch(0.2); streaks(5, false); doFlash(0.3, 0.12)
+
+    	if not at(2.2) then return finish() end
+    	punch(0.12); ring(3, 0.55, 0.9, 2.3); shake(10, 0.2)

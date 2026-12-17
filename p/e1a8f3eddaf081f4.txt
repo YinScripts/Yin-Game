@@ -1,0 +1,638 @@
+refreshAllRows()
+
+local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+if playerGui then
+    tryGameGui(playerGui:FindFirstChild("Game"))
+    tryGameGui(playerGui:FindFirstChild("GameHud")) -- v77
+    tryTouchGui(playerGui:FindFirstChild("TouchGui"))
+    playerGui.ChildAdded:Connect(function(child)
+        tryGameGui(child)
+        tryTouchGui(child)
+    end)
+end
+-- botones de la barra superior: se pintan ahora y cada vez que el script los vuelve a crear
+getgenv().YYTopbarRebind = function()
+    bindKind(function(kind) return kind == "topbar" end)
+end
+pcall(getgenv().YYTopbarRebind)
+statusRefresh()
+end
+
+setupColorTab()
+
+-- BOOMBOX + PERFILES DE LOOK + LOOK SORPRESA (pestana Extra, debajo del toggle Unlock All).
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupUnlockExtras(holder)
+    if not holder then
+        return
+    end
+    local PROFILE_FILE = "YinYang_Perfiles.json"
+    local MAX_PROFILES = 20
+    local WHITE = Color3.new(1, 1, 1)
+
+    local function ua()
+        local env = (type(getgenv) == "function" and getgenv()) or _G
+        return env.YY_UnlockAll
+    end
+    local function uaActive()
+        local m = ua()
+        local ok, on = pcall(function() return m and m.IsEnabled() end)
+        return ok and on == true
+    end
+    local function pal()
+        return GetAvatarPalette()
+    end
+    local function new(class, props, parent)
+        local o = YYKitMake(class)
+        for k, v in pairs(props) do
+            o[k] = v
+        end
+        if parent then
+            o.Parent = parent
+        end
+        return o
+    end
+    local function corner(parent, r)
+        return new("UICorner", { CornerRadius = UDim.new(0, r) }, parent)
+    end
+    local function stroke(parent, transparency, role)
+        local s = new("UIStroke", { Color = pal()[role or "Stroke"], Thickness = 1, Transparency = transparency or 0.55 }, parent)
+        s:SetAttribute("ThemeRole", role or "Stroke")
+        return s
+    end
+    local function setText(label, es, en)
+        label:SetAttribute("TextSpanish", es)
+        label:SetAttribute("TextEnglish", en)
+        label.Text = scriptText(es, en)
+    end
+    local function text(parent, es, en, size, font, role, props)
+        local l = new("TextLabel", {
+            BackgroundTransparency = 1,
+            Text = scriptText(es, en),
+            TextColor3 = pal()[role or "Text"],
+            TextSize = size,
+            Font = font,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 12,
+        }, parent)
+        l:SetAttribute("ThemeTextRole", role or "Text")
+        l:SetAttribute("IgnoreTextEffect", true)
+        l:SetAttribute("TextSpanish", es)
+        l:SetAttribute("TextEnglish", en)
+        for k, v in pairs(props or {}) do
+            l[k] = v
+        end
+        return l
+    end
+    local function pressBounce(button)
+        local scale = new("UIScale", { Scale = 1 }, button)
+        button.MouseButton1Down:Connect(function()
+            KeyTweenService:Create(scale, TweenInfo.new(0.08), { Scale = 0.95 }):Play()
+        end)
+        local function up()
+            KeyTweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+        end
+        button.MouseButton1Up:Connect(up)
+        button.MouseLeave:Connect(up)
+    end
+    -- boton con rol de tema (Accent / Secondary / AccentOff)
+    local function pill(parent, es, en, role, props)
+        local p = pal()
+        local b = new("TextButton", {
+            BackgroundColor3 = p[role],
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Text = scriptText(es, en),
+            TextColor3 = role == "Accent" and AvatarContrastColor(p.Accent) or p.Text,
+            TextSize = 12,
+            Font = Enum.Font.GothamBold,
+            ZIndex = 13,
+        }, parent)
+        b:SetAttribute("ThemeRole", role)
+        if role ~= "Accent" then
+            b:SetAttribute("ThemeTextRole", "Text")
+        end
+        b:SetAttribute("TextSpanish", es)
+        b:SetAttribute("TextEnglish", en)
+        b:SetAttribute("IgnoreTextEffect", true)
+        corner(b, 9)
+        for k, v in pairs(props or {}) do
+            b[k] = v
+        end
+        pressBounce(b)
+        return b
+    end
+
+    new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+    new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, holder)
+
+    local function card(name, order)
+        local c = new("Frame", {
+            Name = name,
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundColor3 = pal().Secondary,
+            BackgroundTransparency = 0.78,
+            BorderSizePixel = 0,
+            LayoutOrder = order,
+            ZIndex = 10,
+        }, holder)
+        c:SetAttribute("ThemeRole", "Secondary")
+        corner(c, 12)
+        stroke(c, 0.55)
+        new("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, c)
+        new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, c)
+        return c
+    end
+    local function cardTitle(parent, es, en, subEs, subEn)
+        local h = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = 1, ZIndex = 11 }, parent)
+        text(h, es, en, 13, Enum.Font.GothamBlack, "Text", { Size = UDim2.new(1, -110, 0, 16) })
+        text(h, subEs, subEn, 10, Enum.Font.GothamMedium, "TextDim", {
+            Size = UDim2.new(1, 0, 0, 14),
+            Position = UDim2.fromOffset(0, 18),
+        })
+        return h
+    end
+    local function statusLine(parent, order)
+        local f = new("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, LayoutOrder = order, ZIndex = 11 }, parent)
+        local dot = new("Frame", { Size = UDim2.fromOffset(7, 7), Position = UDim2.new(0, 0, 0.5, -3), BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(160, 160, 170), ZIndex = 12 }, f)
+        corner(dot, 999)
+        local l = text(f, "", "", 10, Enum.Font.GothamBold, "TextDim", { Size = UDim2.new(1, -14, 1, 0), Position = UDim2.fromOffset(13, 0) })
+        return function(es, en, color)
+            setText(l, es, en)
+            dot.BackgroundColor3 = color or Color3.fromRGB(160, 160, 170)
+        end
+    end
+    local GREEN = Color3.fromRGB(110, 235, 140)
+    local GRAY = Color3.fromRGB(160, 160, 170)
+    local AMBER = Color3.fromRGB(255, 196, 80)
+
+    ------------------------------------------------------------------ BOOMBOX
+    local boomCard = card("UnlockBoombox", 1)
+    local boomTitle = cardTitle(boomCard, "BOOMBOX", "BOOMBOX", "Aunque no la tengas: elegí cuál llevás en la espalda. Visual, solo en tu pantalla.", "Even if you don't own it: pick the one on your back. Visual, only on your screen.")
+    local boomReload = pill(boomTitle, "Actualizar", "Refresh", "AccentOff", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, -2),
+        Size = UDim2.fromOffset(84, 22),
+        TextSize = 10,
+    })
+    local boomStatus = statusLine(boomCard, 2)
+    local boomRow = new("ScrollingFrame", {
+        Size = UDim2.new(1, 0, 0, 64),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollingDirection = Enum.ScrollingDirection.X,
+        AutomaticCanvasSize = Enum.AutomaticSize.X,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ScrollBarThickness = 0,
+        LayoutOrder = 3,
+        ZIndex = 11,
+    }, boomCard)
+    new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, boomRow)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2) }, boomRow)
+
+    local B = { Tiles = {}, Skins = {}, LastActive = nil }
+
+    local function paintBoomTiles()
+        local m = ua()
+        local current = nil
+        pcall(function() current = m.GetBoombox() end)
+        local p = pal()
+        for id, tile in pairs(B.Tiles) do
+            local on = (id == 0 and current == nil) or id == current
+            tile.Stroke.Color = on and p.Accent or p.Stroke
+            tile.Stroke.Transparency = on and 0 or 0.6
+            tile.Stroke.Thickness = on and 2 or 1
+            tile.Check.Visible = on and id ~= 0
+        end
+        local name = nil
+        for _, s in ipairs(B.Skins) do
+            if s.id == current then
+                name = s.name
+            end
+        end
+        if not uaActive() then
+            boomStatus("Activá Unlock All para elegir", "Turn on Unlock All to choose", GRAY)
+        elseif #B.Skins == 0 then
+            boomStatus("Cargando la lista del juego...", "Loading the game list...", AMBER)
+        elseif current then
+            local n = name or tostring(current)
+            boomStatus("Visual: " .. n .. " · se ve al aparecer/reaparecer", "Visual: " .. n .. " · shows on (re)spawn", GREEN)
+        else
+            boomStatus("Sin boombox visual (se ve la tuya real si tenés)", "No visual boombox (your real one shows if you own it)", GRAY)
+        end
+    end
+
+    local function boomTile(id, nameEs, nameEn, badge, order)
+        local p = pal()
+        local t = new("TextButton", {
+            Size = UDim2.fromOffset(116, 56),
+            BackgroundColor3 = p.Background,
+            BackgroundTransparency = 0.25,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Text = "",
+            LayoutOrder = order,
+            ZIndex = 12,
+        }, boomRow)
+        t:SetAttribute("ThemeRole", "Background")
+        corner(t, 11)
+        local st = new("UIStroke", { Color = p.Stroke, Thickness = 1, Transparency = 0.6 }, t)
+        text(t, nameEs, nameEn, 11, Enum.Font.GothamBold, "Text", {
+            Size = UDim2.new(1, -16, 0, 30),
+            Position = UDim2.fromOffset(8, 6),
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            ZIndex = 13,
+        })
+        if badge then
+            local bf = new("Frame", {
+                Size = UDim2.fromOffset(0, 14),
+                AutomaticSize = Enum.AutomaticSize.X,
+                Position = UDim2.new(0, 8, 1, -20),
+                BackgroundColor3 = p.AccentOff,
+                BorderSizePixel = 0,
+                ZIndex = 13,
+            }, t)
+            bf:SetAttribute("ThemeRole", "AccentOff")
+            corner(bf, 999)
+            new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, bf)
+            text(bf, badge, badge, 9, Enum.Font.GothamBold, "TextDim", {
+                Size = UDim2.fromOffset(0, 14),
+                AutomaticSize = Enum.AutomaticSize.X,
+                TextTruncate = Enum.TextTruncate.None,
+                ZIndex = 14,
+            })
+        end
+        local check = new("Frame", {
+            AnchorPoint = Vector2.new(1, 1),
+            Size = UDim2.fromOffset(10, 10),
+            Position = UDim2.new(1, -8, 1, -8),
+            BackgroundColor3 = GREEN,
+            BorderSizePixel = 0,
+            Visible = false,
+            ZIndex = 14,
+        }, t)
+        corner(check, 999)
+        B.Tiles[id] = { Button = t, Stroke = st, Check = check }
+        pressBounce(t)
+        t.Activated:Connect(function()
+            local m = ua()
+            if not uaActive() then
+                boomStatus("Primero activá Unlock All (arriba)", "Turn on Unlock All first (above)", AMBER)
+                return
+            end
+            pcall(function() m.SetBoombox(id ~= 0 and id or nil) end)
+            paintBoomTiles()
+        end)
+    end
+
+    local function rebuildBoombox()
+        for _, tile in pairs(B.Tiles) do
+            tile.Button:Destroy()
+        end
+        B.Tiles = {}
+        B.Skins = {}
+        local m = ua()
+        if uaActive() then
+            pcall(function() B.Skins = m.GetBoomboxSkins() or {} end)
+        end
+        boomTile(0, "Ninguna", "None", nil, 0)
+        for i, s in ipairs(B.Skins) do
+            boomTile(s.id, s.name, s.name, s.ugc and "Relics" or nil, i)
+        end
+        paintBoomTiles()
+    end
+    boomReload.Activated:Connect(rebuildBoombox)
+
+    ------------------------------------------------------------------ PERFILES
+    local profCard = card("UnlockProfiles", 2)
+    cardTitle(profCard, "PERFILES DE LOOK", "LOOK PROFILES", "Guarda emotes, cosméticos, skins, boombox y colores del HUD juntos.", "Saves emotes, cosmetics, skins, boombox and HUD colors together.")
+    local profStatus = statusLine(profCard, 2)
+
+    local inputRow = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = 3, ZIndex = 11 }, profCard)
+    local nameBox = new("TextBox", {
+        Size = UDim2.new(1, -98, 1, 0),
+        BackgroundColor3 = pal().Background,
+        BackgroundTransparency = 0.25,
+        BorderSizePixel = 0,
+        Text = "",
+        PlaceholderText = scriptText("Nombre del perfil", "Profile name"),
+        PlaceholderColor3 = pal().TextDim,
+        TextColor3 = pal().Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamMedium,
+        ClearTextOnFocus = false,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 12,
+    }, inputRow)
+    nameBox:SetAttribute("ThemeRole", "Background")
+    nameBox:SetAttribute("ThemeTextRole", "Text")
+    nameBox:SetAttribute("PlaceholderSpanish", "Nombre del perfil")
+    nameBox:SetAttribute("PlaceholderEnglish", "Profile name")
+    corner(nameBox, 9)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, nameBox)
+    stroke(nameBox, 0.6)
+    local saveBtn = pill(inputRow, "Guardar", "Save", "Accent", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.new(0, 90, 1, 0),
+    })
+
+    local listHolder = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        LayoutOrder = 4,
+        ZIndex = 11,
+    }, profCard)
+    new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, listHolder)
+
+    local P = { List = {} }
+
+    local function loadProfiles()
+        P.List = {}
+        pcall(function()
+            if type(isfile) == "function" and type(readfile) == "function" and isfile(PROFILE_FILE) then
+                local data = HttpService:JSONDecode(readfile(PROFILE_FILE))
+                if type(data) == "table" and type(data.profiles) == "table" then
+                    for _, prof in ipairs(data.profiles) do
+                        if type(prof) == "table" and type(prof.name) == "string" then
+                            P.List[#P.List + 1] = prof
+                        end
+                    end
+                end
+            end
+        end)
+    end
+    local function saveProfiles()
+        local ok = pcall(function()
+            writefile(PROFILE_FILE, HttpService:JSONEncode({ version = 1, profiles = P.List }))
+        end)
+        return ok
+    end
+
+    local function count(t)
+        local n = 0
+        for _ in pairs(type(t) == "table" and t or {}) do
+            n += 1
+        end
+        return n
+    end
+    local function summary(prof)
+        local look = prof.look or {}
+        local cos = count(look.cosmetics)
+        local hasBoom = type(look.cosmetics) == "table" and look.cosmetics.BoomboxSlot ~= nil
+        if hasBoom then
+            cos -= 1
+        end
+        local partsEs, partsEn = {}, {}
+        local function add(es, en)
+            partsEs[#partsEs + 1] = es
+            partsEn[#partsEn + 1] = en
+        end
+        local e, sk = count(look.emotes), count(look.skins)
+        if e > 0 then add(e .. " emotes", e .. " emotes") end
+        if cos > 0 then add(cos .. " cosm.", cos .. " cosm.") end
+        if sk > 0 then add(sk .. " skins", sk .. " skins") end
+        if hasBoom then add("boombox", "boombox") end
+        if count(prof.hud) > 0 or (type(prof.anim) == "table" and prof.anim.mode ~= "off") then add("HUD", "HUD") end
+        if #partsEs == 0 then
+            return "Vacío", "Empty"
+        end
+        return table.concat(partsEs, " · "), table.concat(partsEn, " · ")
+    end
+
+    local rebuildList -- forward
+
+    local function applyProfile(prof)
+        local hudApplied = false
+        pcall(function()
+            if HudColorsAPI then
+                if type(prof.hud) == "table" then
+                    HudColorsAPI.Import(prof.hud)
+                    hudApplied = true
+                end
+                if type(prof.anim) == "table" then
+                    HudColorsAPI.SetAnim(prof.anim.mode, prof.anim.speed, prof.anim.style)
+                end
+            end
+        end)
+        if type(prof.look) ~= "table" then
+            profStatus("Perfil \"" .. prof.name .. "\" aplicado", "Profile \"" .. prof.name .. "\" applied", GREEN)
+            return
+        end
+        if not uaActive() then
+            profStatus("Colores aplicados. Activá Unlock All para cargar el look", "Colors applied. Turn on Unlock All to load the look", AMBER)
+            return
+        end
+        profStatus("Aplicando \"" .. prof.name .. "\"...", "Applying \"" .. prof.name .. "\"...", AMBER)
+        task.spawn(function()
+            local m = ua()
+            local ok, applied, skipped = pcall(function() return m.ApplySnapshot(prof.look) end)
+            paintBoomTiles()
+            if ok and applied then
+                if type(skipped) == "number" and skipped > 0 then
+                    profStatus("\"" .. prof.name .. "\" listo · " .. skipped .. " items ya no existen", "\"" .. prof.name .. "\" ready · " .. skipped .. " items no longer exist", AMBER)
+                else
+                    profStatus("\"" .. prof.name .. "\" listo" .. (hudApplied and " (look + HUD)" or ""), "\"" .. prof.name .. "\" ready" .. (hudApplied and " (look + HUD)" or ""), GREEN)
+                end
+            else
+                profStatus("No se pudo aplicar el look", "Couldn't apply the look", AMBER)
+            end
+        end)
+    end
+
+    local function profileRow(prof, order)
+        local p = pal()
+        local row = new("Frame", {
+            Size = UDim2.new(1, 0, 0, 50),
+            BackgroundColor3 = p.Background,
+            BackgroundTransparency = 0.3,
+            BorderSizePixel = 0,
+            LayoutOrder = order,
+            ZIndex = 12,
+        }, listHolder)
+        row:SetAttribute("ThemeRole", "Background")
+        corner(row, 10)
+        stroke(row, 0.65)
+        local initial = new("TextLabel", {
+            Size = UDim2.fromOffset(32, 32),
+            Position = UDim2.fromOffset(9, 9),
+            BackgroundColor3 = p.Accent,
+            BorderSizePixel = 0,
+            Text = string.upper(string.sub(prof.name, 1, 1)),
+            TextColor3 = AvatarContrastColor(p.Accent),
+            TextSize = 15,
+            Font = Enum.Font.GothamBlack,
+            ZIndex = 13,
+        }, row)
+        initial:SetAttribute("IgnoreTextEffect", true)
+        corner(initial, 999)
+        text(row, prof.name, prof.name, 13, Enum.Font.GothamBold, "Text", {
+            Size = UDim2.new(1, -190, 0, 16),
+            Position = UDim2.fromOffset(50, 8),
+            ZIndex = 13,
+        })
+        local es, en = summary(prof)
+        text(row, es, en, 10, Enum.Font.GothamMedium, "TextDim", {
+            Size = UDim2.new(1, -190, 0, 14),
+            Position = UDim2.fromOffset(50, 27),
+            ZIndex = 13,
+        })
+        local useBtn = pill(row, "Usar", "Use", "Accent", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -82, 0.5, 0),
+            Size = UDim2.fromOffset(62, 30),
+            TextSize = 11,
+        })
+        local delBtn = pill(row, "Borrar", "Delete", "AccentOff", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -9, 0.5, 0),
+            Size = UDim2.fromOffset(68, 30),
+            TextSize = 11,
+        })
+        useBtn.Activated:Connect(function()
+            applyProfile(prof)
+        end)
+        -- borrar en dos toques (el primero pide confirmacion por 3 s)
+        local armed = false
+        delBtn.Activated:Connect(function()
+            if not armed then
+                armed = true
+                delBtn.Text = scriptText("¿Seguro?", "Sure?")
+                delBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 70)
+                task.delay(3, function()
+                    if armed and delBtn.Parent then
+                        armed = false
+                        delBtn.Text = scriptText("Borrar", "Delete")
+                        delBtn.BackgroundColor3 = pal().AccentOff
+                    end
+                end)
+                return
+            end
+            armed = false
+            for i, other in ipairs(P.List) do
+                if other == prof then
+                    table.remove(P.List, i)
+                    break
+                end
+            end
+            saveProfiles()
+            profStatus("Perfil \"" .. prof.name .. "\" borrado", "Profile \"" .. prof.name .. "\" deleted", GRAY)
+            rebuildList()
+        end)
+    end
+
+    rebuildList = function()
+        for _, child in ipairs(listHolder:GetChildren()) do
+            if child:IsA("Frame") then
+                child:Destroy()
+            end
+        end
+        if #P.List == 0 then
+            local empty = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = 0, ZIndex = 12 }, listHolder)
+            text(empty, "Todavía no guardaste perfiles. Armá tu look y tocá Guardar.", "No profiles yet. Build your look and tap Save.", 10, Enum.Font.GothamMedium, "TextDim", {
+                Size = UDim2.new(1, 0, 1, 0),
+                TextXAlignment = Enum.TextXAlignment.Center,
+                TextWrapped = true,
+                TextTruncate = Enum.TextTruncate.None,
+            })
+            return
+        end
+        for i, prof in ipairs(P.List) do
+            profileRow(prof, i)
+        end
+    end
+
+    saveBtn.Activated:Connect(function()
+        local name = tostring(nameBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if name == "" then
+            name = "Look " .. (#P.List + 1)
+        end
+        name = string.sub(name, 1, 24)
+        local m = ua()
+        local look = nil
+        if uaActive() then
+            pcall(function() look = m.Snapshot() end)
+        end
+        local prof = {
+            name = name,
+            time = os.time(),
+            look = look,
+            hud = HudColorsAPI and HudColorsAPI.Export() or nil,
+            anim = HudColorsAPI and HudColorsAPI.GetAnim() or nil,
+        }
+        local replaced = false
+        for i, other in ipairs(P.List) do
+            if other.name == name then
+                P.List[i] = prof
+                replaced = true
+                break
+            end
+        end
+        if not replaced then
+            if #P.List >= MAX_PROFILES then
+                profStatus("Máximo " .. MAX_PROFILES .. " perfiles: borrá uno primero", "Max " .. MAX_PROFILES .. " profiles: delete one first", AMBER)
+                return
+            end
+            table.insert(P.List, 1, prof)
+        end
+        local okSave = type(writefile) == "function" and saveProfiles()
+        nameBox.Text = ""
+        rebuildList()
+        if not okSave then
+            profStatus("Guardado solo en esta sesión (tu ejecutor no tiene writefile)", "Saved for this session only (no writefile)", AMBER)
+        elseif not look then
+            profStatus("\"" .. name .. "\" guardado (solo colores: Unlock All estaba apagado)", "\"" .. name .. "\" saved (colors only: Unlock All was off)", AMBER)
+        else
+            profStatus("\"" .. name .. "\" " .. (replaced and "actualizado" or "guardado"), "\"" .. name .. "\" " .. (replaced and "updated" or "saved"), GREEN)
+        end
+    end)
+
+    ------------------------------------------------------------------ LOOK SORPRESA
+    local surprise = new("TextButton", {
+        Size = UDim2.new(1, 0, 0, 46),
+        BackgroundColor3 = pal().Background,
+        BackgroundTransparency = 0.15,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = "",
+        LayoutOrder = 5,
+        ZIndex = 12,
+    }, profCard)
+    surprise:SetAttribute("ThemeRole", "Background")
+    corner(surprise, 11)
+    local surpriseStroke = new("UIStroke", { Color = WHITE, Thickness = 2, Transparency = 0 }, surprise)
+    local surpriseGrad = new("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 90, 90)),
+            ColorSequenceKeypoint.new(0.2, Color3.fromRGB(255, 210, 80)),
+            ColorSequenceKeypoint.new(0.4, Color3.fromRGB(110, 255, 120)),
+            ColorSequenceKeypoint.new(0.6, Color3.fromRGB(80, 200, 255)),
+            ColorSequenceKeypoint.new(0.8, Color3.fromRGB(170, 110, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 90, 90)),
+        }),
+    }, surpriseStroke)
+    KeyTweenService:Create(surpriseGrad, TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 }):Play()
+    text(surprise, "LOOK SORPRESA", "SURPRISE LOOK", 13, Enum.Font.GothamBlack, "Text", {
+        Size = UDim2.new(1, -20, 0, 16),
+        Position = UDim2.fromOffset(12, 7),
+        ZIndex = 13,
+    })
+    text(surprise, "Emotes, cosméticos, skins, boombox y tema del HUD al azar", "Random emotes, cosmetics, skins, boombox and HUD theme", 10, Enum.Font.GothamMedium, "TextDim", {
+        Size = UDim2.new(1, -20, 0, 14),
+        Position = UDim2.fromOffset(12, 25),
+        ZIndex = 13,
+    })
+    pressBounce(surprise)
+    local rolling = false
+    surprise.Activated:Connect(function()
+        if rolling then
+            return
+        end
+        local themeEs, themeEn = nil, nil
+        pcall(function()
+            if HudColorsAPI then
+                themeEs, themeEn = HudColorsAPI.RandomTheme()

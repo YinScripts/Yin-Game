@@ -1,0 +1,570 @@
+--   ≤ 0.06 s ¡Perfecto! · ≤ 0.15 s Bien · más = Tarde. Además la racha de perfectos y cuánta velocidad ganaste.
+function setupMovementTrainer()
+    local Tr = { On = false, Gui = nil, Conn = nil, Bars = {}, Samples = {}, LandTime = nil, Air = false, Streak = 0, LastSpeed = 0, Best = 0 }
+    local BARS = 36
+
+    local function build()
+        if Tr.Gui and Tr.Gui.Parent then return end
+        -- la tarjeta la da la librería (YinYang.Kit.Meter); acá solo se dice qué mostrar
+        local K = YYKit()
+        if not (K and K.Meter) then warn("[Entrenador] La librería UI no tiene el kit de ventanas (actualizala)") return end
+        local M = K.Meter({ Name = "YYMoveTrainer", DisplayOrder = 40, Bars = BARS, Unit = scriptText("studs/s · máx 0", "studs/s · max 0"),
+            Chip = scriptText("Saltá para medir", "Jump to measure") })
+        Tr.Gui, Tr.Speed, Tr.Unit, Tr.Chip, Tr.ChipScale, Tr.Info, Tr.Bars = M.Gui, M.Value, M.Unit, M.Chip, M.ChipScale, M.Info, M.Bars
+    end
+
+    local function verdict(delay, gain)
+        local text, color
+        if delay <= 0.06 then
+            Tr.Streak = Tr.Streak + 1
+            text, color = scriptText("¡Perfecto!", "Perfect!"), Color3.fromRGB(70, 210, 120)
+        elseif delay <= 0.15 then
+            Tr.Streak = 0
+            text, color = scriptText("Bien", "Good"), Color3.fromRGB(240, 190, 60)
+        else
+            Tr.Streak = 0
+            text, color = scriptText("Tarde", "Late"), Color3.fromRGB(235, 80, 80)
+        end
+        Tr.Chip.Text = text .. (Tr.Streak >= 2 and ("  x" .. Tr.Streak) or "")
+        Tr.Chip.BackgroundColor3 = color
+        Tr.ChipScale.Scale = 1.25
+        game:GetService("TweenService"):Create(Tr.ChipScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+        Tr.Info.Text = string.format("%d ms · %s%d", math.floor(delay * 1000 + 0.5), gain >= 0 and "+" or "", math.floor(gain + 0.5))
+    end
+
+    local sampleAcc = 0
+    local function step(dt)
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum and Tr.Gui) then return end
+        local v = hrp.AssemblyLinearVelocity
+        local speed = Vector3.new(v.X, 0, v.Z).Magnitude
+        if speed > Tr.Best then Tr.Best = speed end
+        Tr.Speed.Text = tostring(math.floor(speed + 0.5))
+        Tr.Unit.Text = scriptText("studs/s · máx ", "studs/s · max ") .. math.floor(Tr.Best + 0.5)
+        local air = hum.FloorMaterial == Enum.Material.Air
+        local now = os.clock()
+        if Tr.Air and not air then
+            Tr.LandTime = now -- tocó el piso
+        elseif not Tr.Air and air and v.Y > 4 then
+            -- despegó hacia arriba = salto; se mide solo si antes venía de tocar el piso hace poco
+            if Tr.LandTime and now - Tr.LandTime < 1 then
+                verdict(now - Tr.LandTime, speed - Tr.LastSpeed)
+            end
+            Tr.LastSpeed = speed
+            Tr.LandTime = nil
+        end
+        Tr.Air = air
+        sampleAcc = sampleAcc + dt
+        if sampleAcc >= 0.08 then
+            sampleAcc = 0
+            table.insert(Tr.Samples, speed)
+            if #Tr.Samples > BARS then table.remove(Tr.Samples, 1) end
+            local top = math.max(Tr.Best, 1)
+            for i, b in ipairs(Tr.Bars) do
+                local s = Tr.Samples[i - (BARS - #Tr.Samples)]
+                local h = s and math.clamp(s / top, 0.05, 1) or 0.05
+                b.Size = UDim2.new(1 / BARS, -1, h, 0)
+                b.BackgroundTransparency = s and (0.55 - 0.45 * h) or 0.85
+            end
+        end
+    end
+
+    YYPlace(TabMove, 2.90)
+    TabMove:CreateFloatingToggle("Entrenador", "Trainer", false, function(enabled)
+        Tr.On = enabled
+        if Tr.Conn then Tr.Conn:Disconnect() Tr.Conn = nil end
+        if not enabled then
+            if Tr.Gui then pcall(function() Tr.Gui:Destroy() end) end
+            Tr.Gui = nil
+            Tr.Bars, Tr.Samples = {}, {}
+            return
+        end
+        Tr.Best, Tr.Streak, Tr.LandTime = 0, 0, nil
+        build()
+        Tr.Conn = RunService.Heartbeat:Connect(function(dt) pcall(step, dt) end)
+    end)
+    TabMove:CreateDivider()
+end
+pcall(setupMovementTrainer)
+
+-- ===== INTERFAZ (Extra): Menú en ventana + ocultar partes de la barra de Roblox =====
+-- Funciones globales (no locales) por el limite de 200 registros del chunk principal.
+
+-- Oculta instancias de CoreGui por nombre y las mantiene ocultas (React puede volver a dibujarlas).
+-- Nombres verificados en CoreGui.RobloxGui.Modules.TopBar...TopBarApp: "UnibarLeftFrame" (pastilla con menú,
+-- chat y micrófono), "MenuIconHolder" / "MenuIcon" (botón de Roblox de la esquina). React usa la clave como nombre.
+function YYMakeCoreHider(names)
+    local H = { On = false, Hidden = {}, Conns = {}, Loop = nil }
+    local function scan()
+        pcall(function()
+            for _, d in ipairs(game:GetService("CoreGui"):GetDescendants()) do
+                if names[d.Name] and d:IsA("GuiObject") and not H.Hidden[d] then
+                    H.Hidden[d] = true
+                    d.Visible = false
+                    table.insert(H.Conns, d:GetPropertyChangedSignal("Visible"):Connect(function()
+                        if H.On and d.Visible then d.Visible = false end
+                    end))
+                end
+            end
+        end)
+    end
+    function H.Set(on)
+        H.On = on
+        if H.Loop then H.Loop = nil end
+        if on then
+            scan()
+            local token = {}
+            H.Loop = token
+            task.spawn(function()
+                while H.Loop == token do
+                    task.wait(3)
+                    if H.Loop == token then scan() end
+                end
+            end)
+        else
+            for _, c in ipairs(H.Conns) do pcall(function() c:Disconnect() end) end
+            H.Conns = {}
+            for d in pairs(H.Hidden) do pcall(function() d.Visible = true end) end
+            H.Hidden = {}
+        end
+    end
+    return H
+end
+
+-- ---------- MENÚ EN VENTANA (v57: menú NUEVO de Evade) ----------
+-- Verificado en el dump de Evade del 19/10 (HLWN, versión 5060):
+--   · MenuService:Insert() hace: GameUIService:Clear() (borra el HUD) + require(Client.UI.Menu).new(copia de
+--     Assets.UI.Menu) + Menu:Show(). El menú viejo (Objects.Menu.Menu) quedó solo para las páginas "legacy".
+--   · Las páginas nuevas (Home, Shop, Missions, Event, Community) son ÚNICAS: cada una es un ScreenGui propio
+--     (HomePage, ShopPage, ...) que se inicializa una sola vez para el menú del juego. Por eso NO se crea un segundo
+--     menú: se usa el mismo MenuService.Menu (si no existe se crea igual que lo hace MenuService).
+--   · Menu:Show() llama a Scene.Enter() (mueve la cámara a la escena del menú, borra la NightVision, oculta los
+--     controles táctiles y pone música de lobby) y Menu:Hide() llama a Scene.Release() (reinicia sujeto y FOV de la
+--     cámara). Acá se hacen los mismos pasos de Show/Hide SIN esas dos llamadas: la partida no se toca.
+--   · Sin Scene.Enter, Scene.Load/Look no hacen nada: las vistas 3D (inventario, vista previa de la tienda) no se ven.
+--   · El contenido de cada ScreenGui del menú se pasa a una "pantalla virtual" escalada dentro de la ventana y al
+--     cerrar vuelve a su lugar. Las transiciones a pantalla completa (Swipe, EventButtonCorners) se apagan mientras
+--     la ventana está abierta.
+--   · Si el juego abre o cierra su menú (MenuService.Insert / Hide: al morir, al empezar la ronda) primero se cierra
+--     esta ventana, para no pelear por el mismo menú.
+-- La ventana se puede mover desde su barra, fijar con 📌 y cerrar con ✕ (o con el mismo toggle).
+function setupMenuWindow()
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local M = { Gui = nil, Menu = nil, Locked = false, Conn = nil, Toggle = nil,
+        MovedView = nil, ViewOldParent = nil, CamPart = nil, CamHooked = false, DataConns = {}, Stage = nil }
+    local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+    -- v57: piezas del menú nuevo (rutas verificadas en el dump del 19/10)
+    local function newMenuParts()
+        local ok, parts = pcall(function()
+            return {
+                Service = require(ReplicatedStorage.Services.UI.MenuService),
+                Hud = require(ReplicatedStorage.Client.UI.Menu.Hud),
+                Legacy = require(ReplicatedStorage.Client.UI.Menu.Legacy.LegacyPage),
+            }
+        end)
+        if not ok or type(parts) ~= "table" or type(parts.Service) ~= "table" or type(parts.Hud) ~= "table"
+            or type(parts.Legacy) ~= "table" then
+            return nil
+        end
+        return parts
+    end
+
+    -- v57: cierra la ventana: los mismos pasos de Menu:Hide() del juego, SIN Scene.Release (no toca tu cámara)
+    local function closeMenu()
+        if M.Conn then M.Conn:Disconnect() M.Conn = nil end
+        for _, c in ipairs(M.DataConns) do pcall(function() c:Disconnect() end) end
+        M.DataConns = {}
+        local menu, parts = M.Menu, M.Parts
+        M.Menu = nil
+        if menu and parts then
+            pcall(function()
+                if menu._isShown then
+                    menu._isShown = false
+                    menu._generation = (menu._generation or 0) + 1
+                    menu.UI.Enabled = false
+                    pcall(parts.Legacy.SetLive, false)
+                    menu._isClosingPage = true
+                    local page = menu._pages and menu._pages[menu.View]
+                    if page and page.Close then pcall(page.Close) end
+                    menu._isClosingPage = false
+                    menu._isReturnQueued = false
+                    menu.Transitioning = false
+                    pcall(parts.Legacy.SetTransitioning, false)
+                    menu.View = "Home"
+                    pcall(function() menu._router:Reset() end)
+                    pcall(parts.Hud.Release)
+                end
+            end)
+        end
+        -- v58: salir del escenario 3D del juego (cámara, controles táctiles y música vuelven) y devolver NightVision
+        if M.SceneEntered then
+            M.SceneEntered = false
+            pcall(function() require(ReplicatedStorage.Client.UI.Menu.Scene).Release() end)
+            local nv = M.SavedNightVision
+            M.SavedNightVision = nil
+            if nv then
+                pcall(function()
+                    local Lighting = game:GetService("Lighting")
+                    if not Lighting:FindFirstChild("NightVision") then nv.Parent = Lighting else nv:Destroy() end
+                end)
+            end
+        end
+        -- el contenido vuelve a sus ScreenGui originales
+        for _, mirror in ipairs(M.Mirrors or {}) do
+            pcall(function()
+                for _, child in ipairs(mirror.Frame:GetChildren()) do
+                    child.Parent = mirror.Gui
+                end
+                mirror.Frame:Destroy()
+            end)
+        end
+        M.Mirrors = {}
+        -- chat, lista de jugadores y mouse como estaban antes de abrir
+        if M.Saved then
+            local saved = M.Saved
+            M.Saved = nil
+            pcall(function() saved.Chat:SetChatVisible(saved.ChatVisible) end)
+            pcall(function() game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, saved.PlayerList) end)
+            pcall(function() ReplicatedStorage.Services.UI.SharedUIService.SetMouseActive:Fire("Menu", nil) end)
+        end
+        M.Parts = nil
+        if M.Gui then pcall(function() M.Gui:Destroy() end) end
+        M.Gui = nil
+    end
+
+    -- v57: si el juego abre o cierra SU menú (morir, empezar ronda), primero se cierra esta ventana
+    local function hookMenuService(service)
+        if M.ServiceHooked then return end
+        local origInsert, origHide = service.Insert, service.Hide
+        if type(origInsert) ~= "function" or type(origHide) ~= "function" then return end
+        local function release()
+            if M.Menu then
+                closeMenu()
+                if M.Toggle and M.Toggle.SetValue then pcall(M.Toggle.SetValue, false) end
+            end
+        end
+        local okSet = pcall(function()
+            service.Insert = function(self, ...)
+                release()
+                return origInsert(self, ...)
+            end
+            service.Hide = function(self, ...)
+                release()
+                return origHide(self, ...)
+            end
+        end)
+        M.ServiceHooked = okSet
+    end
+
+    local function openMenu()
+        closeMenu()
+        local parts = newMenuParts()
+        local template = ReplicatedStorage:FindFirstChild("Assets") and ReplicatedStorage.Assets:FindFirstChild("UI") and ReplicatedStorage.Assets.UI:FindFirstChild("Menu")
+        if not parts or not template then
+            warn("[Menú] No se encontró el menú nuevo de Evade (Client.UI.Menu / MenuService)")
+            return false
+        end
+        local service = parts.Service
+        hookMenuService(service)
+
+        -- el menú del juego (el mismo objeto que usa MenuService); si todavía no existe se crea igual que MenuService:Insert
+        local menu = service.Menu
+        if menu == nil then
+            local okNew, created = pcall(function()
+                local clone = template:Clone()
+                local m = require(ReplicatedStorage.Client.UI.Menu).new(clone)
+                clone.Parent = PlayerGui
+                return m
+            end)
+            if not okNew or type(created) ~= "table" then
+                warn("[Menú] " .. tostring(created))
+                return false
+            end
+            service.Menu = created
+            menu = created
+        end
+        if type(menu.IsShown) == "function" and menu:IsShown() then
+            -- el menú real ya está en pantalla (lobby / muerto): no se lo saca de ahí
+            notifyLoadStatus("El menú de Evade ya está abierto", 4, "Evade's menu is already open")
+            return false
+        end
+
+        -- ventana: la arma la librería (YinYang.Kit.HostWindow) con el tema activo; acá solo se monta el menú adentro
+        local K = _G.YinYang and _G.YinYang.Kit
+        if not K or not K.HostWindow then
+            warn("[Menú] La librería UI no tiene el kit de ventanas (actualizala)")
+            return false
+        end
+        local W
+        W = K.HostWindow({Name = "YYMenuWindow", DisplayOrder = 90, Locked = M.Locked,
+            Title = scriptText("MENÚ  ·  arrastrá para mover", "MENU  ·  drag to move"),
+            OnLock = function(locked)
+                M.Locked = locked
+                W:SetTitle(locked and scriptText("MENÚ  ·  fijado", "MENU  ·  locked") or scriptText("MENÚ  ·  arrastrá para mover", "MENU  ·  drag to move"))
+            end,
+            OnClose = function()
+                closeMenu()
+                if M.Toggle and M.Toggle.SetValue then M.Toggle.SetValue(false) end
+                return true
+            end})
+        local body = W.Body
+        M.Gui = W.Gui
+        M.Parts = parts
+
+        -- guardar lo que el menú cambia (Hud.Set: chat y lista de jugadores; MenuService: mouse libre)
+        local saved = { PlayerList = false, ChatVisible = true, Chat = nil }
+        pcall(function() saved.PlayerList = game:GetService("StarterGui"):GetCoreGuiEnabled(Enum.CoreGuiType.PlayerList) end)
+        pcall(function()
+            saved.Chat = require(ReplicatedStorage.Services.UI.ChatService)
+            saved.ChatVisible = saved.Chat.ChatVisible ~= false
+        end)
+        M.Saved = saved
+
+        -- pasos de Menu:Show() del juego; Scene.Enter se hace aparte (v58, más abajo) para que se vean los modelos 3D
+        local okShow, errShow = pcall(function()
+            menu._isShown = true
+            menu._generation = (menu._generation or 0) + 1
+            menu.UI.Enabled = true
+            if not menu._isBuilt then
+                menu._isBuilt = true
+                menu:_build()
+            end
+            menu.UI.Full.Visible = LocalPlayer:GetAttribute("Full") == true
+        end)
+        if not okShow then
+            M.Menu = menu
+            warn("[Menú] " .. tostring(errShow))
+            closeMenu()
+            return false
+        end
+        M.Menu = menu
+
+        -- v58: tienda e inventario muestran los modelos 3D en el escenario del juego (Scene.Load("Warehouse") y
+        -- Viewmodel); Scene.Load no hace nada sin Scene.Enter (verificado en Client.UI.Menu.Scene, v5100).
+        -- Scene.Enter borra Lighting.NightVision: se guarda una copia y se devuelve al cerrar.
+        pcall(function()
+            local Lighting = game:GetService("Lighting")
+            local nv = Lighting:FindFirstChild("NightVision")
+            M.SavedNightVision = nil
+            if nv then
+                local old = nv.Archivable
+                nv.Archivable = true
+                M.SavedNightVision = nv:Clone()
+                nv.Archivable = old
+            end
+            require(ReplicatedStorage.Client.UI.Menu.Scene).Enter()
+            M.SceneEntered = true
+        end)
+
+        -- pantalla virtual: tamaño real de la pantalla, escalada para entrar en la ventana
+        local clip = YYKitMake("Frame")
+        clip.Name = "MenuUI"
+        clip.Size = UDim2.fromScale(1, 1)
+        clip.BackgroundTransparency = 1
+        clip.ClipsDescendants = true
+        clip.Parent = body
+        local screen = YYKitMake("Frame")
+        screen.Name = "Screen"
+        screen.AnchorPoint = Vector2.new(0.5, 0.5)
+        screen.Position = UDim2.fromScale(0.5, 0.5)
+        screen.BackgroundTransparency = 1
+        screen.Parent = clip
+        local scale = Instance.new("UIScale")
+        scale.Parent = screen
+        local function fit()
+            local full = menu.UI.AbsoluteSize
+            local box = clip.AbsoluteSize
+            if full.X <= 0 or full.Y <= 0 or box.X <= 0 or box.Y <= 0 then return end
+            screen.Size = UDim2.fromOffset(full.X, full.Y)
+            scale.Scale = math.min(box.X / full.X, box.Y / full.Y)
+        end
+        fit()
+
+        -- se pasa el contenido de cada ScreenGui del menú (orden = DisplayOrder) a la pantalla virtual
+        local guis = { menu.UI }
+        for _, name in ipairs({ "HomePage", "ShopPage", "MissionsPage", "EventPage", "CommunityPage", "InventoryPage" }) do
+            local g = PlayerGui:FindFirstChild(name)
+            if g and g:IsA("ScreenGui") and g ~= menu.UI then guis[#guis + 1] = g end
+        end
+        table.sort(guis, function(a, b) return a.DisplayOrder < b.DisplayOrder end)
+        M.Mirrors = {}
+        local mirrorOfMenu = nil
+        for i, g in ipairs(guis) do
+            local frame = YYKitMake("Frame")
+            frame.Name = "YY_" .. g.Name
+            frame.Size = UDim2.fromScale(1, 1)
+            frame.BackgroundTransparency = 1
+            frame.ZIndex = i
+            frame.Visible = g.Enabled
+            frame.Parent = screen
+            for _, child in ipairs(g:GetChildren()) do
+                pcall(function() child.Parent = frame end)
+            end
+            local mirror = { Gui = g, Frame = frame }
+            M.Mirrors[#M.Mirrors + 1] = mirror
+            if g == menu.UI then mirrorOfMenu = frame end
+            -- la página se muestra/oculta con Enabled del ScreenGui: se copia a la pantalla virtual
+            M.DataConns[#M.DataConns + 1] = g:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if M.Menu == menu then frame.Visible = g.Enabled end
+            end)
+            -- lo que el juego agregue después al ScreenGui también va a la ventana
+            M.DataConns[#M.DataConns + 1] = g.ChildAdded:Connect(function(child)
+                task.defer(function()
+                    if M.Menu == menu and child.Parent == g and frame.Parent then
+                        pcall(function() child.Parent = frame end)
+                    end
+                end)
+            end)
+        end
+
+        -- el reloj de la ronda (Hud) se dibuja en la copia de la ventana
+        pcall(parts.Hud.Enter, mirrorOfMenu or menu.UI)
+        local okHome, errHome = pcall(function()
+            parts.Legacy.Shown()
+            parts.Legacy.SetLive(true)
+            local home = menu._pages.Home
+            menu.View = home.Name
+            home.Open(nil)
+            menu._router:Reset()
+            menu._router:CommitView(home.Name, nil)
+        end)
+        if not okHome then
+            warn("[Menú] " .. tostring(errHome))
+            closeMenu()
+            return false
+        end
+        -- mouse libre mientras la ventana está abierta (lo mismo que hace MenuService)
+        pcall(function() ReplicatedStorage.Services.UI.SharedUIService.SetMouseActive:Fire("Menu", true) end)
+
+        -- transiciones a pantalla completa del menú: apagadas mientras la ventana está abierta
+        local function quiet(g)
+            if not (g and g:IsA("ScreenGui")) then return end
+            if g.Name ~= "Swipe" and g.Name ~= "EventButtonCorners" then return end
+            if g.Enabled then g.Enabled = false end
+            M.DataConns[#M.DataConns + 1] = g:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if M.Menu == menu and g.Enabled then g.Enabled = false end
+            end)
+        end
+        for _, g in ipairs(PlayerGui:GetChildren()) do quiet(g) end
+        M.DataConns[#M.DataConns + 1] = PlayerGui.ChildAdded:Connect(function(g)
+            if M.Menu == menu then task.defer(quiet, g) end
+        end)
+
+        -- la escala sigue al tamaño de la ventana
+        M.Conn = RunService.RenderStepped:Connect(function()
+            if M.Menu == menu then fit() end
+        end)
+        -- entrada suave: la hace la ventana de la librería (W:Show al crearse)
+        return true
+    end
+
+    YYSectionHeader(TabExtra, 6.50, "INTERFAZ", "INTERFACE")
+    YYPlace(TabExtra, 6.51)
+    if isSolara then
+        TabExtra:CreateLabel("Menú: no disponible en Solara", "Menu: not available on Solara", 11)
+    end
+    M.Toggle = TabExtra:CreateFloatingToggle("Menú", "Menu", false, function(enabled)
+        if not enabled then closeMenu() return end
+        if isSolara or not openMenu() then
+            task.defer(function() if M.Toggle and M.Toggle.SetValue then M.Toggle.SetValue(false) end end)
+        end
+    end)
+
+    YYPlace(TabExtra, 6.52)
+    local unibar = YYMakeCoreHider({ UnibarLeftFrame = true })
+    TabExtra:CreateToggle("Ocultar chat, menú y voz", "Hide chat, menu and voice", false, function(enabled)
+        unibar.Set(enabled)
+    end)
+    local robloxButton = YYMakeCoreHider({ MenuIconHolder = true, MenuIcon = true })
+    TabExtra:CreateToggle("Ocultar botón de Roblox", "Hide Roblox button", false, function(enabled)
+        robloxButton.Set(enabled)
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupMenuWindow)
+
+-- ===== MINIMAPA 2D (Extra › Interfaz) =====
+-- Radar en la esquina: jugadores, caídos y nextbots de workspace.Players (atributo Team: "PlayerTeam" / "Nextbot",
+-- AI=true en bots; verificado en la extracción de Esquivar v5100). El de arriba del radar es hacia donde mira la cámara.
+function setupMiniMap()
+    local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+    local MM = { Gui = nil, Conn = nil, Dots = {}, Range = 150, Downed = {}, DownedAt = 0, Prev = {} }
+    local SIZE = 170
+    -- v66: tamaño, posición (arrastrable con "Mover minimapa") y zoom automático, guardados en las opciones
+    local function persisted(key)
+        return YYPersist and YYPersist.Data and YYPersist.Data.opts and YYPersist.Data.opts[key]
+    end
+    SIZE = tonumber(persisted("MM|size")) or SIZE
+    MM.Move, MM.AutoZoom, MM.Zoom, MM.DragConns = false, persisted("MM|autozoom") ~= false, nil, {}
+
+    local function colors()
+        local p = (type(GetAvatarPalette) == "function" and GetAvatarPalette()) or {}
+        return {
+            Back = p.Background or Color3.fromRGB(15, 15, 18),
+            Stroke = p.Accent or Color3.fromRGB(255, 255, 255),
+            Me = p.Accent or Color3.fromRGB(255, 255, 255),
+            Player = Color3.fromRGB(90, 220, 130),
+            Downed = Color3.fromRGB(255, 170, 40),
+            Bot = Color3.fromRGB(255, 70, 70),
+            Other = Color3.fromRGB(255, 220, 80),
+        }
+    end
+
+    -- caídos: mismo método que nearestDowned (CharService:GetCharacters, State.State == "Downed")
+    local function refreshDowned()
+        local set = {}
+        local cs = FindCharService and FindCharService()
+        if cs then
+            local ok, chars = pcall(function() return cs:GetCharacters() end)
+            if ok and type(chars) == "table" then
+                for i = 1, #chars do
+                    local v = chars[i]
+                    if type(v) == "table" and v.PrimaryPart then
+                        local okS, state = pcall(function() return v.State and v.State.State end)
+                        if okS and state == "Downed" and v.PrimaryPart.Parent then
+                            set[v.PrimaryPart.Parent] = true
+                        end
+                    end
+                end
+            end
+        end
+        MM.Downed = set
+    end
+
+    local function makeDot(parent, size, zindex)
+        local d = YYKitMake("Frame")
+        d.AnchorPoint = Vector2.new(0.5, 0.5)
+        d.Size = UDim2.fromOffset(size, size)
+        d.BorderSizePixel = 0
+        d.ZIndex = zindex
+        local c = YYKitMake("UICorner")
+        c.CornerRadius = UDim.new(0.5, 0)
+        c.Parent = d
+        d.Parent = parent
+        return d
+    end
+
+    local function destroy()
+        if MM.Conn then MM.Conn:Disconnect() MM.Conn = nil end
+        for _, c in ipairs(MM.DragConns) do pcall(function() c:Disconnect() end) end
+        MM.DragConns = {}
+        if MM.Gui then pcall(function() MM.Gui:Destroy() end) end
+        MM.Gui, MM.Dots = nil, {}
+    end
+
+    local function create()
+        destroy()
+        local col = colors()
+        local gui = YYKitMake("ScreenGui")
+        gui.Name = "YYMiniMap"
+        gui.ResetOnSpawn = false
+        gui.DisplayOrder = 50
+        gui.IgnoreGuiInset = true

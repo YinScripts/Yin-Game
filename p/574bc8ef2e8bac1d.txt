@@ -1,0 +1,597 @@
+            end
+            return original(data, ...)
+        end
+        RangeCfg.Hooked = true
+        return true
+    end
+
+    local function rangeSteps()
+        return math.max(1, math.floor(G.Range / STEP + 0.5))
+    end
+
+    local rangeLabel
+    local function updateRange()
+        local steps = rangeSteps()
+        if G.Enabled and steps > 1 and not isSolara then
+            installRangeHook()
+        end
+        RangeCfg.Steps = (G.Enabled and RangeCfg.Hooked) and steps or 1
+        if isSolara then
+            setLabel(rangeLabel, "Alcance: en Solara queda el original (" .. STEP .. " studs)",
+                "Range: Solara keeps the original (" .. STEP .. " studs)")
+        elseif not G.Enabled then
+            setLabel(rangeLabel, "Alcance: original (" .. STEP .. " studs) · activá Mejorar gancho",
+                "Range: original (" .. STEP .. " studs) · turn on Boost grapple")
+        else
+            setLabel(rangeLabel, "Alcance real: " .. (RangeCfg.Steps * STEP) .. " studs",
+                "Actual range: " .. (RangeCfg.Steps * STEP) .. " studs")
+        end
+    end
+
+    local boostToggle
+    boostToggle = TabExtra:CreateToggle("Mejorar gancho", "Boost grapple", false, function(enabled)
+        G.Enabled = enabled
+        if not apply() and enabled then
+            warn("[Gancho] No se encontró la plantilla del gancho (ReplicatedStorage.Objects.Game.ToolProfile.ViewmodelVisuals.Types.Grapple.SpringConstraint)")
+            G.Enabled = false
+            if boostToggle and boostToggle.SetValue then boostToggle.SetValue(false) end
+        end
+        updateRange()
+    end)
+    TabExtra:CreateSlider("Pull %", 25, 600, 100, function(value)
+        G.Pull = tonumber(value) or 100
+        if G.Enabled then apply() end
+    end)
+    TabExtra:CreateSlider("Damping %", 0, 200, 100, function(value)
+        G.Damp = tonumber(value) or 100
+        if G.Enabled then apply() end
+    end)
+    if not isSolara then
+        TabExtra:CreateSlider("Range", STEP, STEP * 5, STEP, function(value)
+            G.Range = tonumber(value) or STEP
+            updateRange()
+        end)
+    end
+    rangeLabel = TabExtra:CreateLabel("Alcance: original", "Range: original", 11)
+    updateRange()
+
+    -- ---------- PARED INVISIBLE (funciona también en Solara: no usa require) ----------
+    local Wall = { On = false, Part = nil, Conn = nil, Tool = nil, HasGrapple = false, NextToolCheck = 0 }
+
+    local function removeWall()
+        if Wall.Part then pcall(function() Wall.Part:Destroy() end) end
+        Wall.Part = nil
+    end
+
+    local function ensureWall()
+        if Wall.Part then
+            -- se reutiliza la misma pared (se oculta con Parent = nil); si algo la destruyó, se crea otra
+            local ok = pcall(function() Wall.Part.Parent = Workspace end)
+            if ok then return Wall.Part end
+            Wall.Part = nil
+        end
+        local p = Instance.new("Part")
+        p.Name = "YYGrappleWall"
+        p.Size = Vector3.new(18, 18, 1)
+        p.Anchored = true
+        p.CanCollide = true      -- el tiro ignora partes con CanCollide = false
+        p.CanQuery = true
+        p.CanTouch = false
+        p.CastShadow = false
+        p.Material = Enum.Material.SmoothPlastic
+        p.Transparency = 0.995   -- con 1 exacto el tiro la atraviesa
+        p.Parent = Workspace     -- fuera de Effects / Players / Rigs (que el tiro ignora)
+        Wall.Part = p
+        return p
+    end
+
+    -- busca el gancho en la herramienta del rig visual (igual que hace el juego: partes Grapple / Grapple1 / Grapple2)
+    local function grappleTool()
+        local now = os.clock()
+        if now < Wall.NextToolCheck then return Wall.HasGrapple and Wall.Tool or nil end
+        Wall.NextToolCheck = now + 0.25
+        Wall.HasGrapple, Wall.Tool = false, nil
+        local rigs = Workspace:FindFirstChild("Rigs")
+        local rig = rigs and rigs:FindFirstChild(LocalPlayer.Name)
+        local tool = rig and rig:FindFirstChild("Tool")
+        if tool then
+            for _, d in ipairs(tool:GetDescendants()) do
+                if d:IsA("BasePart") and (d.Name == "Grapple" or d.Name == "Grapple1" or d.Name == "Grapple2") then
+                    Wall.HasGrapple, Wall.Tool = true, tool
+                    break
+                end
+            end
+        end
+        return Wall.HasGrapple and Wall.Tool or nil
+    end
+
+    -- tu tiro en vuelo o enganchado (el juego lo pone en workspace.Effects.Ignore.Projectiles con Creator = tu Tag)
+    local function myShot()
+        local char = LocalPlayer.Character
+        local tag = char and char:GetAttribute("Tag")
+        local effects = Workspace:FindFirstChild("Effects")
+        local ignore = effects and effects:FindFirstChild("Ignore")
+        local folder = ignore and ignore:FindFirstChild("Projectiles")
+        if not (folder and tag ~= nil) then return nil end
+        for _, child in ipairs(folder:GetChildren()) do
+            if child.Name == "Grapple" and child:GetAttribute("Creator") == tag then return child end
+        end
+        return nil
+    end
+
+    -- mismo raycast que el juego: excluye Effects/Players/Rigs, salta Transparency==1 o CanCollide==false
+    local function castLikeGame(origin, direction)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.IgnoreWater = true
+        local list = {}
+        for _, name in ipairs({ "Effects", "Players", "Rigs" }) do
+            local f = Workspace:FindFirstChild(name)
+            if f then table.insert(list, f) end
+        end
+        if Wall.Part then table.insert(list, Wall.Part) end
+        params.FilterDescendantsInstances = list
+        pcall(function() params.CollisionGroup = "Raycast" end)
+        for _ = 1, 16 do
+            local hit = Workspace:Raycast(origin, direction, params)
+            if not hit then return nil end
+            if hit.Instance.Transparency ~= 1 and hit.Instance.CanCollide ~= false then return hit end
+            table.insert(list, hit.Instance)
+            params.FilterDescendantsInstances = list
+        end
+        return nil
+    end
+
+    local function wallStep()
+        local tool = grappleTool()
+        if not tool then
+            if Wall.Part and Wall.Part.Parent then Wall.Part.Parent = nil end
+            return
+        end
+        local shot = myShot()
+        if shot or tool:GetAttribute("GrappleActive") then
+            -- tiro en curso: la pared queda quieta; ya enganchado, deja de chocar contigo
+            if Wall.Part and (shot == nil or shot:GetAttribute("Done") == true) then
+                Wall.Part.CanCollide = false
+                Wall.Part.CanQuery = false
+            end
+            return
+        end
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local camera = Workspace.CurrentCamera
+        if not (hrp and camera) then return end
+        local headPos = hrp:FindFirstChild("HeadPos")
+        local origin = (headPos and headPos:IsA("Attachment")) and headPos.WorldPosition or (hrp.Position + Vector3.new(0, 1.5, 0))
+        local look = camera.CFrame.LookVector
+        local reach = STEP * (RangeCfg.Steps or 1) - WALL_MARGIN
+        if castLikeGame(origin, look * reach) then
+            -- hay algo real dentro del alcance: no hace falta pared
+            if Wall.Part and Wall.Part.Parent then Wall.Part.Parent = nil end
+            return
+        end
+        local part = ensureWall()
+        part.CanCollide = true
+        part.CanQuery = true
+        local center = origin + look * reach
+        part.CFrame = CFrame.lookAt(center, center + look)
+        if part.Parent ~= Workspace then part.Parent = Workspace end
+    end
+
+    TabExtra:CreateToggle("Pared al límite", "Edge Wall", false, function(enabled)
+        Wall.On = enabled
+        if Wall.Conn then Wall.Conn:Disconnect() Wall.Conn = nil end
+        if enabled then
+            Wall.Conn = RunService.RenderStepped:Connect(function()
+                local ok, err = pcall(wallStep)
+                if not ok then warn("[Gancho] Pared: " .. tostring(err)) end
+            end)
+        else
+            removeWall()
+        end
+    end)
+
+    -- ---------- MIRA DEL GANCHO: dónde se va a enganchar antes de disparar ----------
+    -- Simula el tiro igual que GenericImpulse.Types.Assets.Projectile: pasos de 0.2 s, velocidad 470,
+    -- gravedad (0, -6, 0) del GrappleHook, mismo filtro de raycast. Si "Pared al límite" está prendida,
+    -- la pared también cuenta (el tiro real se agarra ahí).
+    local Aim = { Conn = nil, Part = nil, Gui = nil, Ring = nil, Dot = nil, Label = nil }
+    local AIM_SPEED, AIM_PERIOD, AIM_GRAVITY = 470, 0.2, Vector3.new(0, -6, 0)
+
+    local function aimRemove()
+        if Aim.Part then pcall(function() Aim.Part:Destroy() end) end
+        Aim.Part, Aim.Gui, Aim.Ring, Aim.Dot, Aim.Label = nil, nil, nil, nil, nil
+    end
+
+    local function aimEnsure()
+        if Aim.Part and Aim.Part.Parent then return end
+        local p = Instance.new("Part")
+        p.Name = "YYGrappleAim"
+        p.Size = Vector3.new(0.2, 0.2, 0.2)
+        p.Transparency = 1
+        p.Anchored = true
+        p.CanCollide, p.CanQuery, p.CanTouch = false, false, false
+        p.Parent = Workspace
+        local gui = Instance.new("BillboardGui")
+        gui.Size = UDim2.fromOffset(90, 64)
+        gui.AlwaysOnTop = true
+        gui.LightInfluence = 0
+        gui.Adornee = p
+        gui.Parent = p
+        local ring = YYKitMake("Frame")
+        ring.AnchorPoint = Vector2.new(0.5, 0.5)
+        ring.Position = UDim2.new(0.5, 0, 0, 16)
+        ring.Size = UDim2.fromOffset(26, 26)
+        ring.BackgroundTransparency = 1
+        ring.Parent = gui
+        local rc = YYKitMake("UICorner") rc.CornerRadius = UDim.new(1, 0) rc.Parent = ring
+        local rs = YYKitMake("UIStroke") rs.Thickness = 2.5 rs.Parent = ring
+        local dot = YYKitMake("Frame")
+        dot.AnchorPoint = Vector2.new(0.5, 0.5)
+        dot.Position = UDim2.fromScale(0.5, 0.5)
+        dot.Size = UDim2.fromOffset(7, 7)
+        dot.BorderSizePixel = 0
+        dot.Parent = ring
+        local dc = YYKitMake("UICorner") dc.CornerRadius = UDim.new(1, 0) dc.Parent = dot
+        local label = YYKitMake("TextLabel")
+        label.AnchorPoint = Vector2.new(0.5, 0)
+        label.Position = UDim2.new(0.5, 0, 0, 33)
+        label.Size = UDim2.fromOffset(0, 18)
+        label.AutomaticSize = Enum.AutomaticSize.X
+        label.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+        label.BackgroundTransparency = 0.25
+        label.Font = Enum.Font.GothamBold
+        label.TextSize = 11
+        label.TextColor3 = Color3.new(1, 1, 1)
+        label.Parent = gui
+        local lc = YYKitMake("UICorner") lc.CornerRadius = UDim.new(1, 0) lc.Parent = label
+        local lp = YYKitMake("UIPadding") lp.PaddingLeft = UDim.new(0, 7) lp.PaddingRight = UDim.new(0, 7) lp.Parent = label
+        -- el aro late suave (tween nativo)
+        game:GetService("TweenService"):Create(ring, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Size = UDim2.fromOffset(32, 32) }):Play()
+        Aim.Part, Aim.Gui, Aim.Ring, Aim.Dot, Aim.Label = p, gui, rs, dot, label
+    end
+
+    -- mismo raycast del juego, pero contando la pared invisible (el tiro real se agarra en ella)
+    local function aimCast(origin, direction)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.IgnoreWater = true
+        local list = {}
+        for _, name in ipairs({ "Effects", "Players", "Rigs" }) do
+            local f = Workspace:FindFirstChild(name)
+            if f then table.insert(list, f) end
+        end
+        if Aim.Part then table.insert(list, Aim.Part) end
+        params.FilterDescendantsInstances = list
+        pcall(function() params.CollisionGroup = "Raycast" end)
+        for _ = 1, 16 do
+            local hit = Workspace:Raycast(origin, direction, params)
+            if not hit then return nil end
+            if hit.Instance.Transparency ~= 1 and hit.Instance.CanCollide ~= false then return hit end
+            table.insert(list, hit.Instance)
+            params.FilterDescendantsInstances = list
+        end
+        return nil
+    end
+
+    local function aimStep()
+        local tool = grappleTool()
+        local shot = tool and myShot()
+        if not tool or shot or tool:GetAttribute("GrappleActive") then
+            if Aim.Gui then Aim.Gui.Enabled = false end
+            return
+        end
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local camera = Workspace.CurrentCamera
+        if not (hrp and camera) then return end
+        local headPos = hrp:FindFirstChild("HeadPos")
+        local pos = (headPos and headPos:IsA("Attachment")) and headPos.WorldPosition or (hrp.Position + Vector3.new(0, 1.5, 0))
+        local start = pos
+        local velocity = camera.CFrame.LookVector * AIM_SPEED
+        local steps = math.max(1, tonumber(RangeCfg.Steps) or 1)
+        local hitPos, hitWall = nil, false
+        for _ = 1, steps do
+            velocity = velocity + AIM_GRAVITY * AIM_PERIOD
+            local nextPos = pos + velocity * AIM_PERIOD
+            local hit = aimCast(pos, nextPos - pos)
+            if hit then
+                hitPos = hit.Position
+                hitWall = Wall.Part ~= nil and hit.Instance == Wall.Part
+                break
+            end
+            pos = nextPos
+        end
+        aimEnsure()
+        Aim.Gui.Enabled = true
+        local green, gold, red = Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 205, 80), Color3.fromRGB(255, 90, 90) -- "green" ahora es blanco
+        if hitPos then
+            Aim.Part.CFrame = CFrame.new(hitPos)
+            local c = hitWall and gold or green
+            Aim.Ring.Color, Aim.Dot.BackgroundColor3 = c, c
+            local meters = math.floor((hitPos - start).Magnitude + 0.5)
+            Aim.Label.Text = (hitWall and scriptText("Pared · ", "Wall · ") or "") .. meters .. " m"
+        else
+            Aim.Part.CFrame = CFrame.new(pos)
+            Aim.Ring.Color, Aim.Dot.BackgroundColor3 = red, red
+            Aim.Label.Text = scriptText("Fuera de alcance", "Out of range")
+        end
+    end
+
+    TabExtra:CreateToggle("Mira del gancho", "Grapple Aim", false, function(enabled)
+        if Aim.Conn then Aim.Conn:Disconnect() Aim.Conn = nil end
+        if enabled then
+            Aim.Conn = RunService.RenderStepped:Connect(function()
+                local ok, err = pcall(aimStep)
+                if not ok then warn("[Gancho] Mira: " .. tostring(err)) end
+            end)
+        else
+            aimRemove()
+        end
+    end)
+    TabExtra:CreateDivider()
+
+    -- lee los valores originales apenas exista la plantilla (sin cambiarlos)
+    task.spawn(function()
+        for _ = 1, 30 do
+            local spring = template()
+            if spring then
+                readOriginal(spring)
+                return
+            end
+            task.wait(2)
+        end
+    end)
+end
+pcall(setupGrappleSection)
+
+-- ===== CARGAR JUGADOR (Carry) =====
+-- Verificado en el código del juego: ReplicatedStorage.Objects.Game.Character.Shared.StateInfo tiene los estados
+-- CarryIdle / CarryMove / CarryCrouchIdle / CarryCrouchMove / CarrySlide / CarrySlideAir / CarryAir
+-- (Requirements.Carrying = true) con CanUseTools = false y Movement.CanJump = false. ToolProfile, Usables y
+-- Movement leen esas tablas en vivo (GetState), así que cambiarlas en el módulo real alcanza.
+-- Necesita require → no se usa en Solara (allí require da una copia y el cambio no llegaría al juego).
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupCarrySection()
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local C = { Tools = false, Jump = false, Mod = nil }
+    -- originales guardados en getgenv: si el script se re-ejecuta con algo encendido, no se pierden
+    env.YYCarryOrig = env.YYCarryOrig or {}
+    local Orig = env.YYCarryOrig
+
+    local function stateModule()
+        if C.Mod then return C.Mod end
+        if isSolara then return nil end
+        local ok, mod = pcall(function()
+            return require(ReplicatedStorage.Objects.Game.Character.Shared.StateInfo)
+        end)
+        if ok and type(mod) == "table" and type(mod.GetState) == "function" then C.Mod = mod end
+        return C.Mod
+    end
+
+    local function carryStates(mod)
+        local list = {}
+        if type(mod.States) == "table" then
+            for _, st in ipairs(mod.States) do
+                if type(st) == "table" and type(st.State) == "string" and type(st.Requirements) == "table" and st.Requirements.Carrying == true then
+                    table.insert(list, st)
+                end
+            end
+        end
+        if #list == 0 then
+            for _, name in ipairs({ "CarryIdle", "CarryMove", "CarryCrouchIdle", "CarryCrouchMove", "CarrySlide", "CarrySlideAir", "CarryAir" }) do
+                local st = mod:GetState(name)
+                if type(st) == "table" then table.insert(list, st) end
+            end
+        end
+        return list
+    end
+
+    local function apply()
+        local mod = stateModule()
+        if not mod then return false end
+        for _, st in ipairs(carryStates(mod)) do
+            local o = Orig[st.State]
+            if not o then
+                o = { CanUseTools = st.CanUseTools, CanUseUsables = st.CanUseUsables }
+                if type(st.Movement) == "table" then
+                    o.CanJump = st.Movement.CanJump
+                    o.JumpButtonVisible = st.Movement.JumpButtonVisible
+                end
+                Orig[st.State] = o
+            end
+            if C.Tools then
+                st.CanUseTools = true
+                if o.CanUseUsables ~= nil then st.CanUseUsables = true end
+            else
+                st.CanUseTools = o.CanUseTools
+                st.CanUseUsables = o.CanUseUsables
+            end
+            if type(st.Movement) == "table" then
+                if C.Jump then
+                    st.Movement.CanJump = true
+                    st.Movement.JumpButtonVisible = true
+                else
+                    st.Movement.CanJump = o.CanJump
+                    st.Movement.JumpButtonVisible = o.JumpButtonVisible
+                end
+            end
+        end
+        return true
+    end
+
+    YYPlace(TabExtra, 2.40)
+    if isSolara then
+        TabExtra:CreateLabel("No disponible en Solara", "Not available on Solara", 11)
+    end
+    local toolsToggle, jumpToggle
+    toolsToggle = TabExtra:CreateToggle("Objetos cargando", "Carry Items", false, function(enabled)
+        C.Tools = enabled
+        if not apply() and enabled then
+            warn("[Carry] No se pudo usar StateInfo (Solara o módulo no encontrado)")
+            C.Tools = false
+            if toolsToggle and toolsToggle.SetValue then toolsToggle.SetValue(false) end
+        end
+    end)
+    jumpToggle = TabExtra:CreateToggle("Saltar cargando", "Carry Jump", false, function(enabled)
+        C.Jump = enabled
+        if not apply() and enabled then
+            warn("[Carry] No se pudo usar StateInfo (Solara o módulo no encontrado)")
+            C.Jump = false
+            if jumpToggle and jumpToggle.SetValue then jumpToggle.SetValue(false) end
+        end
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupCarrySection)
+
+-- ===== MODO ESPACIO (gravedad cero, el personaje flota y gira como una roca) =====
+-- Verificado en el código del juego: el estado "Grappling" de StateInfo (prioridad 999999, Requirements.Grappling = true)
+-- pone PlatformStand = true, HumanoidRootPart.Massless = true, prende la fuerza "GrappleForce"
+-- (VectorForce hacia arriba = 8.684 × Gravity, cancela el peso) y usa RootPartOrientation "None" (nada te endereza).
+-- Es lo que se vio al quedar "trabado" enganchado antes de la pantalla de carga (MapLoading pausa la actualización).
+-- Esta opción mantiene DataRegistry "Grappling" = true en TU personaje (CharacterService:GetLocalCharacter) y el juego
+-- aplica solo todo lo anterior. Ojo: ese dato se le manda al servidor (DataRegistry.Set → UpdateCharacterDataRegistry).
+-- Como "Grappling" le gana a Downed / Ragdolling / Carried, mientras estás caído, en ragdoll o cargado se pausa sola.
+-- Necesita require → no se usa en Solara (allí require da una copia y puede matar al personaje).
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupSpaceSection()
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local S = { On = false, Conn = nil, CS = nil, Ours = false }
+
+    local function charService()
+        if S.CS then return S.CS end
+        if isSolara then return nil end
+        local ok, mod = pcall(function()
+            return require(ReplicatedStorage.Services.Asset.CharacterService)
+        end)
+        if ok and type(mod) == "table" and type(mod.GetLocalCharacter) == "function" then S.CS = mod end
+        return S.CS
+    end
+
+    local function localRegistry()
+        local cs = charService()
+        if not cs then return nil end
+        local ok, c = pcall(function() return cs:GetLocalCharacter() end)
+        if ok and type(c) == "table" and type(c.DataRegistry) == "table" then return c.DataRegistry end
+        return nil
+    end
+
+    local function paused(reg)
+        return reg:Get("Downed") == true or reg:Get("Ragdolling") == true or (reg:Get("Carried") or 0) ~= 0
+    end
+
+    -- Gravedad ajustable: el estado Grappling sigue cancelando el peso (y sigue sin nada que te enderece, así que
+    -- girás igual); encima se suma una fuerza propia hacia abajo = % de tu peso real. 0 % = cero, 100 % ≈ normal.
+    local G = { On = false, Pct = 30 }
+    local function removeGravity()
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local f = hrp:FindFirstChild("YYSpaceGravity")
+        if f then pcall(function() f:Destroy() end) end
+        local a = hrp:FindFirstChild("YYSpaceGravityAtt")
+        if a then pcall(function() a:Destroy() end) end
+    end
+    local function applyGravity()
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local att = hrp:FindFirstChild("YYSpaceGravityAtt")
+        if not att then
+            att = Instance.new("Attachment")
+            att.Name = "YYSpaceGravityAtt"
+            att.Parent = hrp
+        end
+        local f = hrp:FindFirstChild("YYSpaceGravity")
+        if not f then
+            f = Instance.new("VectorForce")
+            f.Name = "YYSpaceGravity"
+            f.RelativeTo = Enum.ActuatorRelativeTo.World
+            f.ApplyAtCenterOfMass = true
+            f.Attachment0 = att
+            f.Parent = hrp
+        end
+        f.Force = Vector3.new(0, -hrp.AssemblyMass * workspace.Gravity * (G.Pct / 100), 0)
+    end
+
+    local function step()
+        local reg = localRegistry()
+        if not reg then return end
+        if paused(reg) then
+            if S.Ours and reg:Get("Grappling") == true then reg:Set("Grappling", false) end
+            S.Ours = false
+            removeGravity()
+            return
+        end
+        if reg:Get("Grappling") ~= true then reg:Set("Grappling", true) end
+        S.Ours = true
+        if G.On and G.Pct > 0 then applyGravity() else removeGravity() end
+    end
+
+    local function stop()
+        removeGravity()
+        if S.Conn then S.Conn:Disconnect() S.Conn = nil end
+        if S.Ours then
+            local reg = localRegistry()
+            if reg then pcall(function() reg:Set("Grappling", false) end) end
+        end
+        S.Ours = false
+    end
+
+    YYPlace(TabExtra, 6.10)
+    if isSolara then
+        TabExtra:CreateLabel("No disponible en Solara", "Not available on Solara", 11)
+    end
+    local spaceToggle
+    spaceToggle = TabExtra:CreateToggle("Gravedad cero", "Zero Gravity", false, function(enabled)
+        S.On = enabled
+        stop()
+        if not enabled then return end
+        if not charService() then
+            warn("[Espacio] No se pudo usar CharacterService (Solara o módulo no encontrado)")
+            S.On = false
+            if spaceToggle and spaceToggle.SetValue then spaceToggle.SetValue(false) end
+            return
+        end
+        S.Conn = RunService.Heartbeat:Connect(function()
+            local ok, err = pcall(step)
+            if not ok then warn("[Espacio] " .. tostring(err)) end
+        end)
+    end)
+    TabExtra:CreateToggle("Gravedad ajustable", "Adjustable Gravity", false, function(enabled)
+        G.On = enabled
+        if not enabled then removeGravity() end
+    end)
+    YYSliderNames["Space Gravity %"] = "Gravedad espacio %"
+    TabExtra:CreateSlider("Space Gravity %", 0, 100, G.Pct, function(value)
+        G.Pct = tonumber(value) or 30
+    end)
+    TabExtra:CreateDivider()
+end
+pcall(setupSpaceSection)
+
+-- ===== GIRO 360 (Extra · Diversión) =====
+-- Gira tu HumanoidRootPart sin parar (lo ven los demás: tu cliente manda la física de tu personaje).
+-- Evade endereza la raíz de dos formas (verificado en Movement.RootPartOrienter): en el cliente le pone la CFrame
+-- mirando a la cámara en cada frame, y el servidor crea "OrienterAttachment.Orienter" en la raíz. Mientras gira,
+-- ese Orienter se apaga en tu cliente y la rotación se vuelve a poner justo antes de la física (Stepped) y
+-- antes de dibujar (RenderStepped). Al apagarlo todo vuelve como estaba.
+-- Funcion global (no local) por el limite de 200 registros del chunk principal.
+function setupSpinSection()
+    local Spin = { On = false, Speed = 1.5, Angle = 0, Conns = {}, Orienter = nil }
+
+    local function root()
+        local char = LocalPlayer.Character
+        return char and char:FindFirstChild("HumanoidRootPart")

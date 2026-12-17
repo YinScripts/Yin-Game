@@ -1,0 +1,506 @@
+            fullBrightState.Connection = RunService.Heartbeat:Connect(function()
+                if not fullBrightState.Enabled then
+                    return
+                end
+
+                applyFullBright()
+            end)
+        end
+    else
+        disconnectFullBrightConnection()
+        restoreFullBrightState()
+    end
+
+    if fullBrightHooks.SaveSettings then
+        pcall(function()
+            fullBrightHooks.SaveSettings()
+        end)
+    end
+end
+
+local savedOptions = {
+    EnableTeleportWalk = false,
+    EnableEnhancedJump = false,
+    EnableGravityMod = false,
+}
+
+local HttpService = game:GetService("HttpService")
+local SettingsFile = "EVADE_V52_Settings.json"
+
+function SaveSettings()
+    pcall(function()
+        local data = {
+            EnableTeleportWalk = Config.EnableTeleportWalk,
+            TeleportMovementSpeed = Config.TeleportMovementSpeed,
+            EnableEnhancedJump = Config.EnableEnhancedJump,
+            JumpHeight = Config.JumpHeight,
+            EnableInfiniteSlide = Config.EnableInfiniteSlide,
+            InfiniteSlideBoost = Config.InfiniteSlideBoost,
+            AutoJump = Config.AutoJump,
+            AutoJumpSpeed = Config.AutoJumpSpeed,
+            AutoCrouch = Config.AutoCrouch,
+            AutoCrouchSpeed = Config.AutoCrouchSpeed,
+            AutoCrouchNoPause = Config.AutoCrouchNoPause,
+            EnableJumpAcceleration = Config.EnableJumpAcceleration,
+            JumpAccelerationSpeed = Config.JumpAccelerationSpeed,
+            EnableGravityMod = Config.EnableGravityMod,
+            GravityScale = Config.GravityScale,
+            EnableFrontalJump = Config.EnableFrontalJump,
+            FrontalJumpSpeed = getgenv().FrontalJumpSpeed,
+            FrontalJumpHeight = getgenv().FrontalJumpHeight,
+            RampMultiplier = getgenv().RampMultiplier,
+            EnableRampMultiplier = Config.EnableRampMultiplier,
+            RampMultiplierValue = getgenv().RampMultiplierValue,
+            EnableFullBright = Config.EnableFullBright,
+            EnableAutoTicket = Config.EnableAutoTicket,
+            AutoTicketSpeed = Config.AutoTicketSpeed,
+            AutoTicketInstant = Config.AutoTicketInstant,
+            EnableAfkMap     = Config.EnableAfkMap,
+            EnableGagMap     = Config.EnableGagMap,
+            EnableAntiAfk    = Config.EnableAntiAfk,
+            EnableWhistleESP = Config.EnableWhistleESP,
+            EnableReviveAura = Config.EnableReviveAura,
+            EnableAutoSave   = Config.EnableAutoSave,
+            EnableEspDown    = Config.EnableEspDown,
+            EnableAutoCarry = Config.EnableAutoCarry,
+            CarryRange    = Config.CarryRange,
+            CarryInterval = Config.CarryInterval,
+            EnableAutoForceSpawn = Config.EnableAutoForceSpawn,
+            EnableAntiBot = Config.EnableAntiBot,
+            AntiBotDistance = Config.AntiBotDistance,
+            AntiBotCooldown = Config.AntiBotCooldown,
+            EnableAutoTrimp = Config.EnableAutoTrimp,
+            AutoTrimpMultiplier = Config.AutoTrimpMultiplier,
+            AutoTrimpFallSpeed = Config.AutoTrimpFallSpeed,
+            EnableTrimpTeleport = Config.EnableTrimpTeleport,
+            EnableSpeedMultiplier = Config.EnableSpeedMultiplier,
+            SpeedMultiplierValue = Config.SpeedMultiplierValue,
+            EnableEmoteSpeed = Config.EnableEmoteSpeed,
+            EmoteSpeedMultiplier = Config.EmoteSpeedMultiplier,
+            EnableLayerJumps = Config.EnableLayerJumps,
+            LayerJumpsCount = Config.LayerJumpsCount,
+            EnableImpulseJump = Config.EnableImpulseJump,
+            ImpulseJumpSpeed = Config.ImpulseJumpSpeed,
+            EnableBackJump = Config.EnableBackJump,
+            BackJumpSpeed = getgenv().BackJumpSpeed,
+            BackRampMultiplier = getgenv().BackRampMultiplier,
+            EnableFigure8  = Config.EnableFigure8,
+            Figure8Speed   = Config.Figure8Speed,
+            Figure8Radius  = Config.Figure8Radius,
+            EnableLissajous  = Config.EnableLissajous,
+            LissajousSpeed   = Config.LissajousSpeed,
+            LissajousRadius  = Config.LissajousRadius,
+            EnableSpiro      = Config.EnableSpiro,
+            SpiroSpeed       = Config.SpiroSpeed,
+            SpiroRadius      = Config.SpiroRadius,
+            SpiroRatio       = Config.SpiroRatio,
+            SpyderSpeed      = Config.SpyderSpeed,
+            SpyderHover      = Config.SpyderHover,
+            SpyderRotAlpha   = Config.SpyderRotAlpha,
+        }
+        writefile(SettingsFile, HttpService:JSONEncode(data))
+    end)
+end
+
+function LoadSettings()
+    local ok, result = pcall(function()
+        if isfile and isfile(SettingsFile) then
+            local content = readfile(SettingsFile)
+            if content and content ~= "" then
+                return HttpService:JSONDecode(content)
+            end
+        end
+        return nil
+    end)
+
+    if ok and result then
+        if result.EnableTeleportWalk ~= nil then Config.EnableTeleportWalk = result.EnableTeleportWalk end
+        if result.TeleportMovementSpeed ~= nil then Config.TeleportMovementSpeed = result.TeleportMovementSpeed end
+        if result.EnableEnhancedJump ~= nil then Config.EnableEnhancedJump = result.EnableEnhancedJump end
+        if result.JumpHeight ~= nil then Config.JumpHeight = result.JumpHeight end
+        if result.EnableInfiniteSlide ~= nil then Config.EnableInfiniteSlide = result.EnableInfiniteSlide end
+        if result.InfiniteSlideBoost ~= nil then Config.InfiniteSlideBoost = math.clamp(math.floor(tonumber(result.InfiniteSlideBoost) or 8), 1, 150) end
+        if result.AutoJump ~= nil then Config.AutoJump = result.AutoJump end
+        if result.AutoJumpSpeed ~= nil then Config.AutoJumpSpeed = math.clamp(tonumber(result.AutoJumpSpeed) or 1.5, 0.5, 8) end
+        if result.AutoCrouch ~= nil then Config.AutoCrouch = result.AutoCrouch end
+        if result.AutoCrouchSpeed ~= nil then Config.AutoCrouchSpeed = math.clamp(tonumber(result.AutoCrouchSpeed) or 1.5, 0.5, 100) end
+        if result.AutoCrouchNoPause ~= nil then Config.AutoCrouchNoPause = result.AutoCrouchNoPause == true end
+        if result.EnableJumpAcceleration ~= nil then Config.EnableJumpAcceleration = result.EnableJumpAcceleration end
+        if result.JumpAccelerationSpeed ~= nil then Config.JumpAccelerationSpeed = math.clamp(tonumber(result.JumpAccelerationSpeed) or 42, 30, 110) end
+        if result.EnableGravityMod ~= nil then Config.EnableGravityMod = result.EnableGravityMod end
+        if result.GravityScale ~= nil then Config.GravityScale = result.GravityScale end
+        if result.EnableFrontalJump ~= nil then Config.EnableFrontalJump = result.EnableFrontalJump end
+        if result.FrontalJumpSpeed ~= nil then getgenv().FrontalJumpSpeed = result.FrontalJumpSpeed end
+        if result.FrontalJumpHeight ~= nil then getgenv().FrontalJumpHeight = math.clamp(tonumber(result.FrontalJumpHeight) or 0, 0, 120) end
+        if result.RampMultiplier ~= nil then getgenv().RampMultiplier = result.RampMultiplier end
+        if result.EnableRampMultiplier ~= nil then Config.EnableRampMultiplier = result.EnableRampMultiplier end
+        if result.RampMultiplierValue ~= nil then getgenv().RampMultiplierValue = result.RampMultiplierValue end
+        if result.EnableFullBright ~= nil then Config.EnableFullBright = result.EnableFullBright end
+        if result.EnableAutoTicket ~= nil then Config.EnableAutoTicket = result.EnableAutoTicket end
+        if result.AutoTicketSpeed ~= nil then Config.AutoTicketSpeed = result.AutoTicketSpeed end
+        if result.AutoTicketInstant ~= nil then Config.AutoTicketInstant = result.AutoTicketInstant end
+        if result.EnableAfkMap     ~= nil then Config.EnableAfkMap     = result.EnableAfkMap     end
+        if result.EnableGagMap     ~= nil then Config.EnableGagMap     = result.EnableGagMap     end
+        if result.EnableAntiAfk    ~= nil then Config.EnableAntiAfk    = result.EnableAntiAfk    end
+        if result.EnableWhistleESP ~= nil then Config.EnableWhistleESP = result.EnableWhistleESP end
+        if result.EnableReviveAura ~= nil then Config.EnableReviveAura = result.EnableReviveAura end
+        if result.EnableAutoSave   ~= nil then Config.EnableAutoSave   = result.EnableAutoSave   end
+        if result.EnableEspDown    ~= nil then Config.EnableEspDown    = result.EnableEspDown    end
+        if result.EnableAutoCarry ~= nil then Config.EnableAutoCarry = result.EnableAutoCarry end
+        if result.CarryRange    ~= nil then Config.CarryRange    = result.CarryRange    end
+        if result.CarryInterval ~= nil then Config.CarryInterval = result.CarryInterval end
+        if result.EnableAutoForceSpawn ~= nil then Config.EnableAutoForceSpawn = result.EnableAutoForceSpawn end
+        if result.EnableAntiBot ~= nil then Config.EnableAntiBot = result.EnableAntiBot end
+        if result.AntiBotDistance ~= nil then Config.AntiBotDistance = result.AntiBotDistance end
+        if result.AntiBotCooldown ~= nil then Config.AntiBotCooldown = result.AntiBotCooldown end
+        if result.EnableAutoTrimp ~= nil then Config.EnableAutoTrimp = result.EnableAutoTrimp end
+        if result.AutoTrimpMultiplier ~= nil then Config.AutoTrimpMultiplier = result.AutoTrimpMultiplier end
+        if result.AutoTrimpFallSpeed ~= nil then Config.AutoTrimpFallSpeed = result.AutoTrimpFallSpeed end
+        if result.EnableTrimpTeleport ~= nil then Config.EnableTrimpTeleport = result.EnableTrimpTeleport end
+        if result.EnableSpeedMultiplier ~= nil then Config.EnableSpeedMultiplier = result.EnableSpeedMultiplier end
+        if result.SpeedMultiplierValue ~= nil then Config.SpeedMultiplierValue = result.SpeedMultiplierValue end
+        if result.EnableEmoteSpeed ~= nil then Config.EnableEmoteSpeed = result.EnableEmoteSpeed end
+        if result.EmoteSpeedMultiplier ~= nil then Config.EmoteSpeedMultiplier = result.EmoteSpeedMultiplier end
+        if result.EnableLayerJumps ~= nil then Config.EnableLayerJumps = result.EnableLayerJumps end
+        if result.LayerJumpsCount ~= nil then Config.LayerJumpsCount = result.LayerJumpsCount end
+        if result.EnableImpulseJump ~= nil then Config.EnableImpulseJump = result.EnableImpulseJump end
+        if result.ImpulseJumpSpeed ~= nil then Config.ImpulseJumpSpeed = math.clamp(tonumber(result.ImpulseJumpSpeed) or 42, 10, 120) end
+        if result.EnableBackJump ~= nil then Config.EnableBackJump = result.EnableBackJump end
+        if result.BackJumpSpeed ~= nil then getgenv().BackJumpSpeed = result.BackJumpSpeed end
+        if result.BackRampMultiplier ~= nil then getgenv().BackRampMultiplier = result.BackRampMultiplier end
+        if result.EnableFigure8  ~= nil then Config.EnableFigure8  = result.EnableFigure8 end
+        if result.Figure8Speed   ~= nil then Config.Figure8Speed   = math.clamp(tonumber(result.Figure8Speed)  or 1.5, 0.2, 30.0) end
+        if result.Figure8Radius  ~= nil then Config.Figure8Radius  = math.clamp(tonumber(result.Figure8Radius) or 8,   3,   25)  end
+        if result.EnableLissajous  ~= nil then Config.EnableLissajous  = result.EnableLissajous end
+        if result.LissajousSpeed   ~= nil then Config.LissajousSpeed   = math.clamp(tonumber(result.LissajousSpeed)  or 1.5, 0.2, 3.0) end
+        if result.LissajousRadius  ~= nil then Config.LissajousRadius  = math.clamp(tonumber(result.LissajousRadius) or 8,   3,   25)  end
+        if result.EnableSpiro  ~= nil then Config.EnableSpiro  = result.EnableSpiro end
+        if result.SpiroSpeed   ~= nil then Config.SpiroSpeed   = math.clamp(tonumber(result.SpiroSpeed)  or 0.8, 0.1, 2.0)  end
+        if result.SpiroRadius  ~= nil then Config.SpiroRadius  = math.clamp(tonumber(result.SpiroRadius) or 12,  5,   30)   end
+        if result.SpiroRatio   ~= nil then Config.SpiroRatio   = math.clamp(tonumber(result.SpiroRatio)  or 0.35, 0.1, 0.9) end
+        if result.SpyderSpeed    ~= nil then Config.SpyderSpeed    = math.clamp(tonumber(result.SpyderSpeed)    or 28,   10,  80) end
+        if result.SpyderHover    ~= nil then Config.SpyderHover    = math.clamp(tonumber(result.SpyderHover)    or 2.75, 1.5, 5)  end
+        if result.SpyderRotAlpha ~= nil then Config.SpyderRotAlpha = math.clamp(tonumber(result.SpyderRotAlpha) or 0.35, 0.1, 1)  end
+        print("SETTINGS: Previous configuration loaded successfully")
+    else
+        print("SETTINGS: No saved configuration found, using defaults")
+    end
+end
+
+LoadSettings()
+
+fullBrightHooks.SaveSettings = SaveSettings
+
+currentSpeed = Config.EnableJumpAcceleration and Config.JumpAccelerationSpeed or getgenv().FrontalJumpSpeed
+backCurrentSpeed = getgenv().BackJumpSpeed
+
+print("CONFIGURATION: Initialized")
+
+print("\nLoading Yin Yang v28 Final from GitHub...")
+
+local LIBRARY_LOAD_ATTEMPTS = 3
+local LIBRARY_LOAD_RETRY_WAIT = 1.5
+
+local function notifyLoadStatus(text, duration, textEnglish)
+    pcall(function()
+        local lang = string.lower(tostring(game:GetService("LocalizationService").SystemLocaleId or ""))
+        if textEnglish and lang:sub(1, 2) ~= "es" then text = textEnglish end
+    end)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "Yin Yang",
+            Text = text,
+            Duration = duration or 6,
+        })
+    end)
+end
+
+local success = false
+local lastLoadError = nil
+
+for attempt = 1, LIBRARY_LOAD_ATTEMPTS do
+    local ok, err = pcall(function()
+        local source = nil
+        if attempt == 1 then
+            while not LibraryPrefetch.done do
+                task.wait()
+            end
+            source = LibraryPrefetch.source
+            LibraryPrefetch.source = nil
+        end
+        loadstring(source or game:HttpGet(LIBRARY_URL))()
+    end)
+
+    if ok and _G.YinYang then
+        success = true
+        break
+    end
+
+    lastLoadError = err
+    warn(string.format("[Yin Yang] Intento %d/%d de carga fallido: %s", attempt, LIBRARY_LOAD_ATTEMPTS, tostring(err)))
+
+    if attempt < LIBRARY_LOAD_ATTEMPTS then
+        notifyLoadStatus("No se pudo cargar la interfaz, reintentando (" .. attempt .. "/" .. LIBRARY_LOAD_ATTEMPTS .. ")...", 4,
+            "Couldn't load the interface, retrying (" .. attempt .. "/" .. LIBRARY_LOAD_ATTEMPTS .. ")...")
+        task.wait(LIBRARY_LOAD_RETRY_WAIT)
+    end
+end
+
+if not success then
+    notifyLoadStatus("No se pudo cargar la interfaz tras " .. LIBRARY_LOAD_ATTEMPTS .. " intentos. Revisa tu conexión y volvé a ejecutar el script.", 10,
+        "Couldn't load the interface after " .. LIBRARY_LOAD_ATTEMPTS .. " tries. Check your connection and run the script again.")
+    error("ERROR: Failed to load Yin Yang v28 Final — " .. tostring(lastLoadError))
+    return
+end
+
+print("LIBRARY: Yin Yang v28 Final loaded successfully")
+task.wait()
+
+print("SYSTEM: Initialization completed")
+
+print("\nCreating EVADE v5.2 Beta interface...")
+
+function GetSavedTheme()
+    local theme = "Dark"
+    pcall(function()
+        if isfile and isfile("Yin_Yang_Config.txt") then
+            local content = readfile("Yin_Yang_Config.txt")
+            if content and content ~= "" then
+                local value = content:match("theme:([^|]+)")
+                if value then
+                    theme = value
+                end
+                -- v66: una sola vez, quien tenía Senju guardado pasa a Navidad (después respeta lo que elija)
+                if theme == "Senju" and not (isfile("Yin_Yang_NavidadOnce.txt")) then
+                    theme = "Navidad"
+                    YYNavidadOnce = true
+                    pcall(writefile, "Yin_Yang_NavidadOnce.txt", "1")
+                    -- también en la config, para que la librería no vuelva a guardar Senju en la próxima escritura
+                    pcall(writefile, "Yin_Yang_Config.txt", (content:gsub("theme:Senju", "theme:Navidad", 1)))
+                end
+            end
+        end
+    end)
+    return theme
+end
+
+local UI = _G.YinYang:CreateWindow("Yin Yang", GetSavedTheme(), {
+    Chat = true,
+    FanArt = true,
+})
+-- v66: el cambio único a Navidad se guarda con SetTheme (la librería ya había leído "Senju" de la config)
+if YYNavidadOnce then pcall(function() UI:SetTheme("Navidad") end) end
+
+-- v70: guarda la paleta del tema activo para la ventana de la key (al iniciar y cada vez que se cambia de tema)
+function YYSaveKeyTheme()
+    pcall(function()
+        if not writefile then return end
+        local name = UI.CurrentTheme
+        local p = UI.AllThemes and UI.AllThemes[name]
+        if type(p) ~= "table" then return end
+        local colors = {}
+        for _, k in ipairs({ "Background", "Secondary", "Text", "TextDim", "Accent", "AccentOff", "Stroke", "BorderLight", "BorderLight2" }) do
+            local v = p[k]
+            if typeof(v) == "Color3" then
+                colors[k] = { math.floor(v.R * 255 + 0.5), math.floor(v.G * 255 + 0.5), math.floor(v.B * 255 + 0.5) }
+            end
+        end
+        local image = UI.BackgroundArt and UI.BackgroundArt.Image or ""
+        writefile("Yin_Yang_KeyTheme.json", HttpService:JSONEncode({ theme = name, colors = colors, image = image }))
+    end)
+end
+task.delay(2, YYSaveKeyTheme)
+pcall(function()
+    local originalSetTheme = UI.SetTheme
+    if type(originalSetTheme) == "function" then
+        UI.SetTheme = function(self, ...)
+            local result = table.pack(originalSetTheme(self, ...))
+            task.delay(0.5, YYSaveKeyTheme)
+            return table.unpack(result, 1, result.n)
+        end
+    end
+end)
+
+-- Reemplaza unicamente el titulo principal por la imagen indicada.
+-- La libreria se crea de forma asincrona, por eso se busca durante unos segundos.
+task.spawn(function()
+    local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+    local titleLabel = nil
+
+    for attempt = 1, 40 do
+        for _, instance in ipairs(PlayerGui:GetDescendants()) do
+            if instance:IsA("TextLabel")
+                and instance.Text == "Yin Yang"
+                and math.abs(instance.Position.Y.Offset) <= 15
+                and instance.Parent
+                and not instance:FindFirstChild("YinYangTitleImage") then
+                titleLabel = instance
+                break
+            end
+        end
+
+        if titleLabel then break end
+        task.wait(0.25)
+    end
+
+    if not titleLabel then
+        warn("[Yin Yang] No se encontro el TextLabel del titulo principal; no se modifico la interfaz.")
+        return
+    end
+
+    titleLabel.Text = ""
+
+    local titleImage = YYKitMake("ImageLabel")
+    titleImage.Name = "YinYangTitleImage"
+    titleImage.Position = titleLabel.Position
+    titleImage.Size = titleLabel.Size
+    titleImage.AnchorPoint = titleLabel.AnchorPoint
+    titleImage.BackgroundTransparency = 1
+    titleImage.Image = "rbxassetid://139893075722317"
+    titleImage.ScaleType = Enum.ScaleType.Fit
+    titleImage.ZIndex = titleLabel.ZIndex + 1
+    titleImage.Parent = titleLabel.Parent
+end)
+
+-- v95 (pedido de Nick): la cámara delantera puede ir dentro del botón de cámara del juego (v68, por defecto) o como
+-- ícono aparte arriba (como antes de v68: botón "ReloadButton", tecla "Reload"). Se elige en Extra > CÁMARA y se guarda.
+YYFrontCam = { InButton = true }
+pcall(function()
+    if isfile and isfile("YinYang_CamDelantera.txt") and readfile("YinYang_CamDelantera.txt") == "icono" then
+        YYFrontCam.InButton = false
+    end
+end)
+-- Botones de barra superior (Zoom / Leaderboard; la cámara delantera pasó al botón de cámara en v68) - logica y GUI tomadas de Dara Hub (solo tactil)
+task.spawn(function()
+    local okAll, errAll = pcall(function()
+        if not UserInputService.TouchEnabled then return end
+
+        local StarterGui = game:GetService("StarterGui")
+        local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+        local createdButtons, currentMouseHold = {}, {}
+
+        -- Habilita Lookback y Zoom (ADS) en movil
+        for _, n in ipairs({"LookBack", "ADS"}) do
+            pcall(function()
+                require(ReplicatedStorage.Objects.Game.Actions.ActionTypes[n]).Requirements.Mobile = nil
+            end)
+        end
+
+        local function sendKey(key, down)
+            pcall(function()
+                local keybindService = ReplicatedStorage:WaitForChild("Services", 5):WaitForChild("Client", 5)
+                    :WaitForChild("KeybindService", 5)
+                -- Evade 5073: KeybindService es un modulo con :SendKeybind (antes: BindableEvent SendKeybindEvent)
+                if keybindService:IsA("ModuleScript") then
+                    local okKb, kb = pcall(require, keybindService)
+                    if okKb and type(kb) == "table" and type(kb.SendKeybind) == "function" then
+                        kb:SendKeybind({ Key = key, Down = down })
+                        return
+                    end
+                end
+                keybindService:WaitForChild("SendKeybindEvent", 5):Fire({ Key = key, Down = down })
+            end)
+        end
+
+        -- v68: cámara delantera dentro del botón de cámara del juego (ChangePovButton manda la tecla "ThirdPerson"
+        -- por KeybindService:KeyInfoUsed; la delantera es la acción LookBack = tecla "Reload", verificado en v5100).
+        -- Ciclo del botón: tercera persona -> delantera -> primera persona -> tercera.
+        pcall(function()
+            local kb = require(ReplicatedStorage.Services.Client.KeybindService)
+            if type(kb) ~= "table" or type(kb.KeyInfoUsed) ~= "function" or kb.YYFrontCamHooked then return end
+            kb.YYFrontCamHooked = true
+            local original = kb.KeyInfoUsed
+            local front = false
+            local function setFront(on)
+                front = on
+                sendKey("Reload", on)
+            end
+            YYFrontCam.Reset = function() if front then setFront(false) end end
+            kb.KeyInfoUsed = function(self, info, ...)
+                if YYFrontCam.InButton ~= false and type(info) == "table" and (info.Keybind == "ThirdPerson" or info.Key == "ThirdPerson") and info.Down == true then
+                    if front then
+                        setFront(false)
+                        return original(self, info, ...) -- delantera -> primera persona
+                    elseif LocalPlayer:GetAttribute("ThirdPersonChoiceActive") == true then
+                        setFront(true) -- tercera -> delantera (sin pasar a primera)
+                        return
+                    end
+                end
+                return original(self, info, ...)
+            end
+            -- LookBack pide estar en el piso: si saltás se corta, así que al volver a tocar el piso se reactiva
+            task.spawn(function()
+                local wasGrounded = true
+                while true do
+                    task.wait(0.15)
+                    if front then
+                        local char = LocalPlayer.Character
+                        local grounded = char and char:GetAttribute("Grounded") ~= false
+                        if LocalPlayer:GetAttribute("ThirdPersonChoiceActive") ~= true then
+                            setFront(false)
+                        elseif grounded and not wasGrounded then
+                            sendKey("Reload", false)
+                            sendKey("Reload", true)
+                        end
+                        wasGrounded = grounded
+                    else
+                        wasGrounded = true
+                    end
+                end
+            end)
+            LocalPlayer.CharacterAdded:Connect(function()
+                if front then task.delay(1.5, function() if front then sendKey("Reload", true) end end) end
+            end)
+        end)
+
+        local keybindButtonsConfig = {
+            { name = "SecondaryButton",   layoutOrder = 999, icon = "rbxassetid://126943351764139", label = "Zoom",              key = "Secondary" },
+            { name = "LeaderboardButton", layoutOrder = 998, icon = "rbxassetid://5107166345",      label = "Leaderboard",       key = "Leaderboard" },
+            -- v95: ícono aparte de cámara delantera (el de v67); solo se ve si se eligió "ícono aparte"
+            { name = "ReloadButton",      layoutOrder = 997, icon = "rbxassetid://78648212535999",  label = "Front View/Reload", key = "Reload" },
+        }
+
+        -- Busca el contenedor de la barra superior de Evade; espera hasta 20 s antes de crear uno propio
+        local function findTargetParent()
+            local topbar = PlayerGui:FindFirstChild("TopbarStandard")
+            local main = topbar and topbar:FindFirstChild("Main")
+            local holders = main and main:FindFirstChild("Holders")
+            return holders and holders:FindFirstChild("Left") or nil
+        end
+
+        local function createFallbackParent()
+            local old = PlayerGui:FindFirstChild("TopbarStandard")
+            if old then old:Destroy() end
+            pcall(function() StarterGui:SetCore("TopbarEnabled", false) end)
+
+            local screenGui = YYKitMake("ScreenGui")
+            screenGui.Name = "TopbarStandard"
+            screenGui.IgnoreGuiInset = false
+            screenGui.ScreenInsets = Enum.ScreenInsets.TopbarSafeInsets
+            screenGui.DisplayOrder = 100
+            screenGui.ResetOnSpawn = false
+            screenGui.Parent = PlayerGui
+
+            local holders = YYKitMake("Frame")
+            holders.Name = "Holders"
+            holders.BackgroundTransparency = 1
+            holders.BorderSizePixel = 0
+            holders.Position = UDim2.new(0, 0, 0, 0)
+            holders.Size = UDim2.new(1, 0, 1, -2)
+            holders.Parent = screenGui
+
+            local frame = YYKitMake("Frame")
+            frame.Name = "Main"
+            frame.BackgroundTransparency = 1
+            frame.BorderSizePixel = 0
+            frame.Position = UDim2.new(0, 0, 0, 0)
+            frame.Size = UDim2.new(1, 0, 1, 0)
+            frame.Parent = holders
+
+            local scrollingFrame = YYKitMake("ScrollingFrame")
+            scrollingFrame.Name = "Right"
+            scrollingFrame.Parent = frame
+            scrollingFrame.BackgroundTransparency = 1
+            scrollingFrame.BorderSizePixel = 0
+            scrollingFrame.Position = UDim2.new(0, 12, 0, 0)
+            scrollingFrame.Size = UDim2.new(1, -24, 1, 0)

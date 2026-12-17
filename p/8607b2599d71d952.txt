@@ -1,0 +1,702 @@
+                    return
+                end
+                n = math.max(0, math.floor(n))
+                if f.key == "Level" then n = math.max(1, n) end
+                newOv[f.key] = n
+            end
+        end
+        local r = resolve()
+        if not r then
+            setStatus(scriptText(
+                "No encuentro PlayerGui.HomePage.Root.Bottom. Abre el menu principal y repite.",
+                "Can't find PlayerGui.HomePage.Root.Bottom. Open the main menu and try again."))
+            return
+        end
+        realCache = realValues()
+        refreshPlaceholders()
+        overrides = newOv
+        active = next(newOv) ~= nil
+        rebind(r)
+        writeReal()
+        enforceAll()
+        setStatus((active
+            and scriptText("Aplicado (solo visual).\n", "Applied (visual only).\n")
+            or scriptText("Sin valores: se muestran los reales.\n", "No values: real ones are shown.\n"))
+            .. bindReport(r))
+    end)
+
+    bReset.MouseButton1Click:Connect(function()
+        overrides = {}
+        active = false
+        realCache = realValues()
+        refreshPlaceholders()
+        local r = resolve()
+        if r then
+            if not cur or cur.bottom ~= r.bottom then cur = r end
+            writeReal()
+        end
+        disconnectAll()
+        for _, f in ipairs(FIELDS) do boxes[f.key].Text = "" end
+        setStatus(scriptText("Quitado: se muestran los valores reales.", "Removed: real values are shown."))
+    end)
+
+    task.spawn(function()
+        while alive do
+            task.wait(0.5)
+            pcall(function()
+                realCache = realValues()
+                if active then
+                    local r = resolve()
+                    if r and (not cur or r.bottom ~= cur.bottom or not cur.bottom.Parent) then
+                        rebind(r)
+                    end
+                    enforceAll()
+                end
+            end)
+        end
+    end)
+
+    pcall(function()
+        realCache = realValues()
+        refreshPlaceholders()
+    end)
+
+    -- arrastrar: desde la cabecera de la ventana (lo hace la librería)
+    return function()
+        alive = false
+        overrides = {}
+        active = false
+        pcall(function()
+            realCache = realValues()
+            writeReal()
+        end)
+        disconnectAll()
+        gui:Destroy()
+    end
+end
+
+local closeModifyStatistics = nil
+
+TabExtra:CreateFloatingToggle("Modificar stats", "Modify Stats", false, function(state)
+    if state then
+        if closeModifyStatistics then
+            pcall(closeModifyStatistics)
+            closeModifyStatistics = nil
+        end
+        local ok, res = pcall(buildModifyStatistics)
+        if ok and type(res) == "function" then
+            closeModifyStatistics = res
+            print("[ModifyStatistics] ENABLED")
+        else
+            warn("[ModifyStatistics] No se pudo abrir: " .. tostring(res))
+        end
+    else
+        if closeModifyStatistics then
+            pcall(closeModifyStatistics)
+            closeModifyStatistics = nil
+        end
+        print("[ModifyStatistics] DISABLED")
+    end
+end)
+end
+
+TabExtra:CreateDivider()
+
+YYPlace(TabMap, 1.30)
+TabMap:CreateFloatingToggle("Sin paredes", "Remove Walls", Config.EnableRemoveWalls, function(state)
+    setRemoveWallsEnabled(state)
+    print(state and "✓ Remove Walls ENABLED" or "X Remove Walls DISABLED")
+end)
+TabMap:CreateDivider()
+
+YYPlace(TabExtra, 3.10)
+TabExtra:CreateFloatingToggle("Auto Spawn", "Auto Spawn", Config.EnableAutoForceSpawn, function(state)
+    Config.EnableAutoForceSpawn = state
+    print(state and "✓ Auto Spawn ENABLED" or "X Auto Spawn DISABLED")
+    SaveSettings()
+end)
+
+TabExtra:CreateDivider()
+
+YYPlace(TabExtra, 6.30)
+TabExtra:CreateFloatingToggle("Anti Bot", "Anti Bot", Config.EnableAntiBot, function(state)
+    Config.EnableAntiBot = state
+    print(state and "✓ Anti Bot ENABLED" or "X Anti Bot DISABLED")
+    SaveSettings()
+end)
+
+TabExtra:CreateSlider(
+    "Bot Distance",
+    1, 25, Config.AntiBotDistance,
+    function(value)
+        Config.AntiBotDistance = math.clamp(math.floor(value), 1, 25)
+        print("✓ Anti Bot distance: " .. Config.AntiBotDistance .. " studs")
+        SaveSettings()
+    end
+)
+
+TabExtra:CreateSlider(
+    "Bot Speed",
+    0.05, 2, Config.AntiBotCooldown,
+    function(value)
+        Config.AntiBotCooldown = math.clamp(tonumber(value) or 0.15, 0.05, 2)
+        print("✓ Anti Bot speed (cooldown): " .. string.format("%.2f", Config.AntiBotCooldown) .. "s")
+        SaveSettings()
+    end
+)
+
+TabExtra:CreateDivider()
+
+YYPlace(TabExtra, 2.30)
+TabExtra:CreateFloatingToggle("Aura revivir", "Revive Aura", Config.EnableReviveAura, function(state)
+    Config.EnableReviveAura = state
+    print(state and "✓ Revive Aura ENABLED" or "X Revive Aura DISABLED")
+    SaveSettings()
+end)
+
+TabExtra:CreateDivider()
+
+YYPlace(TabMap, 2.20)
+TabMap:CreateFloatingToggle("ESP caídos", "Downed ESP", Config.EnableEspDown, function(state)
+    Config.EnableEspDown = state
+    espDownSetEnabled(state)
+    print(state and "✓ Esp Down ENABLED" or "X Esp Down DISABLED")
+    SaveSettings()
+end)
+TabMap:CreateDivider()
+
+YYPlace(TabExtra, 2.20)
+TabExtra:CreateFloatingToggle("Auto salvar", "Auto Save", Config.EnableAutoSave, function(state)
+    Config.EnableAutoSave = state
+    print(state and "✓ Auto Save ENABLED" or "X Auto Save DISABLED")
+    SaveSettings()
+end)
+
+TabExtra:CreateDivider()
+
+YYPlace(TabExtra, 2.10)
+TabExtra:CreateFloatingToggle("Auto cargar", "Auto Carry", Config.EnableAutoCarry, function(state)
+    Config.EnableAutoCarry = state
+    print(state and "✓ Auto Carry ENABLED" or "X Auto Carry DISABLED")
+    SaveSettings()
+end)
+
+TabExtra:CreateSlider(
+    "Carry Range",
+    5, 60, Config.CarryRange,
+    function(value)
+        Config.CarryRange = value
+        print("✓ Carry Range: " .. value .. " studs")
+        SaveSettings()
+    end,
+    nil, 30
+)
+
+TabExtra:CreateSlider(
+    "Grab Delay",
+    0.05, 1.0, Config.CarryInterval,
+    function(value)
+        Config.CarryInterval = value
+        print("✓ Carry Interval: " .. value .. "s")
+        SaveSettings()
+    end,
+    nil, 0.2
+)
+
+TabExtra:CreateDivider()
+
+YYPlace(TabExtra, 4.50)
+TabExtra:CreateFloatingToggle("Vel. emote", "Emote Speed", Config.EnableEmoteSpeed, function(state)
+    Config.EnableEmoteSpeed = state
+    SaveSettings()
+end)
+
+TabExtra:CreateSlider(
+    "Emote Speed",
+    1.0, 4.0, Config.EmoteSpeedMultiplier,
+    function(value)
+        Config.EmoteSpeedMultiplier = value
+        print("✓ Emote Speed Multiplier: " .. value)
+        SaveSettings()
+    end,
+    nil, 2.5
+)
+
+TabExtra:CreateDivider()
+
+YYPlace(TabExtra, 3.20)
+TabExtra:CreateFloatingButton("Forzar spawn", "Force Spawn", function()
+    -- Evade 2026: ahora es ReplicatedStorage.Remotes.Session.SetPlayerMode (el boton PLAY del menu hace FireServer(true))
+    local SetPlayerMode = YYGetRemote("Session", "SetPlayerMode", 10)
+    if not SetPlayerMode then
+        warn("[ForceSpawn] SetPlayerMode remote not found")
+        return
+    end
+    pcall(function()
+        SetPlayerMode:FireServer(true)
+    end)
+    print("[ForceSpawn] ✓ Fired")
+end)
+
+TabExtra:CreateDivider()
+
+YYPlace(TabExtra, 6.40)
+TabExtra:CreateFloatingButton("Lag switch", "Lag Switch", function()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Health > 0 then
+        pcall(function()
+            hum.JumpPower = Config.JumpHeight * 1.5
+            hum.UseJumpPower = true
+        end)
+    end
+
+    local start = os.clock()
+    while os.clock() - start < 1.0 do end
+
+    task.delay(5, function()
+        local c = LocalPlayer.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        if h then
+            pcall(function()
+                h.JumpPower = Config.JumpHeight
+                h.UseJumpPower = true
+            end)
+        end
+        print("[LagSwitch] Jump reset")
+    end)
+
+    print("[LagSwitch] Fired - 1.5x jump activo por 5s")
+end)
+
+TabExtra:CreateDivider()
+
+-- ===== SERVIDOR VACÍO: busca el servidor público con menos jugadores y te une =====
+-- Todo vive dentro de la función del botón: no agrega locales al chunk principal (límite de 200).
+YYPlace(TabExtra, 0.10)
+TabExtra:CreateFloatingButton("Servidor vacío", "Empty Server", function()
+    local GENVS = getgenv()
+    if GENVS.YY_ServerHopBusy then
+        notifyLoadStatus("Ya estoy buscando un servidor...", 3, "Already looking for a server...")
+        return
+    end
+    GENVS.YY_ServerHopBusy = true
+    task.spawn(function()
+        local TeleportService = game:GetService("TeleportService")
+        local placeId, jobId = game.PlaceId, game.JobId
+
+        local function httpGet(url)
+            local ok, body = pcall(function() return game:HttpGet(url) end)
+            if ok and type(body) == "string" and #body > 0 then return body end
+            local req = (syn and syn.request) or (http and http.request) or http_request or request
+            if req then
+                local okReq, res = pcall(req, { Url = url, Method = "GET" })
+                if okReq and res and res.Body then return res.Body end
+            end
+            return nil
+        end
+
+        local function finish(es, en)
+            if es then notifyLoadStatus(es, 5, en) end
+            GENVS.YY_ServerHopBusy = false
+        end
+
+        notifyLoadStatus("Buscando el servidor más vacío...", 3, "Looking for the emptiest server...")
+
+        local servers, cursor = {}, ""
+        for page = 1, 4 do
+            local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true%s"):format(
+                placeId, cursor ~= "" and ("&cursor=" .. cursor) or "")
+            local body = httpGet(url)
+            local okJson, data = false, nil
+            if body then okJson, data = pcall(function() return HttpService:JSONDecode(body) end) end
+            if not okJson or type(data) ~= "table" or data.errors then
+                if page == 1 then
+                    return finish("No se pudo pedir la lista de servidores, probá de nuevo",
+                        "Couldn't get the server list, try again")
+                end
+                break
+            end
+            for _, s in ipairs(data.data or {}) do
+                if type(s) == "table" and s.id and s.id ~= jobId and tonumber(s.playing) and tonumber(s.maxPlayers)
+                    and s.playing < s.maxPlayers then
+                    table.insert(servers, { id = s.id, playing = s.playing, max = s.maxPlayers })
+                end
+            end
+            cursor = data.nextPageCursor
+            if not cursor or cursor == "" then break end
+            task.wait(0.25)
+        end
+
+        if #servers == 0 then
+            return finish("No hay otro servidor disponible", "No other server available")
+        end
+        table.sort(servers, function(a, b) return a.playing < b.playing end)
+
+        local current = #Players:GetPlayers()
+        if servers[1].playing >= current - 1 then
+            return finish(("Ya estás en uno de los más vacíos (%d jugadores)"):format(current),
+                ("You're already in one of the emptiest (%d players)"):format(current))
+        end
+
+        local failed = false
+        local conn = TeleportService.TeleportInitFailed:Connect(function(player)
+            if player == LocalPlayer then failed = true end
+        end)
+        for i = 1, math.min(5, #servers) do
+            local s = servers[i]
+            failed = false
+            notifyLoadStatus(("Uniéndote a un servidor con %d/%d jugadores"):format(s.playing, s.max), 4,
+                ("Joining a server with %d/%d players"):format(s.playing, s.max))
+            local okTp = pcall(function()
+                TeleportService:TeleportToPlaceInstance(placeId, s.id, LocalPlayer)
+            end)
+            if okTp then
+                local t0 = os.clock()
+                while not failed and os.clock() - t0 < 8 do task.wait(0.2) end
+                if not failed then
+                    conn:Disconnect()
+                    GENVS.YY_ServerHopBusy = false
+                    return
+                end
+            end
+            task.wait(1)
+        end
+        conn:Disconnect()
+        finish("No se pudo unir a ningún servidor, probá de nuevo", "Couldn't join any server, try again")
+    end)
+end)
+
+TabExtra:CreateDivider()
+
+-- ===== SPYDER BETA (portado de Spider_v2): trepar paredes y caminar por ellas =====
+YYPlace(TabExtra, 6.20)
+
+do
+    local GENVS = getgenv()
+    if GENVS.YY_Spyder and GENVS.YY_Spyder.Destroy then pcall(GENVS.YY_Spyder.Destroy) end
+    local LP = LocalPlayer
+
+    -- ===== AJUSTES =====
+    local CFG = {
+        Speed = Config.SpyderSpeed or 28,        -- velocidad sobre la pared (studs/s)
+        AttachDist = 3.5,  -- distancia maxima al muro para engancharse
+        Hover = Config.SpyderHover or 2.75,      -- distancia HRP-pared (igual a HRP-suelo medido: 2.75)
+        MinIntent = 8,     -- velocidad minima pedida para engancharse
+        MinDot = 0.5,      -- cuanto debe apuntar hacia el muro (0..1)
+        MaxWallY = 0.25,   -- |normal.Y| maximo para contar como pared
+        RotAlpha = Config.SpyderRotAlpha or 0.35,   -- suavidad del giro (0..1, mayor = mas rapido)
+        JumpOff = 40,      -- impulso al soltarse con salto
+        LostGrace = 0.15,  -- segundos sin pared antes de soltarse
+        MantleOut = 10,    -- empuje hacia el otro lado al llegar arriba
+        MantleUp = 14,
+        Corners = false,   -- experimental: pasar de pared a pared/techo (toggle, no se guarda)
+    }
+
+    -- log a consola (F9), sin ventana propia
+    local function log(msg)
+        print("[Spyder] " .. tostring(msg))
+    end
+
+    local function v3(v)
+        return string.format("(%.2f, %.2f, %.2f)", v.X, v.Y, v.Z)
+    end
+
+    -- con Corners: tambien cuentan techos/voladizos (normal hacia abajo); nunca suelos
+    local function okNormal(n)
+        if CFG.Corners then return n.Y <= CFG.MaxWallY end
+        return math.abs(n.Y) <= CFG.MaxWallY
+    end
+
+    -- ============================================================ estado
+    local enabled, attached = false, false
+    local hooked = false
+    local Movement, oldUpdate, myUpdate = nil, nil, nil
+    local lv, att = nil, nil
+    local baseMover, baseWasEnabled = nil, nil
+    local normal, lookDir, lastNormal = nil, nil, nil
+    local dist = 0
+    local lostSince = nil
+    local lastChar, lastHrp = nil, nil
+    local jumpWasHeld = false
+    local moving = false
+    local lastCorner = -10
+    local lastDbg = 0
+    local lastWritten, lastDiag = nil, 0
+    local errSeen = {}
+    local fallbackParams = nil
+    local setSpider -- se define mas abajo
+    local spyderToggle
+
+    local function getBase(self)
+        local ok, bm = pcall(function() return self.Constraints.Constraints.BaseMover end)
+        if ok and typeof(bm) == "Instance" then return bm end
+        return nil
+    end
+
+    local function getParams(self, char)
+        local ok, p = pcall(function() return self.Terms.WallrunParams end)
+        if ok and typeof(p) == "RaycastParams" then return p end
+        if not fallbackParams then
+            fallbackParams = RaycastParams.new()
+            pcall(function() fallbackParams.FilterType = Enum.RaycastFilterType.Exclude end)
+        end
+        fallbackParams.FilterDescendantsInstances = { char }
+        return fallbackParams
+    end
+
+    -- ============================================================ soltar / enganchar
+    local function detach(reason, hrp, pushVel)
+        if not attached then return end
+        attached = false
+        if lv then pcall(function() lv:Destroy() end) lv = nil end
+        if att then pcall(function() att:Destroy() end) att = nil end
+        if baseMover and baseWasEnabled ~= nil then
+            pcall(function() baseMover.Enabled = baseWasEnabled end)
+        end
+        baseMover, baseWasEnabled = nil, nil
+        if hrp and hrp.Parent then
+            pcall(function()
+                local pos = hrp.Position
+                local n = lastNormal or Vector3.new(1, 0, 0)
+                local flat = Vector3.new(-n.X, 0, -n.Z)
+                if flat.Magnitude < 0.05 then flat = Vector3.new(1, 0, 0) end
+                hrp.CFrame = CFrame.lookAt(pos, pos + flat.Unit)
+                hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+                if pushVel then hrp.AssemblyLinearVelocity = pushVel end
+            end)
+        end
+        lostSince = nil
+        log("SOLTADO: " .. reason)
+    end
+
+    local function attach(self, hrp, res)
+        local bm = getBase(self)
+        if not bm then log("No encuentro BaseMover, no me engancho") return false end
+        baseMover = bm
+        baseWasEnabled = bm.Enabled
+        att = Instance.new("Attachment")
+        att.Name = "SpiderAtt"
+        att.Parent = hrp
+        lv = Instance.new("LinearVelocity")
+        lv.Name = "SpiderLV"
+        lv.Attachment0 = att
+        lv.RelativeTo = Enum.ActuatorRelativeTo.World
+        lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+        lv.MaxForce = 1000000
+        lv.VectorVelocity = Vector3.new(0, 0, 0)
+        lv.Parent = hrp
+        normal = res.Normal
+        lastNormal = normal
+        dist = (res.Position - hrp.Position).Magnitude
+        local up = Vector3.new(0, 1, 0)
+        local tu = up - normal * up:Dot(normal)
+        lookDir = (tu.Magnitude > 0.05) and tu.Unit or Vector3.new(0, 1, 0)
+        lostSince = nil
+        lastWritten = nil
+        moving = false
+        attached = true
+        log("ENGANCHADO a '" .. tostring(res.Instance and res.Instance.Name) .. "' normal=" .. v3(normal) .. " dist=" .. string.format("%.2f", dist))
+        return true
+    end
+
+    -- ============================================================ paso por frame (despues de Movement.Update)
+    local function step(self)
+        local char = self.Character
+        if not enabled or char ~= LP.Character then return end
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if char ~= lastChar then
+            if attached then detach("cambio de personaje", nil) end
+            lastChar = char
+        end
+        lastHrp = hrp
+        if not (hrp and hum) or hum.Health <= 0 then
+            if attached then detach("sin personaje/vida", hrp) end
+            return
+        end
+
+        local jh = (self.JumpHeldDown == true)
+        local jumpEdge = jh and not jumpWasHeld
+        jumpWasHeld = jh
+
+        local params = getParams(self, char)
+        local pos = hrp.Position
+
+        -- ---------- no enganchado: buscar pared hacia donde empujas
+        if not attached then
+            local bm = getBase(self)
+            if not bm then return end
+            local pv = bm.PlaneVelocity
+            local intent = Vector3.new(pv.X, 0, pv.Y)
+            if intent.Magnitude < CFG.MinIntent then return end
+            local dir = intent.Unit
+            local res = Workspace:Raycast(pos, dir * CFG.AttachDist, params)
+            if not res then return end
+            if math.abs(res.Normal.Y) > CFG.MaxWallY then return end
+            if res.Instance and res.Instance.CanCollide == false then return end
+            if dir:Dot(-res.Normal) < CFG.MinDot then return end
+            attach(self, hrp, res)
+            return
+        end
+
+        -- ---------- enganchado
+        -- diagnostico del giro: lo que dejo el juego vs lo que escribimos el frame anterior
+        if lastWritten and os.clock() - lastDiag >= 1 then
+            lastDiag = os.clock()
+            log("· giro: escrito up=" .. v3(lastWritten.UpVector) .. " | ahora up=" .. v3(hrp.CFrame.UpVector))
+        end
+        if jumpEdge then
+            detach("salto", hrp, normal * CFG.JumpOff + Vector3.new(0, CFG.JumpOff * 0.6, 0))
+            return
+        end
+
+        -- 1) seguir la pared (esquinas/curvas) y detectar el borde de arriba
+        local into = -normal
+        local res = Workspace:Raycast(pos, into * (CFG.AttachDist + 1), params)
+        if res and okNormal(res.Normal) then
+            normal = res.Normal
+            lastNormal = normal
+            dist = (res.Position - pos).Magnitude
+            lostSince = nil
+            into = -normal
+        else
+            lostSince = lostSince or os.clock()
+            if os.clock() - lostSince > CFG.LostGrace then
+                detach("pared perdida (borde)", hrp, into * CFG.MantleOut + Vector3.new(0, CFG.MantleUp, 0))
+                return
+            end
+        end
+
+        -- v3 (experimental): esquinas. Si caminas hacia otra superficie, pasas a ella (pared->pared, pared->techo)
+        if CFG.Corners and moving and os.clock() - lastCorner > 0.4 then
+            local ahead = Workspace:Raycast(pos, lookDir * (CFG.Hover + 1), params)
+            if ahead and okNormal(ahead.Normal) and not (ahead.Instance and ahead.Instance.CanCollide == false) then
+                local dn2 = ahead.Normal:Dot(normal)
+                if dn2 < 0.8 and dn2 > -0.5 then
+                    normal = ahead.Normal
+                    lastNormal = normal
+                    dist = (ahead.Position - pos).Magnitude
+                    into = -normal
+                    lastCorner = os.clock()
+                    log("ESQUINA: nueva normal=" .. v3(normal))
+                end
+            end
+        end
+
+        -- 2) direccion pedida (la que el juego calcula en BaseMover.PlaneVelocity)
+        local bm = baseMover
+        local pv = bm and bm.PlaneVelocity
+        local d = pv and Vector3.new(pv.X, 0, pv.Y) or Vector3.new(0, 0, 0)
+        local dn = (d.Magnitude > 3) and d.Unit or Vector3.new(0, 0, 0)
+
+        local up = Vector3.new(0, 1, 0)
+        local tu = up - normal * up:Dot(normal)
+        if tu.Magnitude < 0.05 then tu = lookDir end
+        tu = tu.Unit
+        local rightDir = tu:Cross(normal)
+        -- v2: input relativo a la camara (adelante/derecha de la camara -> arriba/derecha en la pared)
+        local wallVel = Vector3.new(0, 0, 0)
+        local cam = Workspace.CurrentCamera
+        if cam and dn.Magnitude > 0 then
+            local cf = cam.CFrame
+            local cl = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+            local cr = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+            if cl.Magnitude > 0.05 and cr.Magnitude > 0.05 then
+                local fwd = dn:Dot(cl.Unit)
+                local rgt = dn:Dot(cr.Unit)
+                local sUp = cf.UpVector - normal * cf.UpVector:Dot(normal)
+                sUp = (sUp.Magnitude > 0.05) and sUp.Unit or tu
+                local sRight = cf.RightVector - normal * cf.RightVector:Dot(normal)
+                sRight = sRight / math.max(sRight.Magnitude, 0.3)
+                if math.abs(normal.Y) > 0.7 then
+                    -- techo (solo con Corners): como caminar en el suelo, relativo a la camara
+                    sUp = cl.Unit
+                    sRight = cr.Unit
+                end
+                wallVel = sUp * fwd + sRight * rgt
+            end
+        end
+
+        -- 3) bajar hasta el suelo: soltarse
+        if wallVel:Dot(up) < -0.1 then
+            local g = Workspace:Raycast(pos, Vector3.new(0, -(CFG.Hover + 0.6), 0), params)
+            if g and g.Normal.Y > 0.7 then
+                detach("suelo", hrp)
+                return
+            end
+        end
+
+        -- 4) apagar el movimiento del juego y mover con el nuestro
+        if bm then bm.Enabled = false end
+        local err = dist - CFG.Hover
+        lv.VectorVelocity = wallVel * CFG.Speed + into * math.clamp(err * 8, -8, 8)
+
+        -- 5) girar: arriba del personaje = normal de la pared, mirando hacia donde caminas
+        if wallVel.Magnitude > 0.1 then lookDir = wallVel.Unit end
+        moving = wallVel.Magnitude > 0.1
+        local f = lookDir - normal * lookDir:Dot(normal)
+        if f.Magnitude < 0.05 then f = tu end
+        f = f.Unit
+        local right = f:Cross(normal).Unit
+        local target = CFrame.fromMatrix(pos, right, normal, -f)
+        hrp.CFrame = hrp.CFrame:Lerp(target, CFG.RotAlpha)
+        hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+        lastWritten = hrp.CFrame
+
+        -- debug cada 1 s
+        if os.clock() - lastDbg >= 1 then
+            lastDbg = os.clock()
+            local md = hum.MoveDirection
+            log("· pared dist=" .. string.format("%.2f", dist) .. " n=" .. v3(normal) .. " intent=" .. v3(d) ..
+                " moveDir=" .. v3(md) .. " hum=" .. hum:GetState().Name .. " mv=" .. tostring(self.State))
+        end
+    end
+
+    -- ============================================================ hook de Movement.Update
+    local function ensureHook()
+        if hooked then return true end
+        local ok, M = pcall(function()
+            return require(ReplicatedStorage.Objects.Game.Character.Client.Movement)
+        end)
+        if not ok or type(M) ~= "table" or type(M.Update) ~= "function" then return false end
+        Movement = M
+        oldUpdate = M.Update
+        myUpdate = function(self, ...)
+            oldUpdate(self, ...)
+            local ok2, err = pcall(step, self)
+            if not ok2 then
+                local msg = tostring(err)
+                if not errSeen[msg] then
+                    errSeen[msg] = true
+                    log("ERROR en Spider (se apaga): " .. msg)
+                end
+                if setSpider then pcall(setSpider, false) end
+                if spyderToggle and spyderToggle.SetValue then pcall(spyderToggle.SetValue, false) end
+            end
+        end
+        M.Update = myUpdate
+        hooked = true
+        return true
+    end
+
+    setSpider = function(on)
+        if on then
+            if not ensureHook() then
+                log("No se pudo enganchar Movement.Update (falta el modulo del juego)")
+                return false
+            end
+            enabled = true
+            log("Spyder ON")
+        else
+            enabled = false
+            if attached then detach("apagado", lastHrp) end
+            log("Spyder OFF")
+        end
+        return true
+    end
+
+    GENVS.YY_Spyder = {
+        Destroy = function()
+            enabled = false
+            if attached then detach("cerrado", lastHrp) end

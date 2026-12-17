@@ -1,0 +1,612 @@
+            scrollingFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+            scrollingFrame.AutomaticCanvasSize = Enum.AutomaticSize.X
+            scrollingFrame.ScrollBarThickness = 0
+            scrollingFrame.ScrollingDirection = Enum.ScrollingDirection.X
+            scrollingFrame.ScrollingEnabled = false
+
+            local uiListLayout = YYKitMake("UIListLayout")
+            uiListLayout.Parent = scrollingFrame
+            uiListLayout.Padding = UDim.new(0, 12)
+            uiListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+            uiListLayout.FillDirection = Enum.FillDirection.Horizontal
+            uiListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+            uiListLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+
+            return scrollingFrame
+        end
+
+        local function createKeybindButton(config, parent)
+            local Button = YYKitMake("Frame")
+            Button.Name = config.name
+            Button.Parent = parent
+            Button.BackgroundTransparency = 1
+            Button.ClipsDescendants = true
+            Button.LayoutOrder = config.layoutOrder
+            Button.Size = UDim2.new(0, 44, 0, 44)
+            Button.ZIndex = 20
+            Button:SetAttribute("YYTopbar", true) -- la pestaña Color los busca por esta marca
+
+            local IconButton = YYKitMake("Frame")
+            IconButton.Name = "IconButton"
+            IconButton.Parent = Button
+            IconButton.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+            IconButton.BackgroundTransparency = 0.3
+            IconButton.BorderSizePixel = 0
+            IconButton.ClipsDescendants = true
+            IconButton.Size = UDim2.new(1, 0, 1, 0)
+            IconButton.ZIndex = 2
+
+            local UICorner = YYKitMake("UICorner")
+            UICorner.CornerRadius = UDim.new(1, 0)
+            UICorner.Parent = IconButton
+
+            local IconImage = YYKitMake("ImageLabel")
+            IconImage.Parent = IconButton
+            IconImage.AnchorPoint = Vector2.new(0.5, 0.5)
+            IconImage.BackgroundTransparency = 1
+            IconImage.Position = UDim2.new(0.5, 0, 0.5, 0)
+            IconImage.Size = UDim2.new(0.66, 0, 0.66, 0) -- antes 0.5: iconos mas grandes dentro del mismo circulo
+            IconImage.ZIndex = 15
+            IconImage.Name = "IconImage"
+            IconImage.Image = config.icon
+
+            -- anillo para el color de borde (invisible hasta que se elija un color en la pestaña Color)
+            local Ring = YYKitMake("Frame")
+            Ring.Name = "YYRing"
+            Ring.Parent = IconButton
+            Ring.AnchorPoint = Vector2.new(0.5, 0.5)
+            Ring.Position = UDim2.new(0.5, 0, 0.5, 0)
+            Ring.Size = UDim2.new(1, -4, 1, -4)
+            Ring.BackgroundTransparency = 1
+            Ring.ZIndex = 16
+            local RingCorner = YYKitMake("UICorner")
+            RingCorner.CornerRadius = UDim.new(1, 0)
+            RingCorner.Parent = Ring
+            local RingStroke = YYKitMake("UIStroke")
+            RingStroke.Color = Color3.fromRGB(150, 150, 150)
+            RingStroke.Thickness = 2
+            RingStroke.Transparency = 1
+            RingStroke.Parent = Ring
+
+            local IconImageRatio = YYKitMake("UIAspectRatioConstraint")
+            IconImageRatio.Parent = IconImage
+            IconImageRatio.DominantAxis = Enum.DominantAxis.Height
+
+            local ClickRegion = YYKitMake("TextButton")
+            ClickRegion.Parent = IconButton
+            ClickRegion.BackgroundTransparency = 1
+            ClickRegion.Size = UDim2.new(1, 0, 1, 0)
+            ClickRegion.ZIndex = 20
+            ClickRegion.Text = ""
+
+            local IconOverlay = YYKitMake("Frame")
+            IconOverlay.Parent = IconButton
+            IconOverlay.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            IconOverlay.BackgroundTransparency = 0.925
+            IconOverlay.Size = UDim2.new(1, 0, 1, 0)
+            IconOverlay.Visible = false
+            IconOverlay.ZIndex = 6
+
+            local UICorner_Overlay = YYKitMake("UICorner")
+            UICorner_Overlay.CornerRadius = UDim.new(1, 0)
+            UICorner_Overlay.Parent = IconOverlay
+
+            local function updateVisualState()
+                IconOverlay.Visible = currentMouseHold[config.key] or false
+            end
+
+            ClickRegion.MouseButton1Down:Connect(function()
+                currentMouseHold[config.key] = true
+                -- v47: la tabla abre la "Tabla de jugadores" del script (la del juego queda en un botón adentro)
+                if config.key == "Leaderboard" and type(getgenv().YYBoardToggle) == "function" then
+                    updateVisualState()
+                    return
+                end
+                sendKey(config.key, true)
+                updateVisualState()
+            end)
+
+            ClickRegion.MouseButton1Up:Connect(function()
+                if currentMouseHold[config.key] then
+                    currentMouseHold[config.key] = false
+                    if config.key == "Leaderboard" and type(getgenv().YYBoardToggle) == "function" then
+                        updateVisualState()
+                        pcall(getgenv().YYBoardToggle)
+                        return
+                    end
+                    sendKey(config.key, false)
+                    updateVisualState()
+                end
+            end)
+
+            createdButtons[config.key] = { Button = Button, updateVisualState = updateVisualState }
+            if config.key == "Reload" then Button.Visible = YYFrontCam.InButton == false end
+        end
+        YYFrontCam.ApplyIcon = function()
+            local data = createdButtons["Reload"]
+            if data and data.Button then data.Button.Visible = YYFrontCam.InButton == false end
+        end
+
+        -- Crea los botones que falten (tambien sirve para recrearlos si el juego destruye la barra)
+        local function ensureButtons(parent)
+            local created = false
+            for _, config in ipairs(keybindButtonsConfig) do
+                local data = createdButtons[config.key]
+                if not (data and data.Button and data.Button.Parent) then
+                    local stale = parent:FindFirstChild(config.name)
+                    if stale then stale:Destroy() end
+                    createKeybindButton(config, parent)
+                    created = true
+                end
+            end
+            -- avisa a la pestaña Color para que pinte los botones nuevos
+            if created and type(getgenv().YYTopbarRebind) == "function" then
+                task.defer(function() pcall(getgenv().YYTopbarRebind) end)
+            end
+        end
+
+        local targetParent = findTargetParent()
+        local waited = 0
+        while not targetParent and waited < 20 do
+            task.wait(0.5)
+            waited = waited + 0.5
+            targetParent = findTargetParent()
+        end
+
+        if targetParent then
+            pcall(function() StarterGui:SetCore("TopbarEnabled", true) end)
+        else
+            targetParent = createFallbackParent()
+        end
+
+        ensureButtons(targetParent)
+
+        -- Vigilante: si la barra o los botones desaparecen (respawn, reinicio de UI), se vuelven a crear
+        while true do
+            task.wait(2)
+            local needs = false
+            for _, config in ipairs(keybindButtonsConfig) do
+                local data = createdButtons[config.key]
+                if not (data and data.Button and data.Button.Parent and data.Button:IsDescendantOf(PlayerGui)) then
+                    needs = true
+                    break
+                end
+            end
+            if needs then
+                local parent = findTargetParent()
+                if not parent then
+                    local fb = PlayerGui:FindFirstChild("TopbarStandard")
+                    parent = fb and fb:FindFirstChild("Right", true) or nil
+                end
+                if parent then
+                    pcall(ensureButtons, parent)
+                end
+            end
+        end
+    end)
+    if not okAll then
+        warn("[Botones barra superior] Error: " .. tostring(errAll))
+    end
+end)
+
+function setupRainbowInversedTitle()
+    local PlayerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+    
+    task.wait(0.8)
+    
+    if PlayerGui:FindFirstChild("Yin") then
+        local ScreenGui = PlayerGui.Yin
+        local TitleLabel = ScreenGui:FindFirstChild("TitleLabel")
+        
+        if TitleLabel then
+            print("Creating inverse rainbow effect with two TextLabels...")
+            
+            local origText = TitleLabel.Text
+            local origSize = TitleLabel.Size
+            local origPos = TitleLabel.Position
+            local origFont = TitleLabel.Font
+            local origTextSize = TitleLabel.TextSize
+            
+            TitleLabel.TextTransparency = 1
+            
+            local EvadeLabel = YYKitMake("TextLabel")
+            EvadeLabel.Name = "EvadeLabel"
+            EvadeLabel.Text = "EVADE"
+            EvadeLabel.Font = origFont
+            EvadeLabel.TextSize = origTextSize
+            EvadeLabel.BackgroundTransparency = 1
+            EvadeLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+            EvadeLabel.Size = UDim2.new(0.6, 0, 1, 0)
+            EvadeLabel.Position = UDim2.new(0, 0, 0, 0)
+            EvadeLabel.TextXAlignment = Enum.TextXAlignment.Left
+            EvadeLabel.ZIndex = TitleLabel.ZIndex + 1
+            EvadeLabel.Parent = TitleLabel.Parent
+            
+            local BetaLabel = YYKitMake("TextLabel")
+            BetaLabel.Name = "BetaLabel"
+            BetaLabel.Text = "v5.2 Beta"
+            BetaLabel.Font = origFont
+            BetaLabel.TextSize = origTextSize
+            BetaLabel.BackgroundTransparency = 1
+            BetaLabel.TextColor3 = Color3.fromRGB(0, 0, 0)
+            BetaLabel.Size = UDim2.new(0.4, 0, 1, 0)
+            BetaLabel.Position = UDim2.new(0.6, 0, 0, 0)
+            BetaLabel.TextXAlignment = Enum.TextXAlignment.Left
+            BetaLabel.ZIndex = TitleLabel.ZIndex + 1
+            BetaLabel.Parent = TitleLabel.Parent
+            
+            print("✅ Labels created: EvadeLabel + BetaLabel")
+            
+            -- Optimizacion: antes era un RenderStepped en Lua cada frame (aunque la ventana estuviera cerrada).
+            -- Ahora es un tween nativo de ida y vuelta: blanco <-> negro en 3 s (mismo ciclo de 6 s), invertido en Beta.
+            EvadeLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+            BetaLabel.TextColor3 = Color3.fromRGB(0, 0, 0)
+            local rainbowInfo = TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, true)
+            KeyTweenService:Create(EvadeLabel, rainbowInfo, { TextColor3 = Color3.fromRGB(0, 0, 0) }):Play()
+            KeyTweenService:Create(BetaLabel, rainbowInfo, { TextColor3 = Color3.fromRGB(255, 255, 255) }):Play()
+            
+            print("✅ Inverse rainbow effect activated")
+        end
+    end
+end
+
+task.delay(1, setupRainbowInversedTitle)
+
+local ScriptLanguage = "en"
+local ScriptTranslator = nil
+local ScriptTranslationCache = {}
+
+local function scriptText(spanishText, englishText)
+    spanishText = tostring(spanishText or "")
+    englishText = tostring(englishText or spanishText)
+
+    if ScriptLanguage == "es" then
+        return spanishText
+    end
+    if ScriptLanguage == "en" then
+        return englishText
+    end
+
+    local cacheKey = ScriptLanguage .. "\0" .. englishText
+    if ScriptTranslationCache[cacheKey] ~= nil then
+        return ScriptTranslationCache[cacheKey]
+    end
+
+    local translated = nil
+    if ScriptTranslator then
+        pcall(function()
+            translated = ScriptTranslator:Translate(game, englishText)
+        end)
+    end
+
+    if translated and translated ~= "" and translated ~= englishText then
+        ScriptTranslationCache[cacheKey] = translated
+        return translated
+    end
+
+    ScriptTranslationCache[cacheKey] = englishText
+    return englishText
+end
+
+local function refreshScriptLanguage()
+    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local screenGui = playerGui and playerGui:FindFirstChild("Yin")
+    if not screenGui then
+        return
+    end
+
+    for _, object in ipairs(screenGui:GetDescendants()) do
+        if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
+            local spanishText = object:GetAttribute("TextSpanish")
+            local englishText = object:GetAttribute("TextEnglish")
+            if spanishText ~= nil and englishText ~= nil then
+                object.Text = scriptText(spanishText, englishText)
+            end
+
+            local placeholderSpanish = object:GetAttribute("PlaceholderSpanish")
+            local placeholderEnglish = object:GetAttribute("PlaceholderEnglish")
+            if placeholderSpanish ~= nil and placeholderEnglish ~= nil then
+                object.PlaceholderText = scriptText(placeholderSpanish, placeholderEnglish)
+            end
+        end
+    end
+end
+
+local function syncScriptLanguage()
+    local ok, language = pcall(function()
+        return _G.YinYang:GetLanguage()
+    end)
+    if not (ok and type(language) == "string" and language ~= "") then
+        language = "en"
+        pcall(function()
+            language = string.lower(tostring(LocalizationService.SystemLocaleId)):match("^(%a+)") or "en"
+        end)
+    end
+    ScriptLanguage = language
+    ScriptTranslationCache = {}
+    refreshScriptLanguage()
+end
+
+syncScriptLanguage()
+pcall(function()
+    _G.YinYang:OnLanguageChanged(syncScriptLanguage)
+end)
+
+task.spawn(function()
+    local ok, translator = pcall(function()
+        return LocalizationService:GetTranslatorForPlayerAsync(LocalPlayer)
+    end)
+
+    if ok and translator then
+        ScriptTranslator = translator
+        ScriptTranslationCache = {}
+        refreshScriptLanguage()
+    end
+end)
+
+local TabMove = UI:CreateTab("Move", "rbxassetid://113840719109563")
+local TabMap = UI:CreateTab("Map", "rbxassetid://76128319171861")
+local TabExtra = UI:CreateTab("Extra", "rbxassetid://84307555003447")
+local TabEmote = UI:CreateTab("Emote", "rbxassetid://97339999657987")
+local TabAvatar = UI:CreateTab("Avatar", "Avatar", "rbxassetid://91028192488544")
+
+UI:CreateSpotifyTab()
+
+print("TABS: Created (Move + Map + Extra + Avatar)")
+
+-- ===== ORDEN VISUAL DE MOVE / MAP / EXTRA =====
+-- La librería pone cada opción en Tab.Page (UIListLayout ordenado por LayoutOrder) y ninguna opción usa LayoutOrder.
+-- En vez de mover bloques de código (comparten variables locales), cada opción recibe un LayoutOrder según la
+-- sección activa cuando se crea: YYPlace(tab, pos) con pos = sección.orden (ej. 2.30). Dentro de una misma pos
+-- se respeta el orden de creación. Funciones globales por el límite de 200 locales del chunk principal.
+YYOrderState = { Pos = {}, Seq = 0 }
+function YYFlushOrder(tab)
+    local page = tab and tab.Page
+    if not page then return end
+    local pos = YYOrderState.Pos[tab] or 99
+    for _, child in ipairs(page:GetChildren()) do
+        if child:IsA("GuiObject") and child:GetAttribute("YYOrd") == nil then
+            YYOrderState.Seq = YYOrderState.Seq + 1
+            child.LayoutOrder = math.floor(pos * 100 + 0.5) * 100000 + YYOrderState.Seq
+            child:SetAttribute("YYOrd", pos)
+        end
+    end
+end
+function YYPlace(tab, pos)
+    YYFlushOrder(tab)
+    YYOrderState.Pos[tab] = pos
+end
+function YYSectionHeader(tab, pos, es, en)
+    YYPlace(tab, pos)
+    tab:CreateLabel(es, en, 14)
+    tab:CreateDivider()
+end
+YYSectionHeader(TabMove, 1.00, "VELOCIDAD", "SPEED")
+YYSectionHeader(TabMove, 2.00, "SALTO", "JUMP")
+YYSectionHeader(TabMove, 3.00, "TRIMP", "TRIMP")
+YYSectionHeader(TabMove, 4.00, "AIRE", "AIR")
+YYSectionHeader(TabMove, 5.00, "PATRONES", "PATTERNS")
+YYSectionHeader(TabMove, 6.00, "PRUEBA", "TEST")
+YYSectionHeader(TabMap, 1.00, "VISUAL", "VISUAL")
+YYSectionHeader(TabMap, 2.00, "ESP", "ESP")
+YYSectionHeader(TabMap, 3.00, "FARM", "FARM")
+YYSectionHeader(TabExtra, 2.00, "EQUIPO", "TEAM")
+YYSectionHeader(TabExtra, 3.00, "RONDA", "ROUND")
+YYSectionHeader(TabExtra, 4.00, "OBJETOS", "ITEMS")
+-- v42: la sección CÁMARA existe siempre (la distancia de cámara sirve en PC y celular; la cámara estirada sigue siendo solo celular)
+YYSectionHeader(TabExtra, 5.00, "CÁMARA", "CAMERA")
+YYSectionHeader(TabExtra, 6.00, "DIVERSIÓN", "FUN")
+YYSectionHeader(TabExtra, 7.00, "AVANZADO", "ADVANCED")
+
+-- ===== TRADUCCIÓN DE SLIDERS =====
+-- La librería muestra el texto del slider tal cual (un solo idioma). Se envuelve CreateSlider de estas 3 pestañas:
+-- el nombre sale traducido según el idioma detectado y la etiqueta lleva TextSpanish/TextEnglish para que
+-- refreshScriptLanguage la cambie si se cambia el idioma de la interfaz.
+YYSliderNames = {
+    ["Meme Max Speed"] = "Velocidad máxima Meme",
+    ["Speed"] = "Velocidad", ["Accel"] = "Aceleración", ["Bhop Accel"] = "Acel. bhop", ["Max Accel"] = "Acel. máx.",
+    ["Min Accel"] = "Acel. mín.", ["Max Speed"] = "Vel. máx.", ["Bounce"] = "Rebote", ["Edge Power"] = "Fuerza borde",
+    ["Fall Limit"] = "Límite caída", ["Goat Range"] = "Rango Goat", ["Goat Height"] = "Altura Goat", ["TP Speed"] = "Vel. paso",
+    ["Height"] = "Altura", ["Slide Speed"] = "Vel. slide", ["Jump Rate"] = "Saltos/seg", ["Crouch Rate"] = "Agachadas/seg",
+    ["Boost"] = "Impulso", ["Jumps"] = "Saltos", ["Impulse"] = "Fuerza", ["Front Speed"] = "Vel. frontal",
+    ["Front Ramp"] = "Rampa frontal", ["Front Height"] = "Altura frontal", ["Ramp Power"] = "Fuerza rampa", ["Back Speed"] = "Vel. atrás", ["Back Ramp"] = "Rampa atrás",
+    ["Gravity"] = "Gravedad", ["Trimp Power"] = "Fuerza trimp", ["Fall Speed"] = "Vel. caída", ["Radius"] = "Radio",
+    ["Outer Radius"] = "Radio externo", ["Inner Ratio"] = "Radio interno", ["Pull %"] = "Tirón %", ["Damping %"] = "Amortiguación %",
+    ["Range"] = "Alcance", ["Carry Range"] = "Rango", ["Grab Delay"] = "Espera agarre", ["Cola Duration"] = "Duración cola",
+    ["Cola Speed"] = "Vel. cola", ["Emote Speed"] = "Vel. emote", ["Stretch X"] = "Estirar X", ["Stretch Y"] = "Estirar Y",
+    ["Spyder Speed"] = "Vel. Spyder", ["Spyder Hover"] = "Distancia Spyder", ["Spyder Turn"] = "Giro Spyder",
+    ["Bot Distance"] = "Distancia bot", ["Bot Speed"] = "Revisión bot",
+    ["Ticket Speed %"] = "Vel. ticket %",
+    ["Steer"] = "Giro aire", ["Air Gain"] = "Ganancia aire", ["Ghost Time"] = "Ventana fantasma",
+    ["Keep Time"] = "Duración inercia", ["Dash Power"] = "Fuerza destello",
+    ["Cruise Speed"] = "Vel. crucero", ["Wall Push"] = "Empuje pared", ["Wall Lift"] = "Subida pared",
+    ["Bounce Power"] = "Fuerza rebote",
+}
+function YYWrapSliders(tab)
+    local original = tab and tab.CreateSlider
+    if type(original) ~= "function" then return end
+    tab.CreateSlider = function(self, text, ...)
+        local es = YYSliderNames[text]
+        local shown = es and scriptText(es, text) or text
+        local result = original(self, shown, ...)
+        if es then
+            pcall(function()
+                -- la etiqueta está en el último elemento creado de la pestaña (la tarjeta del slider)
+                local kids = self.Page:GetChildren()
+                for i = #kids, 1, -1 do
+                    if kids[i]:IsA("GuiObject") then
+                        for _, d in ipairs(kids[i]:GetDescendants()) do
+                            if d:IsA("TextLabel") and d.Text == shown and d:GetAttribute("TextSpanish") == nil then
+                                d:SetAttribute("TextSpanish", es)
+                                d:SetAttribute("TextEnglish", text)
+                            end
+                        end
+                        break
+                    end
+                end
+            end)
+        end
+        return result
+    end
+end
+YYWrapSliders(TabMove)
+YYWrapSliders(TabMap)
+YYWrapSliders(TabExtra)
+-- scriptText también para código que está más arriba en el script (aviso de Unlock All)
+pcall(function() getgenv().YYScriptText = scriptText end)
+
+-- ===== GUARDADO DE OPCIONES: Move / Map / Avatar (fix11) =====
+-- SaveSettings guarda solo las opciones que arrancan con un valor de Config. Las de abajo arrancaban con un valor fijo
+-- (false/true/variable local) y nunca se guardaban. Se envuelven CreateToggle / CreateFloatingToggle / CreateSlider de
+-- Move, Map y Avatar (mismo patrón que YYWrapSliders): al crear la opción se usa el valor guardado como valor inicial y
+-- cada cambio se guarda. La librería NO llama al callback al crear, así que si el valor guardado difiere del inicial,
+-- el callback se ejecuta una vez al final del script (YYPersistFlush), cuando ya existe todo lo que usan los callbacks.
+-- Archivo propio: no toca EVADE_V52_Settings.json. Solo se guardan las opciones de YYPersistIncluded (las que no se guardaban).
+-- Funciones globales (no local) por el límite de 200 registros del chunk principal.
+YYPersist = {
+    File = "EVADE_V52_Settings_MoveMapAvatar.json",
+    Data = { opts = {} },
+    Pending = {},
+    AvatarItems = {},
+    Dirty = false,
+    InFloating = false,
+}
+
+-- clave = pestaña|T|texto (toggles) o pestaña|S|texto|min|max (sliders)
+YYPersistIncluded = {
+    ["Map|T|Ruta al caído"] = true,
+    ["Map|T|Sin paredes"] = true,
+    ["Map|T|Sin niebla"] = true,
+    ["Avatar|T|Pierna derecha Korblox"] = true,
+    ["Avatar|T|Cabeza invisible Headless"] = true,
+    ["Avatar|T|Headless + Deleted"] = true,
+    ["Move|T|Memedash Move"] = true,
+    ["Move|T|Rampas Meme"] = true,
+    ["Move|T|Impacto Meme"] = true,
+    ["Move|T|Strafe Meme"] = true,
+    ["Move|S|Meme Max Speed|40|180"] = true,
+    ["Move|T|Entrenador"] = true,
+    ["Move|T|Dara Trimp"] = true,
+    ["Move|S|Speed|1|200"] = true,
+    ["Move|S|Accel|1|30"] = true,
+    ["Move|T|Suave"] = true,
+    ["Move|T|Seguir movimiento"] = true,
+    ["Move|T|Atajo Q"] = true,
+    ["Move|T|Trimp x Frontal"] = true,
+    ["Move|S|TxF Speed|1|200"] = true,
+    ["Move|S|TxF Accel|1|30"] = true,
+    ["Move|S|TxF Jump Power|30|110"] = true,
+    ["Move|S|TxF Jump Mult|0.1|5"] = true,
+    ["Move|T|Suave (TxF)"] = true,
+    ["Move|T|Seguir movimiento (TxF)"] = true,
+    ["Move|T|Potenciar mis saltos"] = true,
+    ["Move|T|Bunny Hop"] = true,
+    ["Move|T|Mantener salto"] = true,
+    ["Move|T|Bhop acelerado"] = true,
+    ["Move|T|Salto realista"] = true,
+    ["Move|S|Bhop Accel|-3|0"] = true,
+    ["Move|T|Wall Hop"] = true,
+    ["Move|T|Auto acelerar"] = true,
+    ["Move|S|Max Accel|-3|10"] = true,
+    ["Move|S|Min Accel|-3|10"] = true,
+    ["Move|S|Max Speed|1|300"] = true,
+    ["Move|T|Súper rebote"] = true,
+    ["Move|S|Bounce|10|500"] = true,
+    ["Move|T|Edge Trimp"] = true,
+    ["Move|S|Edge Power|1|20"] = true,
+    ["Move|S|Fall Limit|10|200"] = true,
+    ["Move|T|Salto Goat"] = true,
+    ["Move|S|Goat Range|1|100"] = true,
+    ["Move|S|Goat Height|1|100"] = true,
+    ["Move|T|Apuntar con cámara"] = true,
+    ["Move|T|Saltar"] = true,
+    ["Move|T|Anti caída"] = true,
+    ["Move|T|Timón aéreo"] = true,
+    ["Move|S|Steer|1|20"] = true,
+    ["Move|S|Air Gain|0|40"] = true,
+    ["Move|T|Paso fantasma"] = true,
+    ["Move|S|Ghost Time|0.05|0.4"] = true,
+    ["Move|T|Inercia viva"] = true,
+    ["Move|S|Keep Time|0.1|1"] = true,
+    ["Move|S|Dash Power|30|200"] = true,
+    ["Move|T|Crucero"] = true,
+    ["Move|S|Cruise Speed|10|80"] = true,
+    ["Move|T|Muro eterno"] = true,
+    ["Move|S|Wall Push|1|4"] = true,
+    ["Move|S|Wall Lift|0|80"] = true,
+    ["Move|T|Rebote de pared"] = true,
+    ["Move|S|Bounce Power|0.2|1.5"] = true,
+    ["Move|T|Pixel surf"] = true,
+}
+
+function YYPersistLoad()
+    local ok, data = pcall(function()
+        if isfile and isfile(YYPersist.File) then
+            local content = readfile(YYPersist.File)
+            if content and content ~= "" then
+                return game:GetService("HttpService"):JSONDecode(content)
+            end
+        end
+        return nil
+    end)
+    if ok and type(data) == "table" then
+        if type(data.opts) ~= "table" then data.opts = {} end
+        YYPersist.Data = data
+    end
+end
+YYPersistLoad()
+
+-- escribe el archivo con una pequeña espera, para juntar varios cambios seguidos en una sola escritura
+function YYPersistSchedule()
+    if YYPersist.Dirty then return end
+    YYPersist.Dirty = true
+    task.delay(0.6, function()
+        YYPersist.Dirty = false
+        pcall(function()
+            writefile(YYPersist.File, game:GetService("HttpService"):JSONEncode(YYPersist.Data))
+        end)
+    end)
+end
+
+function YYPersistSet(key, value)
+    YYPersist.Data.opts[key] = value
+    YYPersistSchedule()
+end
+
+function YYPersistWrapTab(tab, tabName)
+    if not tab then return end
+    local origToggle = tab.CreateToggle
+    local origFloat = tab.CreateFloatingToggle
+    local origSlider = tab.CreateSlider
+
+    -- CreateToggle(es, en, default, callback, ...) o CreateToggle(es, default, callback, ...)
+    local function wrapToggle(orig, isFloat)
+        return function(self, ...)
+            -- CreateFloatingToggle crea internamente un CreateToggle: ese no se vuelve a envolver
+            if YYPersist.InFloating then
+                return orig(self, ...)
+            end
+            local args = table.pack(...)
+            local hasEn = type(args[2]) == "string"
+            local di = hasEn and 3 or 2
+            local cb = args[di + 1]
+            local key = tabName .. "|T|" .. tostring(args[1])
+            if not YYPersistIncluded[key] or type(cb) ~= "function" then
+                return orig(self, ...)
+            end
+            local default = args[di] and true or false
+            local saved = YYPersist.Data.opts[key]
+            local initial = default
+            if type(saved) == "boolean" then initial = saved end
+            args[di] = initial
+            args[di + 1] = function(v)
+                YYPersistSet(key, v and true or false)
+                return cb(v)
+            end
+            if isFloat then YYPersist.InFloating = true end
+            local ok, res = pcall(orig, self, table.unpack(args, 1, args.n))
+            YYPersist.InFloating = false
+            if not ok then error(res, 0) end
+            if tabName == "Avatar" then
+                table.insert(YYPersist.AvatarItems, { obj = res, cb = cb })
+            elseif type(saved) == "boolean" and saved ~= default then
