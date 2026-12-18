@@ -1,0 +1,609 @@
+    local slideFrictionOn = false
+    local lastLocalMovement = nil
+    local crouchPauseUntil = 0
+    -- v99: al ejecutar el script otra vez, se quita el gancho de Movement de la ejecución anterior (si había uno)
+    pcall(function()
+        local G = getgenv()
+        if G.YY_MovementOrig then
+            require(ReplicatedStorage.Objects.Game.Character.Client.Movement).Update = G.YY_MovementOrig
+        end
+    end)
+
+    -- JumpHeldDown alone misses simulated bunny hop and some mobile jump inputs.
+    local function slideJumpRequested(self)
+        if autoJumpEnabled or (self and self.JumpHeldDown == true) then return true end
+        local hum = self and self.Character and self.Character:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Jump == true then return true end
+        local ok, jumping = pcall(function() return self.DataRegistry:Get("JumpingActive") end)
+        return ok and jumping == true
+    end
+
+    -- dara: MovementValueSet (aqui el Tag del personaje se lee en cada llamada para no quedar viejo tras respawn)
+    local function movementValueSet(movementType, value)
+        if not firesignal then return end
+        local character = LocalPlayer.Character
+        local tag = character and character:GetAttribute("Tag")
+        if not tag then return end
+        pcall(function()
+            firesignal(YYGetRemote("Character", "CharacterTask").OnClientEvent, tag, "ModifyMovement", { movementType, value })
+        end)
+    end
+
+    -- dara: getCurrentSpeed (identica)
+    local function getCurrentSpeed(character)
+        if not character then return 0 end
+        local hrp = character:FindFirstChild("HumanoidRootPart")
+        if not hrp then return 0 end
+        for _, child in ipairs(hrp:GetChildren()) do
+            if child:IsA("LinearVelocity") and child.Name:find("LinearVelocity") then
+                local pv = child.PlaneVelocity
+                return (pv.X * pv.X + pv.Y * pv.Y) ^ 0.5
+            end
+        end
+        local velocity = hrp.AssemblyLinearVelocity
+        return (velocity.X * velocity.X + velocity.Z * velocity.Z) ^ 0.5
+    end
+
+    -- dara: CharacterService (ReplicatedStorage.Services.Asset.CharacterService), se pide una sola vez
+    local function movementGetCharacterService()
+        if movementCharacterService then return movementCharacterService end
+        local ok, svc = pcall(function()
+            local services = ReplicatedStorage:FindFirstChild("Services")
+            local asset = services and services:FindFirstChild("Asset")
+            local module = asset and asset:FindFirstChild("CharacterService")
+            return module and require(module) or nil
+        end)
+        if ok and svc then movementCharacterService = svc end
+        return movementCharacterService
+    end
+
+    -- dara: updateBhopEnabled
+    local function updateBhopEnabled()
+        local shouldEnable = (autoJumpEnabled or bhopHoldEnabled) and accelerationMethod == "Acceleration"
+        movementValueSet("BhopEnabled", shouldEnable)
+    end
+
+    -- Dirigir el bhop con la cámara sin imponer velocidad nueva.
+    local bhopCameraSteering = true
+    local function steerBhopWithCamera(self)
+        if not bhopCameraSteering or not self or not self.DataRegistry then return end
+        local reg = self.DataRegistry
+        local input = reg:Get("MoveDirection")
+        local velocity = reg:Get("Velocity")
+        if typeof(input) ~= "Vector3" or input.Magnitude < 0.1 or typeof(velocity) ~= "Vector3" then return end
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local look = camera.CFrame.LookVector
+        local direction = Vector3.new(look.X, 0, look.Z)
+        local flat = Vector3.new(velocity.X, 0, velocity.Z)
+        if direction.Magnitude < 0.001 or flat.Magnitude < 1 then return end
+        local adjusted = direction.Unit * flat.Magnitude
+        reg:Set("Velocity", Vector3.new(adjusted.X, velocity.Y, adjusted.Z))
+        local manager = self.Constraints
+        local mover = manager and manager.Constraints and manager.Constraints.BaseMover
+        if mover and mover:IsA("LinearVelocity") and mover.Enabled then
+            mover.PlaneVelocity = Vector2.new(adjusted.X / 90, adjusted.Z / 90)
+        end
+    end
+
+    -- dara: cuerpo del hook de Movement.Update (aislado en una funcion para correrlo con pcall y no romper el Movement del juego)
+    local function movementStep(self)
+        if not (self.Character and self.Character == LocalPlayer.Character) then return end
+        lastLocalMovement = self
+        local humanoid = self.Character and self.Character:FindFirstChild("Humanoid")
+        if not humanoid then return end
+
+        local state = nil
+        local svc = movementGetCharacterService()
+        if svc then
+            local charData = svc:GetCharacterFromPlayer(LocalPlayer)
+            local movementData = charData and charData.Movement
+            state = movementData and movementData.State
+        end
+        if not state then
+            state = self.State
+        end
+        local grounded = self.DataRegistry:Get("Grounded")
+        Flick.Want = (autoJumpEnabled or bhopHoldEnabled) and not grounded
+        Flick.T = os.clock()
+
+        local desiredFriction = nil
+
+        -- dara: el slide infinito tiene prioridad (friccion = slideFriction)
+        local isInfSlide = (state == "Slide" or state == "EmotingSlide" or state == "CarrySlide")
+        -- v53: si ya soltaste agacharse, no se vuelve a poner la fricción negativa (te estás levantando)
+        if isInfSlide and slideKeyReleased(self) then isInfSlide = false end
+        if isInfSlide then
+            if Config.EnableInfiniteSlide then
+                desiredFriction = -Config.InfiniteSlideBoost
+            end
+        end
+        -- v54: seguro al levantarse (ver arreglo más abajo): durante la ventana se limita velocidad y "pop" vertical
+        if not isInfSlide and os.clock() < slideExit.Until then
+            pcall(slideExitGuard, self)
+        end
+
+        -- dara: el bhop solo actua si el slide no puso friccion
+        if desiredFriction == nil and accelerationMethod == "Acceleration" then
+            local isBhopActive = autoJumpEnabled or (bhopHoldEnabled and humanoid.Jump == true)
+            if isBhopActive and not grounded then
+                local currentSpeed = getCurrentSpeed(self.Character)
+                if autoAccelerationEnabled then
+                    if currentSpeed > maxAutoAccelSpeed then
+                        desiredFriction = maxAcceleration
+                    elseif currentSpeed < maxAutoAccelSpeed then
+                        desiredFriction = minAcceleration
+                    else
+                        desiredFriction = accelerationValue
+                    end
+                else
+                    desiredFriction = accelerationValue
+                end
+            end
+        end
+
+        slideFrictionOn = isInfSlide and desiredFriction ~= nil
+        if desiredFriction ~= lastFriction then
+            if desiredFriction ~= nil then
+                movementValueSet("Friction", desiredFriction)
+            else
+                movementValueSet("Friction", DARA_DEFAULT_FRICTION)
+            end
+            lastFriction = desiredFriction
+        end
+
+        if autoJumpEnabled or (bhopHoldEnabled and (humanoid.Jump == true or self.JumpHeldDown == true)) then
+            steerBhopWithCamera(self)
+        end
+
+        if (state == "WallrunRight" or state == "WallrunLeft") and AutowallHop then
+            self:AttemptJump()
+        end
+
+        if autoJumpEnabled and grounded then
+            slideExit.Jumped = true
+            slideExit.Until = 0
+            crouchPauseUntil = os.clock() + 0.12
+            if autoJumpType == "Realistic" then
+                self:AttemptJump()
+            else
+                humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end
+
+        if bhopHoldEnabled and grounded and (humanoid.Jump == true or self.JumpHeldDown == true) then
+            slideExit.Jumped = true
+            slideExit.Until = 0
+            crouchPauseUntil = os.clock() + 0.12
+            self:AttemptJump()
+        end
+    end
+
+    -- v53: ARREGLO "me manda volando al levantarme del slide". Verificado en el código de Evade:
+    --   * Slide (MoveFunction) aplica la fricción x0.1; Run (caminar) la aplica x1 (Helpers.ApplyFriction).
+    --   * La fricción del slide infinito es NEGATIVA (-Velocidad slide): suma velocidad en vez de restar.
+    --   * Este hook corría DESPUÉS del Update del juego. El frame en que te levantás, el juego ya calculaba Run con
+    --     la fricción negativa todavía puesta (x1 = 10 veces más fuerte que en el slide) y además el cambio a
+    --     fricción normal viajaba por firesignal (llega un frame después o más). Resultado: un empujón enorme.
+    -- Ahora: ANTES del Update del juego, si soltaste agacharse se vuelve a la fricción normal en el acto (directo en
+    -- MoveStats, lo mismo que hace el handler ModifyMovement del juego) y, por las dudas, durante 0,35 s la
+    -- velocidad no puede superar la que traías en el slide.
+    function slideKeyReleased(self)
+        local ok, held = pcall(function() return self.DataRegistry:Get("CrouchKey") end)
+        return ok and held ~= true
+    end
+    local function frictionSetDirect(self, value)
+        local ms = self and self.MoveStats
+        if ms then
+            local ok = pcall(function()
+                if not ms.Modifiers then ms.Modifiers = {} end
+                ms.Modifiers.Friction = value
+                ms:Reset()
+            end)
+            if ok then return end
+        end
+        movementValueSet("Friction", value)
+    end
+    -- v54: el v53 no alcanzó. Segunda causa (verificada en StateInfo de Movement): el Slide achica el
+    -- HumanoidRootPart (RootSize 2.55) y al levantarte vuelve a su tamaño: la física te "levanta" del piso y en el
+    -- AIRE Evade casi no frena (Air solo aplica fricción yendo para atrás). Con la velocidad acumulada del slide
+    -- infinito (hasta 5000 = 55 studs/s, el tope del Slide) salís volando hacia adelante.
+    -- Ahora, al levantarte: la velocidad se baja al máximo normal de correr del juego (Speed x SprintCap de
+    -- MoveStats, ~3000 = 33 studs/s) y, si no apretaste saltar, se anula el "pop" hacia arriba durante 0,4 s.
+    -- Si saltás para salir del slide (slide-jump) no se toca la altura.
+    function slideExitGuard(self)
+        if slideExit.Jumped or slideJumpRequested(self) then
+            slideExit.Jumped = true
+            slideExit.Until = 0
+            return
+        end
+        local cap = slideExit.Cap or 3000
+        local v = self.DataRegistry:Get("Velocity")
+        if typeof(v) == "Vector3" then
+            local flat = Vector3.new(v.X, 0, v.Z)
+            if flat.Magnitude > cap then
+                local capped = flat.Unit * cap
+                self.DataRegistry:Set("Velocity", Vector3.new(capped.X, v.Y, capped.Z))
+            end
+        end
+        local hrp = self.Character and self.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local av = hrp.AssemblyLinearVelocity
+            local flatV = Vector3.new(av.X, 0, av.Z)
+            local capS = cap / 90
+            local vy = av.Y
+            if not slideExit.Jumped and vy > 4 then vy = 0 end
+            if flatV.Magnitude > capS then flatV = flatV.Unit * capS end
+            if vy ~= av.Y or flatV.Magnitude < Vector3.new(av.X, 0, av.Z).Magnitude - 0.01 then
+                hrp.AssemblyLinearVelocity = Vector3.new(flatV.X, vy, flatV.Z)
+            end
+        end
+    end
+    local function movementPreStep(self)
+        if not (self.Character and self.Character == LocalPlayer.Character) then return end
+        if os.clock() < slideExit.Until then pcall(slideExitGuard, self) end
+        -- arreglo: solo si la fricción negativa era del SLIDE. La del Bunny Hop también es negativa y, como al saltar
+        -- no tenés agacharse apretado, esto creía que te levantabas del slide en cada frame del aire: anulaba la subida
+        -- del salto (vy = 0, "choca con un techo") y bajaba la velocidad a la de correr.
+        if lastFriction == nil or lastFriction >= 0 or not slideFrictionOn or not slideKeyReleased(self) then return end
+        -- estaba la fricción del slide y soltaste agacharse: fricción normal YA, antes de que el juego calcule
+        frictionSetDirect(self, DARA_DEFAULT_FRICTION)
+        lastFriction = nil
+        slideFrictionOn = false
+        local runMax = 3000
+        pcall(function()
+            local st = self.MoveStats.MoveStats
+            runMax = (tonumber(st.Speed) or 1500) * (tonumber(st.SprintCap) or 2)
+        end)
+        slideExit.Cap = runMax
+        slideExit.Jumped = slideJumpRequested(self)
+        slideExit.Until = slideExit.Jumped and 0 or (os.clock() + 0.4)
+        pcall(slideExitGuard, self)
+    end
+
+    -- El hook se instala la primera vez que se activa algo (no cuesta nada por frame si nunca se usa)
+    local function movementEnsureHook()
+        if movementHooked then return true end
+        local ok, Movement = pcall(function()
+            return require(ReplicatedStorage.Objects.Game.Character.Client.Movement)
+        end)
+        if not ok or type(Movement) ~= "table" or Movement.Update == nil then return false end
+
+        -- v99: se guarda el Update ORIGINAL del juego; si otra ejecución ya lo había enganchado, se engancha sobre el
+        -- original (así el gancho viejo, con su Bunny Hop prendido, deja de correr)
+        local G = getgenv()
+        movementOldUpdate = G.YY_MovementOrig or Movement.Update
+        G.YY_MovementOrig = movementOldUpdate
+        Movement.Update = function(self, ...)
+            pcall(movementPreStep, self) -- v53: antes del juego (ver arreglo de arriba)
+            movementOldUpdate(self, ...)
+            pcall(movementStep, self)
+        end
+        movementHooked = true
+        return true
+    end
+
+    -- Lo usa la interfaz del Slide Inf (seccion mas abajo) para instalar este mismo hook
+    getgenv().YY_DaraMovement = {
+        EnsureHook = movementEnsureHook,
+        ShouldPauseCrouch = function()
+            local self = lastLocalMovement
+            if not self or self.Character ~= LocalPlayer.Character then return false end
+            if os.clock() < crouchPauseUntil then return true end
+            local ok, inAir = pcall(function()
+                local root = self.Character:FindFirstChild("HumanoidRootPart")
+                return self.DataRegistry:Get("Grounded") == false
+                    and root ~= nil and root.AssemblyLinearVelocity.Y > 2
+            end)
+            return ok and inAir or false
+        end,
+    }
+
+    -- Al encender algo que necesita el hook: si no se puede instalar, el toggle vuelve a apagarse
+    local function movementTryEnable(toggleRef)
+        if not firesignal or not movementEnsureHook() then
+            if toggleRef and toggleRef.SetValue then toggleRef.SetValue(false) end
+            warn("[Bunny Hop] No disponible: falta firesignal o ReplicatedStorage.Objects.Game.Character.Client.Movement en este juego")
+            return false
+        end
+        return true
+    end
+
+    -- dara: toggle "Bhop" (ToggleBhop)
+    YYPlace(TabMove, 2.30)
+    DaraBhopToggle = TabMove:CreateFloatingToggle(
+        "Bunny Hop",
+        "Bunny Hop",
+        false,
+        function(enabled)
+            if enabled and not movementTryEnable(DaraBhopToggle) then return end
+            autoJumpEnabled = enabled
+            updateBhopEnabled()
+        end,
+        {
+            imageId = "rbxassetid://77466337396355",
+            name = "Darks",
+            description = "Thanks to one of the creators of dara hub for contributing with us!"
+        }
+    )
+
+    TabMove:CreateToggle(
+        "Dirigir con cámara", "Steer with camera", true,
+        function(enabled) bhopCameraSteering = enabled == true end
+    )
+
+    -- dara: toggle "Bhop Hold Jump" (ToggleBhopHold)
+    DaraBhopHoldToggle = TabMove:CreateToggle(
+        "Mantener salto",
+        "Hold Jump",
+        false,
+        function(enabled)
+            if enabled and not movementTryEnable(DaraBhopHoldToggle) then return end
+            bhopHoldEnabled = enabled
+            updateBhopEnabled()
+        end
+    )
+
+    -- dara: dropdown "Bhop Mode" (No Acceleration / Acceleration) -> toggle (encendido = "Acceleration", como el valor por defecto de dara)
+    TabMove:CreateToggle(
+        "Bhop acelerado",
+        "Bhop Accel",
+        true,
+        function(enabled)
+            accelerationMethod = enabled and "Acceleration" or "No Acceleration"   -- dara: SetAccelerationMethod
+            updateBhopEnabled()
+            if not (autoJumpEnabled or bhopHoldEnabled) then
+                movementValueSet("Friction", DARA_DEFAULT_FRICTION)
+                lastFriction = nil
+            end
+        end
+    )
+
+    -- dara: dropdown "Auto Jump Mode" (Simulation / Realistic) -> toggle (encendido = "Realistic", apagado = "Simulation" como dara por defecto)
+    TabMove:CreateToggle(
+        "Salto realista",
+        "Realistic Jump",
+        false,
+        function(enabled)
+            autoJumpType = enabled and "Realistic" or "Simulation"
+        end
+    )
+
+    -- dara: input "Bhop Acceleration (Negative Only)"
+    TabMove:CreateSlider(
+        "Bhop Accel",
+        -3, 0, accelerationValue,
+        function(value)
+            local n = tonumber(value)
+            if n then
+                accelerationValue = n
+            end
+        end
+    )
+
+    -- dara: toggle "Auto Wall Hop" (AutowallHop)
+    YYPlace(TabMove, 3.60)
+    DaraAutoWallHopToggle = TabMove:CreateToggle(
+        "Wall Hop",
+        "Wall Hop",
+        false,
+        function(enabled)
+            if enabled and not movementTryEnable(DaraAutoWallHopToggle) then return end
+            AutowallHop = enabled
+        end
+    )
+
+    -- v89: giro cactus / fence. Usa CameraService:SetCFrame del juego (el mismo que usa Evade para girar la cámara
+    -- en el lunge, Movement.lua): la cámara sigue desde ahí, por eso se aplica solo la diferencia de cada frame y al
+    -- tocar el piso se devuelve el giro (la mira vuelve a donde estaba).
+    local function flickRotate(delta)
+        local cs = Flick.CS
+        if not cs then
+            pcall(function() cs = require(ReplicatedStorage.Services.Client.CameraService) end)
+            Flick.CS = cs
+        end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local cf = cam.CFrame
+        local new = CFrame.new(cf.Position) * CFrame.Angles(0, delta, 0) * (cf - cf.Position)
+        if cs and type(cs.SetCFrame) == "function" then
+            pcall(cs.SetCFrame, cs, new)
+        else
+            cam.CFrame = new
+        end
+    end
+    -- v90: GIRO INTELIGENTE. Solo gira cuando hay un objeto FINO cerca (cactus, reja, poste): rayos horizontales
+    -- alrededor del personaje a la altura del torso (la misma altura del rayo de wallrun del juego). Así la pantalla
+    -- no tiembla en todo el salto. "Fino" = su lado horizontal más angosto mide <= 4 studs y su alto <= 14 studs
+    -- (las paredes de las casas son altas o gruesas y no cuentan). Se ignoran: tu personaje, el terreno, lo que no
+    -- choca (CanCollide = false) y los pisos/techos (la superficie tiene que ser vertical como pide el wallrun).
+    Flick.Smart = true
+    Flick.Range = 6
+    Flick.ThinCache = setmetatable({}, { __mode = "k" })
+    Flick.Params = RaycastParams.new()
+    Flick.Params.FilterType = Enum.RaycastFilterType.Exclude
+    Flick.Params.IgnoreWater = true
+    Flick.ParamsChar = nil
+    Flick.NearUntil = 0
+    Flick.ScanAt = 0
+    local function flickIsThin(part)
+        local cached = Flick.ThinCache[part]
+        if cached ~= nil then return cached end
+        local thin = false
+        pcall(function()
+            if not part:IsA("BasePart") or part:IsA("Terrain") then return end
+            local size, cf = part.Size, part.CFrame
+            local axes = { { cf.RightVector, size.X }, { cf.UpVector, size.Y }, { cf.LookVector, size.Z } }
+            local minH, height = math.huge, 0
+            for _, a in ipairs(axes) do
+                local vy = math.abs(a[1].Y)
+                if vy < 0.5 then
+                    if a[2] < minH then minH = a[2] end
+                end
+                height = height + a[2] * vy -- alto real en el mundo
+            end
+            thin = minH <= 4 and height <= 14 and height >= 1
+        end)
+        Flick.ThinCache[part] = thin
+        return thin
+    end
+    local FLICK_DIRS = {}
+    for i = 0, 11 do
+        FLICK_DIRS[#FLICK_DIRS + 1] = CFrame.Angles(0, math.rad(i * 30), 0).LookVector
+    end
+    local function flickNearThin()
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return false end
+        if Flick.ParamsChar ~= char then
+            Flick.ParamsChar = char
+            -- v93 (revisión): también se ignoran los demás jugadores y efectos; antes el torso de otro jugador
+            -- contaba como "objeto fino" y la cámara giraba al pasar cerca de alguien
+            local skip = { char }
+            for _, n in ipairs({ "Players", "Rigs", "Effects" }) do
+                local f = workspace:FindFirstChild(n)
+                if f then skip[#skip + 1] = f end
+            end
+            Flick.Params.FilterDescendantsInstances = skip
+        end
+        local origin = root.Position
+        for _, dir in ipairs(FLICK_DIRS) do
+            local hit = workspace:Raycast(origin, dir * Flick.Range, Flick.Params)
+            if hit and hit.Instance and hit.Instance.CanCollide and math.abs(hit.Normal.Y) < 0.1 and flickIsThin(hit.Instance) then
+                return true
+            end
+        end
+        return false
+    end
+    local function flickStep()
+        local target = 0
+        local active = Flick.On and Flick.Want and (autoJumpEnabled or bhopHoldEnabled) and os.clock() - (Flick.T or 0) < 0.25
+        if active and Flick.Smart then
+            -- se busca cada 0,05 s; si hay algo cerca sigue girando 0,25 s más (para pasar el objeto entero)
+            local now = os.clock()
+            if now >= Flick.ScanAt then
+                Flick.ScanAt = now + 0.05
+                local ok, near = pcall(flickNearThin)
+                if ok and near then Flick.NearUntil = now + 0.25 end
+            end
+            active = now < Flick.NearUntil
+        end
+        if active then
+            Flick.Sign = -Flick.Sign
+            target = Flick.Sign * math.rad(Flick.Angle)
+        end
+        local delta = target - Flick.Cur
+        if math.abs(delta) > 1e-4 then
+            flickRotate(delta)
+            Flick.Cur = target
+        end
+    end
+    -- v90: va debajo de todas las opciones de Bunny Hop (las de 2.35 terminan con su divisor)
+    YYPlace(TabMove, 2.36)
+    TabMove:CreateLabel("Giro cactus / fence: gira la cámara rápido en el aire para agarrar cactus y rejas. Moverse de costado (A/D o joystick al costado) + Wall Hop.",
+        "Cactus / fence flick: flicks the camera in the air to catch cactus and fences. Strafe sideways (A/D or stick) + Wall Hop.", 11)
+    TabMove:CreateToggle(
+        "Giro cactus / fence",
+        "Cactus / fence flick",
+        false,
+        function(enabled)
+            Flick.On = enabled == true
+            if Flick.On and not Flick.Conn then
+                Flick.Conn = RunService.RenderStepped:Connect(function() pcall(flickStep) end)
+            elseif not Flick.On and Flick.Conn then
+                pcall(flickStep) -- devuelve el giro
+                Flick.Conn:Disconnect()
+                Flick.Conn = nil
+            end
+        end
+    )
+    TabMove:CreateToggle(
+        "Solo cerca de cactus / rejas",
+        "Only near cactus / fences",
+        true,
+        function(enabled)
+            Flick.Smart = enabled == true
+        end
+    )
+    TabMove:CreateSlider(
+        "Ángulo del giro",
+        10, 90, Flick.Angle,
+        function(value)
+            local n = tonumber(value)
+            if n then Flick.Angle = n end
+        end
+    )
+    TabMove:CreateSlider(
+        "Distancia de detección",
+        3, 12, Flick.Range,
+        function(value)
+            local n = tonumber(value)
+            if n then Flick.Range = math.clamp(n, 3, 12) end
+        end
+    )
+    -- v92 (pedido de Nick): MARCAR CACTUS Y REJAS. Marca con un contorno los objetos finos cercanos (el mismo criterio
+    -- que usa el giro inteligente: flickIsThin) para planear el fence hop desde lejos. Se busca cada 1 s alrededor tuyo
+    -- (GetPartBoundsInRadius), se ignoran personajes, efectos, lo que no choca, lo invisible y lo más bajo que 2,5 studs.
+    -- Se marcan los 60 más cercanos (contornos SelectionBox: no tienen el límite de 31 de Highlight).
+    local Mark = { On = false, Range = 100, Max = 60, Boxes = {}, Folder = nil, Thread = nil }
+    local function markFolder()
+        if Mark.Folder and Mark.Folder.Parent then return Mark.Folder end
+        local f = Instance.new("Folder")
+        f.Name = "YinMarcasCactus"
+        local parent = nil
+        pcall(function() if typeof(gethui) == "function" then parent = gethui() end end)
+        f.Parent = parent or LocalPlayer:WaitForChild("PlayerGui")
+        Mark.Folder = f
+        return f
+    end
+    local function markClear()
+        for part, box in pairs(Mark.Boxes) do
+            pcall(function() box:Destroy() end)
+            Mark.Boxes[part] = nil
+        end
+    end
+    local function markScan()
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then markClear(); return end
+        -- v93 (revisión de lag): si no te moviste más de 6 studs y no cambió la distancia, no se vuelve a buscar
+        -- (se fuerza una búsqueda cada 5 s por si el mapa cambió)
+        local now = os.clock()
+        if Mark.LastPos and (root.Position - Mark.LastPos).Magnitude < 6 and Mark.LastRange == Mark.Range
+            and now - (Mark.LastScan or 0) < 5 then
+            return
+        end
+        Mark.LastPos, Mark.LastRange, Mark.LastScan = root.Position, Mark.Range, now
+        local params = OverlapParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local skip = { char }
+        for _, n in ipairs({ "Players", "Rigs", "Effects" }) do
+            local f = workspace:FindFirstChild(n)
+            if f then skip[#skip + 1] = f end
+        end
+        if workspace.CurrentCamera then skip[#skip + 1] = workspace.CurrentCamera end
+        params.FilterDescendantsInstances = skip
+        local parts = workspace:GetPartBoundsInRadius(root.Position, Mark.Range, params)
+        local found = {}
+        local origin = root.Position
+        for _, p in ipairs(parts) do
+            if p.CanCollide and p.Transparency < 0.95 and p.Size.Magnitude < 40 and not p:IsA("Terrain") and flickIsThin(p) then
+                -- alto real: tiene que llegar a la altura del torso
+                local h = 0
+                pcall(function()
+                    local cf, s = p.CFrame, p.Size
+                    h = math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z
+                end)
+                if h >= 2.5 then
+                    found[#found + 1] = { p, (p.Position - origin).Magnitude }
+                end
+            end
+        end
+        table.sort(found, function(a, b) return a[2] < b[2] end)
+        local keep = {}
+        local folder = markFolder()
+        for i = 1, math.min(#found, Mark.Max) do
+            local p = found[i][1]
+            keep[p] = true
+            if not Mark.Boxes[p] then
+                local box = Instance.new("SelectionBox")
