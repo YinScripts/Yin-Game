@@ -290,6 +290,11 @@ local UI = _G.YinYang:CreateWindow("Yin Yang", GetSavedTheme(), {
 })
 -- v66: el cambio único a Navidad se guarda con SetTheme (la librería ya había leído "Senju" de la config)
 if YYNavidadOnce then pcall(function() UI:SetTheme("Navidad") end) end
+-- 20/12: Ajustes > Perfiles > "Restablecer estadísticas" borra estos archivos (valores de toggles y sliders del script)
+if UI.ResetFiles and UI.ResetFiles.Stats then
+    table.insert(UI.ResetFiles.Stats, "EVADE_V52_Settings.json")
+    table.insert(UI.ResetFiles.Stats, "EVADE_V52_Settings_MoveMapAvatar.json")
+end
 
 -- v70: guarda la paleta del tema activo para la ventana de la key (al iniciar y cada vez que se cambia de tema)
 function YYSaveKeyTheme()
