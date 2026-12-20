@@ -290,10 +290,16 @@ local UI = _G.YinYang:CreateWindow("Yin Yang", GetSavedTheme(), {
 })
 -- v66: el cambio único a Navidad se guarda con SetTheme (la librería ya había leído "Senju" de la config)
 if YYNavidadOnce then pcall(function() UI:SetTheme("Navidad") end) end
--- 20/12: Ajustes > Perfiles > "Restablecer estadísticas" borra estos archivos (valores de toggles y sliders del script)
+-- 20/12: Ajustes > Perfiles > "Restablecer todo de fábrica" borra estos archivos: lo que el usuario configura en el script
+-- (toggles y sliders, botones movidos, colores y animación del HUD, emote / objeto rápido, cámara, avatar visual).
+-- No borra perfiles guardados, stickers propios, mapas guardados ni recientes.
 if UI.ResetFiles and UI.ResetFiles.Stats then
-    table.insert(UI.ResetFiles.Stats, "EVADE_V52_Settings.json")
-    table.insert(UI.ResetFiles.Stats, "EVADE_V52_Settings_MoveMapAvatar.json")
+    for _, f in ipairs({ "EVADE_V52_Settings.json", "EVADE_V52_Settings_MoveMapAvatar.json", "YinYang_BotonesMovidos.json",
+        "YinYang_EffectColors.json", "YinYang_EmoteRapido.json", "YinYang_ObjetoRapido.json", "YinYang_HudColors.json",
+        "YinYang_HudAnim.json", "YinYang_HudIcons.json", "YinYang_CamDelantera.txt", "YinYang_DobleRueda.txt",
+        "YinYang_CatalogVisual.json" }) do
+        table.insert(UI.ResetFiles.Stats, f)
+    end
 end
 
 -- v70: guarda la paleta del tema activo para la ventana de la key (al iniciar y cada vez que se cambia de tema)
