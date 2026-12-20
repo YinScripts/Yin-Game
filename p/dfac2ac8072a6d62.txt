@@ -183,7 +183,6 @@
         end
         local oldUpdate = mod.Update
         mod.Update = function(self, dt, ...)
-            MV.updAt = os.clock() -- 20/12: para saber si Evade todavia llama Update (ver el gancho de DoFunction abajo)
             local mine = MV.active() and MV.isMine(self)
             if mine then
                 local stepDt = tonumber(dt) or 1 / 60
@@ -234,38 +233,6 @@
                 if not okW then report(e) end
             end
             return table.unpack(results, 1, results.n)
-        end
-        -- 20/12 (Nick: revisar Memedash Move): Evade ya NO llama Movement.Update (contado en vivo con YinExec); cada frame llama
-        -- DoFunction(self, "Move", tipo, stats, dt). Si Update no corrio en el ultimo medio segundo, pre/post (y Memedash) van alrededor
-        -- de DoFunction("Move"), en el mismo orden que antes: antes del calculo del juego y despues.
-        if type(mod.DoFunction) == "function" then
-            local oldDo = mod.DoFunction
-            mod.DoFunction = function(self, nombre, ...)
-                local viaDo = nombre == "Move" and os.clock() - (MV.updAt or 0) > 0.5 and MV.active() and MV.isMine(self)
-                local stepDt = 1 / 60
-                if viaDo then
-                    local extra = table.pack(...)
-                    stepDt = tonumber(extra[3]) or 1 / 60
-                    local okP, e = pcall(MV.pre, self, stepDt)
-                    if not okP then report(e) end
-                    if MV.Meme.Enabled then
-                        local okM, errM = pcall(MV.memePre, self, stepDt)
-                        if not okM then report(errM) end
-                    end
-                    MV.preVel = nil
-                    pcall(function() MV.preVel = self.DataRegistry:Get("Velocity") end)
-                end
-                local results = table.pack(oldDo(self, nombre, ...))
-                if viaDo then
-                    local okQ, e = pcall(MV.post, self, stepDt)
-                    if not okQ then report(e) end
-                    if MV.Meme.Enabled then
-                        local okM, errM = pcall(MV.memePost, self, stepDt)
-                        if not okM then report(errM) end
-                    end
-                end
-                return table.unpack(results, 1, results.n)
-            end
         end
         MV.hooked = true
         return true
