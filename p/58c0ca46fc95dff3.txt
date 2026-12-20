@@ -445,6 +445,7 @@ UserInputService.InputBegan:Connect(function(input)
     local page = TabAvatar.Page
     if not page.Visible then return end
     local pos = Vector2.new(input.Position.X, input.Position.Y)
+    if UI and UI.GuiPoint then pos = UI.GuiPoint(pos) end -- Interfaz 3D: el toque se pasa al espacio de la ventana
     if not inside(page, pos) then return end
     if active == AC.Host and (inside(W.Viewport, pos) or inside(W.ChipScroll, pos) or inside(W.SkinRow, pos)) then return end
     swipe.input, swipe.start = input, input.Position

@@ -163,6 +163,7 @@ UserInputService.InputBegan:Connect(function(input)
     local page = TabAll.Page
     if not page.Visible then return end
     local pos = input.Position
+    if UI and UI.GuiPoint then pos = UI.GuiPoint(pos) end -- Interfaz 3D: el toque se pasa al espacio de la ventana
     local ap, as = page.AbsolutePosition, page.AbsoluteSize
     if pos.X < ap.X or pos.X > ap.X + as.X or pos.Y < ap.Y or pos.Y > ap.Y + as.Y then return end
     AllCarouselSwipe.input = input
