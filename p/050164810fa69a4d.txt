@@ -419,6 +419,94 @@ do
 	end)
 end
 
+-- ===== EASY BOUNCE (v20/12, pedido de un usuario): rebote en rampas y bordes SOLO mientras te moves (WASD / joystick) =====
+-- Si te quedas quieto no rebota (para subir a alguien cargado a un lugar alto). No es automatico: toggle flotante.
+-- Lee del Movement de Evade "MoveDirection" y "Grounded" (verificados en vivo el 20/12) dentro de Movement.DoFunction.
+-- Rampa = piso con inclinacion (normal Y entre 0.3 y 0.97). Borde = estas en el piso y 2.2 studs adelante no hay piso.
+YYPlace(TabMove, 4.96)
+do
+	local Players, RS, WS = game:GetService("Players"), game:GetService("ReplicatedStorage"), workspace
+	local LP = Players.LocalPlayer
+	local ENV = (getgenv and getgenv()) or _G
+	local B = ENV.YY_EasyBounce or {}
+	ENV.YY_EasyBounce = B
+	B.On = false
+	B.Power = tonumber(Config.EasyBouncePower) or 45
+	local ray = RaycastParams.new(); ray.FilterType = Enum.RaycastFilterType.Exclude; pcall(function() ray.IgnoreWater = true end)
+	pcall(function() ray.RespectCanCollide = true end)
+	local function filtro(char)
+		local l = {char, WS.CurrentCamera}
+		for _, n in ipairs({"Players", "Rigs", "Effects"}) do local f = WS:FindFirstChild(n); if f then l[#l + 1] = f end end
+		ray.FilterDescendantsInstances = l
+	end
+	local function paso(self)
+		local char = self.Character; local root = char and char:FindFirstChild("HumanoidRootPart")
+		if not root then return end
+		local now = os.clock()
+		-- el juego pisa la subida en los frames siguientes: se sostiene 0.12 s restando la gravedad (igual que Grind)
+		if B.subida then
+			local t = now - B.subidaT
+			if t > .12 then B.subida = nil
+			else
+				local quiere = B.subida - WS.Gravity * t
+				local v = root.AssemblyLinearVelocity
+				if v.Y < quiere then root.AssemblyLinearVelocity = Vector3.new(v.X, quiere, v.Z) end
+			end
+			return
+		end
+		if B.cool and now < B.cool then return end
+		local reg = self.DataRegistry
+		local md = reg:Get("MoveDirection")
+		if typeof(md) ~= "Vector3" or Vector3.new(md.X, 0, md.Z).Magnitude < .1 then return end -- quieto: no rebota
+		if not reg:Get("Grounded") then return end
+		if root.AssemblyLinearVelocity.Y > 5 then return end
+		filtro(char)
+		local abajo = WS:Raycast(root.Position, Vector3.new(0, -5, 0), ray)
+		if not abajo then return end
+		local rampa = abajo.Normal.Y < .97 and abajo.Normal.Y > .3
+		local borde = false
+		if not rampa then
+			local dir = Vector3.new(md.X, 0, md.Z).Unit
+			local adelante = WS:Raycast(root.Position + dir * 2.2, Vector3.new(0, -7, 0), ray)
+			borde = adelante == nil
+		end
+		if not (rampa or borde) then return end
+		local v = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(v.X, B.Power, v.Z)
+		B.subida, B.subidaT = B.Power, now
+		B.cool = now + .3
+	end
+	B.paso = paso
+	function B.hook()
+		if B.hooked then return true end
+		local ok, Movement = pcall(function() return require(RS.Objects.Game.Character.Client.Movement) end)
+		if not ok or type(Movement) ~= "table" or type(Movement.DoFunction) ~= "function" then return false end
+		local old = Movement.DoFunction
+		Movement.DoFunction = function(self, ...)
+			local r = table.pack(old(self, ...))
+			if B.On and self.Character and self.Character == LP.Character then
+				local okP, err = pcall(B.paso, self)
+				if not okP and B.lastErr ~= err then B.lastErr = err; warn("[Easy Bounce] " .. tostring(err)) end
+			end
+			return table.unpack(r, 1, r.n)
+		end
+		B.hooked = true
+		return true
+	end
+	local bounceToggle
+	bounceToggle = TabMove:CreateFloatingToggle("Rebote fácil", "Easy Bounce", false, function(state)
+		if state and not B.hook() then
+			B.On = false
+			if bounceToggle and bounceToggle.SetValue then pcall(bounceToggle.SetValue, false) end
+			return
+		end
+		B.On = state
+	end)
+	TabMove:CreateSlider("Bounce Power", 20, 100, B.Power, function(value)
+		B.Power = math.clamp(tonumber(value) or 45, 20, 100); Config.EasyBouncePower = B.Power; SaveSettings()
+	end)
+end
+
 pcall(setupTabSegments)
 
 refreshScriptLanguage()
