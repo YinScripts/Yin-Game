@@ -431,7 +431,7 @@ do
 	local B = ENV.YY_EasyBounce or {}
 	ENV.YY_EasyBounce = B
 	B.On = false
-	B.Power = tonumber(Config.EasyBouncePower) or 45
+	B.Power = tonumber(Config.EasyBouncePower) or 30
 	local ray = RaycastParams.new(); ray.FilterType = Enum.RaycastFilterType.Exclude; pcall(function() ray.IgnoreWater = true end)
 	pcall(function() ray.RespectCanCollide = true end)
 	local function filtro(char)
@@ -503,7 +503,7 @@ do
 		B.On = state
 	end)
 	TabMove:CreateSlider("Bounce Power", 20, 100, B.Power, function(value)
-		B.Power = math.clamp(tonumber(value) or 45, 20, 100); Config.EasyBouncePower = B.Power; SaveSettings()
+		B.Power = math.clamp(tonumber(value) or 30, 20, 100); Config.EasyBouncePower = B.Power; SaveSettings()
 	end)
 end
 
