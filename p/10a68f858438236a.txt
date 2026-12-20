@@ -64,20 +64,44 @@
     end
 
     -- Dirigir el bhop con la cámara sin imponer velocidad nueva.
+    -- v20/12 (pedido de Darks y bryannxz7): antes solo andaba con el joystick movido y siempre iba hacia adelante de la
+    -- cámara. Ahora la dirección es: sin joystick = hacia donde mira la cámara (se maneja solo con la cámara); con
+    -- joystick = hacia donde apuntes, relativo a la cámara (atrás, izquierda, derecha). La velocidad es la misma que traés.
     local bhopCameraSteering = false -- apagado por defecto: el Bunny Hop queda igual que el del 9/12
+    local bhopCtl = nil
     local function steerBhopWithCamera(self)
         if not bhopCameraSteering or not self or not self.DataRegistry then return end
         local reg = self.DataRegistry
-        local input = reg:Get("MoveDirection")
         local velocity = reg:Get("Velocity")
-        if typeof(input) ~= "Vector3" or input.Magnitude < 0.1 or typeof(velocity) ~= "Vector3" then return end
+        if typeof(velocity) ~= "Vector3" then return end
         local camera = workspace.CurrentCamera
         if not camera then return end
         local look = camera.CFrame.LookVector
-        local direction = Vector3.new(look.X, 0, look.Z)
+        local fwd = Vector3.new(look.X, 0, look.Z)
+        if fwd.Magnitude < 0.001 then return end
+        fwd = fwd.Unit
+        local direction = fwd
+        if not bhopCtl then
+            pcall(function()
+                local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+                local pm = ps and ps:FindFirstChild("PlayerModule")
+                local cm = pm and pm:FindFirstChild("ControlModule")
+                if cm then bhopCtl = require(cm) end
+            end)
+        end
+        local mv = nil
+        if bhopCtl then pcall(function() mv = bhopCtl:GetMoveVector() end) end
+        if typeof(mv) == "Vector3" and Vector3.new(mv.X, 0, mv.Z).Magnitude > 0.1 then
+            local rv = camera.CFrame.RightVector
+            local right = Vector3.new(rv.X, 0, rv.Z)
+            if right.Magnitude > 0.001 then
+                local d = right.Unit * mv.X + fwd * (-mv.Z)
+                if d.Magnitude > 0.001 then direction = d.Unit end
+            end
+        end
         local flat = Vector3.new(velocity.X, 0, velocity.Z)
-        if direction.Magnitude < 0.001 or flat.Magnitude < 1 then return end
-        local adjusted = direction.Unit * flat.Magnitude
+        if flat.Magnitude < 1 then return end
+        local adjusted = direction * flat.Magnitude
         reg:Set("Velocity", Vector3.new(adjusted.X, velocity.Y, adjusted.Z))
         local manager = self.Constraints
         local mover = manager and manager.Constraints and manager.Constraints.BaseMover
