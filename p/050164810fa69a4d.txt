@@ -205,7 +205,7 @@ function setupTabSegments()
 end
 -- ===== GRIND (v20/12): deslizarse por barandas, cercas, tuberias y bordes de pared delgados (Move · Aire) =====
 -- Probado en Evade con YinExec (20/12): enganche y recorrido de una baranda de 46 studs (37 -> 41 studs/s) y salida al final.
--- Evade ya NO llama Movement.Update (se contaron las llamadas): cada frame llama DoFunction; aca se engancha DoFunction (despues del juego).
+-- Se engancha Movement.DoFunction (despues del calculo del juego). Evade sigue llamando Movement.Update (54 veces en 2 s, contado el 20/12).
 -- Mueve igual que el resto de Yin Yang: DataRegistry "Velocity" (x90) + Constraints BaseMover; lo vertical, fisica normal.
 YYPlace(TabMove, 4.95)
 do
