@@ -330,6 +330,9 @@ function setupGuideTab()
                     { n = { "Crucero", "Cruise" }, new = true, t = { "FLOAT" }, s = { "Mientras vas hacia adelante, tu velocidad no baja de un mínimo.", "While you go forward, your speed doesn't drop below a minimum." },
                       h = { "No sube tu velocidad máxima: solo evita que baje del mínimo.", "It doesn't raise your top speed: it only keeps you from dropping below the minimum." },
                       sl = { { "Cruise Speed", "la velocidad mínima.", "the minimum speed." } } },
+                    { n = { "Grind", "Grind" }, new = true, t = { "FLOAT" }, s = { "Te deslizás por barandas, cercas, tuberías y bordes de pared finos, como en skate.", "You slide along railings, fences, pipes and thin wall edges, like in skating." },
+                      h = { "Caé o saltá encima de una pieza larga y fina con un poco de velocidad. Saltar te suelta hacia arriba; al final del riel salís volando. Si llegás a otro riel en menos de 1,5 s sube el combo.", "Land or jump onto a long, thin part with some speed. Jumping releases you upward; at the end of the rail you fly off. Reaching another rail within 1.5 s raises the combo." },
+                      sl = { { "Grind Gain", "cuánta velocidad ganás por segundo mientras grindeás (en bajada ganás más).", "how much speed you gain per second while grinding (more going downhill)." }, { "Grind Max Speed", "el tope de velocidad del grind.", "the grind speed cap." }, { "Grind Jump", "qué tan alto salís al saltar desde el riel.", "how high you go when you jump off the rail." } } },
                 } },
                 { "SALTO", "JUMP", {
                     { n = { "Altura de salto", "Jump Height" }, t = { "FLOAT" }, s = { "Saltás más alto.", "You jump higher." }, sl = { { "Height", "la altura del salto.", "the jump height." } } },

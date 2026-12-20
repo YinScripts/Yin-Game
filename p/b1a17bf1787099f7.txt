@@ -57,9 +57,9 @@ local files = {
     {"p/e1a8f3eddaf081f4.txt", 26212, 2889397729},
     {"p/939e02ea274ae996.txt", 26243, 3186886887},
     {"p/c635f96fad6b5429.txt", 26301, 1169510594},
-    {"p/b6f4d6b19774c408.txt", 26561, 3261974576},
+    {"p/b6f4d6b19774c408.txt", 27623, 1664755917},
     {"p/9faf82973db80b47.txt", 26438, 1579676444},
-    {"p/050164810fa69a4d.txt", 24166, 103152809},
+    {"p/050164810fa69a4d.txt", 35353, 3600926008},
 }
 local result, nextIndex, completed, failure = {}, 1, 0, nil
 local function checksum(s)
