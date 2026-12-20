@@ -507,6 +507,43 @@ do
 	end)
 end
 
+-- ===== LAG SWITCH (v20/12, pedido de un usuario para PC): mientras esta prendido tu celular/PC deja de mandarle tu
+-- posicion al servidor (para los demas quedas congelado) y al apagarlo apareces donde estes. Usa la FFlag
+-- S2PhysicsSenderRate (envios de fisica por segundo; 15 de fabrica, leida y cambiada en vivo con Delta el 20/12).
+-- No verificado todavia desde otra cuenta. En PC se le pone tecla con el boton "Tecla" del toggle flotante.
+YYPlace(TabMove, 4.97)
+do
+	local ENV = (getgenv and getgenv()) or _G
+	local L = ENV.YY_LagSwitch or {}
+	ENV.YY_LagSwitch = L
+	local okGet, orig = pcall(function() return getfflag and getfflag("S2PhysicsSenderRate") end)
+	-- si quedo en 0 de una ejecucion anterior, se guarda el original de esa vez
+	if L.Orig == nil then L.Orig = (okGet and tonumber(orig) and tonumber(orig) > 0) and tostring(orig) or "15" end
+	local function set(on)
+		if not setfflag then return false end
+		local ok = pcall(setfflag, "S2PhysicsSenderRate", on and "0" or L.Orig)
+		L.On = on and ok
+		return ok
+	end
+	L.Set = set
+	local lagToggle
+	lagToggle = TabMove:CreateFloatingToggle("Lag Switch", "Lag Switch", false, function(state)
+		if state and not set(true) then
+			warn("[Lag Switch] Tu ejecutor no tiene setfflag")
+			if lagToggle and lagToggle.SetValue then pcall(lagToggle.SetValue, false) end
+			return
+		end
+		if not state then set(false) end
+	end)
+	-- al morir o reaparecer se apaga solo (que no quedes congelado sin querer)
+	game:GetService("Players").LocalPlayer.CharacterAdded:Connect(function()
+		if L.On then
+			set(false)
+			if lagToggle and lagToggle.SetValue then pcall(lagToggle.SetValue, false) end
+		end
+	end)
+end
+
 pcall(setupTabSegments)
 
 refreshScriptLanguage()
