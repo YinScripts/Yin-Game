@@ -85,6 +85,31 @@
         if type(c) == "table" and c.Speed and tonumber(c.SpeedValue) then return tonumber(c.SpeedValue) end
         return 1500
     end
+    -- loop propio (no depende del gancho de Movement.Update, que otras ejecuciones o Fake Trimp pueden pisar)
+    task.spawn(function()
+        local CS = nil
+        while true do
+            local dt = RunService.Heartbeat:Wait()
+            if speedGain.On then
+                pcall(function()
+                    if not CS then CS = require(ReplicatedStorage.Services.Asset.CharacterService) end
+                    local c = CS:GetLocalCharacter()
+                    local reg = c and c.Movement and c.Movement.DataRegistry
+                    local md = reg and reg:Get("MoveDirection")
+                    local moving = typeof(md) == "Vector3" and md.Magnitude > 0.1
+                    if moving then
+                        speedGain.Mult = math.min(speedGain.Max, speedGain.Mult + speedGain.Power * math.min(dt, 0.1))
+                    else
+                        speedGain.Mult = 1
+                    end
+                    if math.abs(speedGain.Mult - speedGain.Sent) >= 0.03 or (speedGain.Mult == 1 and speedGain.Sent ~= 1) then
+                        speedGain.Sent = speedGain.Mult
+                        movementValueSet("Speed", math.floor(speedGainBase() * speedGain.Mult + 0.5))
+                    end
+                end)
+            end
+        end
+    end)
     local BHOP_TURN_RATE = math.rad(360) -- Darks (20/12): "if it panned faster... legendary" (antes 240); slider abajo
     local BHOP_CAM_RATE = math.rad(90)
     local BHOP_CAM_CONE = math.rad(80)
@@ -213,28 +238,6 @@
                 else
                     desiredFriction = accelerationValue
                 end
-            end
-        end
-
-        -- ganar velocidad (aire y piso)
-        if speedGain.On then
-            local md = nil
-            pcall(function() md = self.DataRegistry:Get("MoveDirection") end)
-            local moving = typeof(md) == "Vector3" and md.Magnitude > 0.1
-            local now = os.clock()
-            local gdt = math.clamp(now - (speedGain.T or now), 0, 0.1)
-            speedGain.T = now
-            if moving then
-                speedGain.Mult = math.min(speedGain.Max, speedGain.Mult + speedGain.Power * gdt)
-            else
-                speedGain.Mult = 1
-            end
-            if math.abs(speedGain.Mult - speedGain.Sent) >= 0.03 or (speedGain.Mult == 1 and speedGain.Sent ~= 1) then
-                speedGain.Sent = speedGain.Mult
-                movementValueSet("Speed", math.floor(speedGainBase() * speedGain.Mult + 0.5))
-            end
-            if desiredFriction == nil and moving and not grounded and speedGain.Mult < speedGain.Max then
-                desiredFriction = -speedGain.Power
             end
         end
 
@@ -499,7 +502,6 @@
     TabMove:CreateToggle(
         "Ganar velocidad (aire y piso)", "Gain speed (air and ground)", false,
         function(enabled)
-            if enabled and not movementTryEnable(nil) then return end
             speedGain.On = enabled == true
             if not speedGain.On and speedGain.Sent ~= 1 then
                 speedGain.Mult, speedGain.Sent = 1, 1
