@@ -540,3 +540,397 @@ pcall(setupBotSpawn)
 --   * Salta con Movement:AttemptJump(). Revive con Events.Interact "Revive" (igual que Aura revivir). Bots = AI == true.
 -- Cerebro: huir > revivir > imitar a un jugador (opcional) > explorar. Sensores con ancho de personaje (Spherecast),
 -- detector de vueltas en círculo y rutas con Pathfinding suavizadas. (v45: sin toggles extra: todo activo; sin registro.)
+-- ===== MAPA DE NAVEGACIÓN (v68): lo arma Yin IA mientras juega =====
+-- Recorre el mapa con rayos desde donde estás (celdas de 6 studs, varios pisos) y guarda por dónde se puede caminar, saltar
+-- (~3 studs, el salto de Evade) o dejarse caer. Con eso calcula cuánto tarda cada bot en llegar a cada lugar y cuánto tardás vos.
+function YYNewNav()
+    local N = { Cell = 6, Count = 0, X = {}, Y = {}, Z = {}, Adj = {}, Deg = {}, Cols = {}, Queue = {}, Head = 1, Map = nil }
+    local CELL = N.Cell
+    local MAXDROP, WALKUP, JUMPUP = 26, 1.6, 3.2
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Include
+    rp.RespectCanCollide = true
+    rp.IgnoreWater = true
+    N.Params = rp
+    local DOWN = Vector3.new(0, -1, 0)
+
+    function N.Reset(map)
+        N.Map, N.Count, N.Head = map, 0, 1
+        N.X, N.Y, N.Z, N.Adj, N.Deg, N.Cols, N.Queue = {}, {}, {}, {}, {}, {}, {}
+        local list = { workspace.Terrain }
+        local parts = map and map:FindFirstChild("Parts")
+        if parts then
+            for _, f in ipairs(parts:GetChildren()) do
+                -- las puertas (Interactables) no tapan el paso: la IA las abre
+                if f.Name ~= "Interactables" and f.Name ~= "NextbotOnlyPath" and f.Name ~= "Lights" then list[#list + 1] = f end
+            end
+        end
+        local invis = map and map:FindFirstChild("InvisParts")
+        if invis then list[#list + 1] = invis end
+        rp.FilterDescendantsInstances = list
+    end
+    local function colKey(ix, iz) return ix * 8192 + iz end
+    local function find(ix, iz, y, tol)
+        local col = N.Cols[colKey(ix, iz)]
+        if not col then return nil end
+        local best, bd = nil, tol
+        for i = 1, #col do
+            local d = math.abs(N.Y[col[i]] - y)
+            if d < bd then best, bd = col[i], d end
+        end
+        return best
+    end
+    local function add(ix, iz, y)
+        local id = N.Count + 1
+        N.Count = id
+        N.X[id], N.Y[id], N.Z[id], N.Adj[id], N.Deg[id] = ix * CELL, y, iz * CELL, {}, 0
+        local k = colKey(ix, iz)
+        local col = N.Cols[k]
+        if not col then col = {} N.Cols[k] = col end
+        col[#col + 1] = id
+        N.Queue[#N.Queue + 1] = id
+        return id
+    end
+    local function floorAt(x, y, z, up, down)
+        local hit = workspace:Raycast(Vector3.new(x, y + up, z), DOWN * (up + down), rp)
+        if hit and hit.Normal.Y > 0.6 then
+            if workspace:Raycast(hit.Position + Vector3.new(0, 0.6, 0), Vector3.new(0, 4.2, 0), rp) then return nil end
+            return hit.Position.Y
+        end
+        return nil
+    end
+    local function clear(ax, ay, az, bx, by, bz)
+        local a = Vector3.new(ax, ay, az)
+        return workspace:Spherecast(a, 1.05, Vector3.new(bx, by, bz) - a, rp) == nil
+    end
+    -- piso más cercano a un punto; si esa zona no está recorrida todavía, la siembra
+    function N.Near(pos, seed)
+        local ix, iz = math.round(pos.X / CELL), math.round(pos.Z / CELL)
+        local fy = pos.Y - 2.7
+        local best, bd = nil, math.huge
+        for dx = -1, 1 do
+            for dz = -1, 1 do
+                local id = find(ix + dx, iz + dz, fy, 9)
+                if id then
+                    local ex, ez = N.X[id] - pos.X, N.Z[id] - pos.Z
+                    local d = math.sqrt(ex * ex + ez * ez) + math.abs(N.Y[id] - fy) * 2
+                    if d < bd then best, bd = id, d end
+                end
+            end
+        end
+        if not best and seed then
+            local y = floorAt(ix * CELL, fy, iz * CELL, 2.5, 8) or nil
+            if y then best = add(ix, iz, y) end
+        end
+        return best
+    end
+    local function expand(id)
+        local x, y, z = N.X[id], N.Y[id], N.Z[id]
+        local ix, iz = math.round(x / CELL), math.round(z / CELL)
+        local adj = N.Adj[id]
+        for dx = -1, 1 do
+            for dz = -1, 1 do
+                if dx ~= 0 or dz ~= 0 then
+                    local nx, nz = x + dx * CELL, z + dz * CELL
+                    local len = (dx ~= 0 and dz ~= 0) and CELL * 1.414 or CELL
+                    local ny = floorAt(nx, y, nz, 5.6, MAXDROP) or floorAt(nx, y, nz, 2.6, MAXDROP)
+                    if ny then
+                        local dy = ny - y
+                        local kind = nil
+                        if dy > WALKUP then
+                            -- ¿rampa/escalón o borde para saltar?
+                            local my = floorAt((x + nx) / 2, y, (z + nz) / 2, 5.6, 6)
+                            if my and math.abs(my - (y + ny) / 2) < 1.3 and dy < 5.5 and clear(x, y + 3, z, nx, ny + 3, nz) then
+                                kind = 1
+                            elseif dy <= JUMPUP and clear(x, y + 3.2 + dy, z, nx, ny + 3.2, nz)
+                                and workspace:Raycast(Vector3.new(x, y + 1, z), Vector3.new(0, 5 + dy, 0), rp) == nil then
+                                kind = 2
+                            end
+                        elseif dy >= -3 then
+                            if clear(x, y + 2.7, z, nx, ny + 2.7, nz) then
+                                kind = 1
+                            elseif clear(x, y + 4.6, z, nx, y + 4.6, nz) and workspace:Raycast(Vector3.new(x, y + 1, z), Vector3.new(0, 6, 0), rp) == nil then
+                                kind = 2 -- algo bajo en el medio: se salta
+                            end
+                        elseif clear(x, y + 2.9, z, nx, y + 2.9, nz) then
+                            kind = 3 -- caída (solo de ida)
+                        end
+                        if kind then
+                            local nid = find(ix + dx, iz + dz, ny, 1.8) or add(ix + dx, iz + dz, ny)
+                            local cost = len + (kind == 2 and 4 or kind == 3 and 2 or math.abs(dy) * 0.5)
+                            if N.Penalty then cost = cost + N.Penalty(id, nid) end
+                            local n = #adj
+                            adj[n + 1], adj[n + 2], adj[n + 3] = nid, cost, kind
+                            if kind == 1 then N.Deg[id] = N.Deg[id] + 1 end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- trabaja como mucho "ms" milisegundos; devuelve cuántas celdas faltan
+    function N.Work(ms)
+        local limit = os.clock() + ms / 1000
+        while N.Head <= #N.Queue and os.clock() < limit do
+            local id = N.Queue[N.Head]
+            N.Head = N.Head + 1
+            expand(id)
+        end
+        return #N.Queue - N.Head + 1
+    end
+    -- distancias (en studs de recorrido) desde varios puntos. allow(id, costo) opcional: corta por donde no conviene pasar
+    function N.Field(sources, maxCost, allow)
+        local W = 4
+        local dist, prev, how = {}, {}, {}
+        local buckets = {}
+        local top = 0
+        for _, s in ipairs(sources) do
+            local id, c = s[1], s[2]
+            if id and (dist[id] == nil or c < dist[id]) then
+                dist[id] = c
+                local b = math.floor(c / W)
+                local list = buckets[b]
+                if not list then list = {} buckets[b] = list end
+                list[#list + 1] = id
+                if b > top then top = b end
+            end
+        end
+        local Adj = N.Adj
+        local b = 0
+        while b <= top do
+            local list = buckets[b]
+            if list then
+                local i = 1
+                while i <= #list do
+                    local id = list[i]
+                    i = i + 1
+                    local d = dist[id]
+                    if math.floor(d / W) == b then
+                        local adj = Adj[id]
+                        for k = 1, #adj, 3 do
+                            local nid = adj[k]
+                            local nd = d + adj[k + 1]
+                            local old = dist[nid]
+                            if nd < maxCost and (old == nil or nd < old - 0.01) and (allow == nil or allow(nid, nd)) then
+                                dist[nid], prev[nid], how[nid] = nd, id, adj[k + 2]
+                                local nb = math.floor(nd / W)
+                                local nl = buckets[nb]
+                                if not nl then nl = {} buckets[nb] = nl end
+                                nl[#nl + 1] = nid
+                                if nb > top then top = nb end
+                            end
+                        end
+                    end
+                end
+            end
+            b = b + 1
+        end
+        return dist, prev, how
+    end
+    function N.Pos(id) return Vector3.new(N.X[id], N.Y[id], N.Z[id]) end
+    -- camino hasta "id" con el mismo formato que Pathfinding (Position, Action)
+    function N.PathTo(id, prev, how)
+        local rev = {}
+        local guard = 0
+        while id and guard < 400 do
+            rev[#rev + 1] = { Position = N.Pos(id), Action = how[id] == 2 and Enum.PathWaypointAction.Jump or Enum.PathWaypointAction.Walk, Kind = how[id], Id = id }
+            id = prev[id]
+            guard = guard + 1
+        end
+        local out = {}
+        for i = #rev, 1, -1 do out[#out + 1] = rev[i] end
+        return out
+    end
+    return N
+end
+
+function setupYinIA()
+    local isSolara = false
+    pcall(function()
+        if identifyexecutor then
+            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
+        end
+    end)
+    local GENV = (type(getgenv) == "function" and getgenv()) or _G
+    local PathfindingService = game:GetService("PathfindingService")
+    local TweenService = game:GetService("TweenService")
+    local IA = {
+        On = false, Paused = false, Cam = true, Revive = true, Tricks = true, Practice = true, ShowPath = false,
+        Follow = true, FollowDelay = 4, FollowKey = nil, FollowName = "", Trail = {}, FollowSince = 0,
+        Danger = 42, ReviveRange = 120,
+        Mode = "idle", Detail = "", Target = nil, TargetKind = nil, Path = nil, PathIdx = 2, PathFor = nil, Planning = false,
+        PathFails = 0, PathProgressT = 0, LastReplan = 0, BadSpots = {}, Boost = 1.35, Boosting = false, BoostUntil = 0, SavedSpeed = nil,
+        Heading = nil, SteerDir = nil, NextSteer = 0, LowAhead = false, FreeAhead = 99, MoveWorld = nil,
+        WantJump = false, LastJump = 0, Movement = nil, MoveHooked = false, CtlHooked = false, OrigGetMove = nil,
+        CameraService = nil, ManualUntil = 0, Visited = {}, BotHist = {}, Threats = {}, Nearest = nil, NearestDist = math.huge,
+        StuckT = 0, UnstickUntil = 0, UnstickDir = nil, LastFleePlan = 0, ExploreSince = 0, ReviveBusy = false,
+        CamBlocked = false, CamWin = nil, Hud = nil, PathFolder = nil, Toggle = nil, Speed = 0, Grounded = true,
+        Turn = {}, Log = nil,
+    }
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    rp.RespectCanCollide = true -- v68: lo que no choca (hojas, adornos) no es obstáculo
+    local function refreshFilter()
+        local ex = {}
+        if LocalPlayer.Character then ex[#ex + 1] = LocalPlayer.Character end
+        local pl = workspace:FindFirstChild("Players")
+        if pl then ex[#ex + 1] = pl end
+        local rigs = workspace:FindFirstChild("Rigs")
+        if rigs then ex[#ex + 1] = rigs end
+        local vb = workspace:FindFirstChild("YY_BotSpawnVisual")
+        if vb then ex[#ex + 1] = vb end
+        if IA.PathFolder then ex[#ex + 1] = IA.PathFolder end
+        rp.FilterDescendantsInstances = ex
+    end
+    local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+    local function myParts()
+        local char = LocalPlayer.Character
+        return char, char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
+    end
+    local function registry(key)
+        local m = IA.Movement
+        if not m or not m.DataRegistry then return nil end
+        local ok, v = pcall(function() return m.DataRegistry:Get(key) end)
+        return ok and v or nil
+    end
+    local function truthy(v) return v ~= nil and v ~= false and v ~= 0 end
+    local function cellKey(pos) return math.floor(pos.X / 32) .. ":" .. math.floor(pos.Z / 32) end
+    local function log(text)
+        if IA.Log then IA.Log(text) end
+    end
+
+    -- ---------- sensores con ancho de personaje ----------
+    local sphereOk = nil
+    local function castWide(origin, dir, len, radius)
+        if sphereOk ~= false then
+            local ok, res = pcall(function() return workspace:Spherecast(origin, radius, dir * len, rp) end)
+            if ok then
+                sphereOk = true
+                return res and res.Distance or nil, res
+            end
+            sphereOk = false
+        end
+        -- sin Spherecast: 3 rayos (centro y bordes del cuerpo)
+        local side = Vector3.new(-dir.Z, 0, dir.X) * radius
+        local bestD, bestR = nil, nil
+        for _, o in ipairs({ origin, origin + side, origin - side }) do
+            local r = workspace:Raycast(o, dir * len, rp)
+            if r and (not bestD or r.Distance < bestD) then bestD, bestR = r.Distance, r end
+        end
+        return bestD, bestR
+    end
+    local DIRS = {}
+    for i = 0, 23 do
+        local a = i / 24 * math.pi * 2
+        DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a))
+    end
+    local function steer(origin, want, len, lastDir)
+        local knee = origin - Vector3.new(0, 1.5, 0)
+        local best, bestScore, lowAhead, freeAhead = nil, -math.huge, false, len
+        for _, d in ipairs(DIRS) do
+            local interest = d:Dot(want)
+            if interest > -0.4 then
+                local dc, rc = castWide(origin, d, len, 1.25)
+                local dk, rk = castWide(knee, d, len, 1.1)
+                -- piso o rampa (normal hacia arriba) no es obstáculo
+                if rc and rc.Normal.Y > 0.6 then dc = nil end
+                if rk and rk.Normal.Y > 0.6 then dk = nil end
+                local chestFree, kneeFree = dc or len, dk or len
+                local free = math.min(chestFree, kneeFree)
+                local jumpable = kneeFree < len * 0.7 and chestFree >= len * 0.95
+                local danger = 1 - free / len
+                if jumpable then danger = danger * 0.3 end
+                if free < 2.2 and not jumpable then danger = 2 end -- pegado a una pared: nunca hacia ahí
+                -- v47: piso adelante (no correr hacia un vacío o una caída grande)
+                local probe = origin + d * math.min(free, 7)
+                if not workspace:Raycast(probe, Vector3.new(0, -22, 0), rp) then danger = math.max(danger, 1.6) end
+                local score = interest - danger * 1.7 + (lastDir and d:Dot(lastDir) * 0.25 or 0)
+                if score > bestScore then best, bestScore = d, score end
+                if interest > 0.98 then freeAhead, lowAhead = free, jumpable end
+            end
+        end
+        return best, lowAhead, freeAhead
+    end
+
+    -- ---------- hooks: entrada (GetMoveVector) y Movement (salto) ----------
+    local function hookControl()
+        if IA.CtlHooked then return true end
+        local ok, ctl = pcall(function()
+            return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule"))
+        end)
+        if not ok or type(ctl) ~= "table" or type(ctl.GetMoveVector) ~= "function" then return false end
+        pcall(function() IA.CameraService = require(ReplicatedStorage.Services.Client.CameraService) end)
+        pcall(function() IA.Interaction = require(ReplicatedStorage.Services.Asset.InteractionService) end)
+        IA.OrigGetMove = ctl.GetMoveVector
+        local okSet = pcall(function()
+            ctl.GetMoveVector = function(self, ...)
+                local real = IA.OrigGetMove(self, ...)
+                if not IA.On or IA.Paused or not IA.MoveWorld then return real end
+                if typeof(real) == "Vector3" and real.Magnitude > 0.1 then
+                    IA.ManualUntil = os.clock() + 1.5 -- tocaste las teclas: control manual
+                end
+                if os.clock() < IA.ManualUntil then return real end
+                local look = (IA.CameraService and IA.CameraService:GetCFrame()) or workspace.CurrentCamera.CFrame
+                return look:VectorToObjectSpace(IA.MoveWorld)
+            end
+        end)
+        IA.CtlHooked = okSet
+        return okSet
+    end
+    local function jumpStep(self)
+        if not IA.On or IA.Paused or os.clock() < IA.ManualUntil then
+            if IA.SwimHeld then self.JumpHeldDown = false IA.SwimHeld = false end
+            return
+        end
+        -- v48: nadar. Verificado: en el agua (término "Swimming") la función Run sube cuando JumpingActive está activo,
+        -- y JumpingActive sale de Movement.JumpHeldDown. Se mantiene apretado mientras nada (sale a la superficie y
+        -- trepa los bordes); al salir del agua se suelta.
+        local okS, swimming = pcall(function() return self.DataRegistry:Get("Swimming") end)
+        if okS and swimming then
+            self.JumpHeldDown = true
+            IA.SwimHeld = true
+        elseif IA.SwimHeld then
+            self.JumpHeldDown = false
+            IA.SwimHeld = false
+        end
+        if IA.WantJump and os.clock() - IA.LastJump > 0.25 then
+            IA.WantJump = false
+            IA.LastJump = os.clock()
+            self:AttemptJump()
+        end
+    end
+    local function hookMovement()
+        if IA.MoveHooked then return true end
+        local ok, Movement = pcall(function() return require(ReplicatedStorage.Objects.Game.Character.Client.Movement) end)
+        if not ok or type(Movement) ~= "table" or type(Movement.Update) ~= "function" then return false end
+        local old = Movement.Update
+        Movement.Update = function(self, ...)
+            old(self, ...)
+            if self.Character and self.Character == LocalPlayer.Character then
+                IA.Movement = self
+                if IA.On then pcall(jumpStep, self) end
+            end
+        end
+        IA.MoveHooked = true
+        return true
+    end
+    local function isGrounded(root)
+        local char = LocalPlayer.Character
+        local attr = char and char:GetAttribute("Grounded")
+        if attr ~= nil then return attr == true end
+        local reg = registry("Grounded")
+        if reg ~= nil then return truthy(reg) end
+        return workspace:Raycast(root.Position, Vector3.new(0, -4, 0), rp) ~= nil
+    end
+
+    -- ---------- percepción ----------
+    local function scan(root)
+        local now = os.clock()
+        local threats, downed, mates = {}, {}, {}
+        local cs = FindCharService and FindCharService()
+        if cs then
+            local ok, chars = pcall(function() return cs:GetCharacters() end)
+            if ok and type(chars) == "table" then
+                for i = 1, #chars do
+                    local v = chars[i]
+                    if type(v) == "table" and v.Done and v.PrimaryPart and v.PrimaryPart.Parent then

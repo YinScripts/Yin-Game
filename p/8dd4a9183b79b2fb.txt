@@ -1,192 +1,3 @@
-function setupYinIA()
-    local isSolara = false
-    pcall(function()
-        if identifyexecutor then
-            isSolara = string.find(string.lower(tostring(identifyexecutor())), "solara", 1, true) ~= nil
-        end
-    end)
-    local GENV = (type(getgenv) == "function" and getgenv()) or _G
-    local PathfindingService = game:GetService("PathfindingService")
-    local TweenService = game:GetService("TweenService")
-    local IA = {
-        On = false, Paused = false, Cam = true, Revive = true, Tricks = true, Practice = true, ShowPath = false,
-        Follow = true, FollowDelay = 4, FollowKey = nil, FollowName = "", Trail = {}, FollowSince = 0,
-        Danger = 42, ReviveRange = 120,
-        Mode = "idle", Detail = "", Target = nil, TargetKind = nil, Path = nil, PathIdx = 2, PathFor = nil, Planning = false,
-        PathFails = 0, PathProgressT = 0, LastReplan = 0, BadSpots = {}, Boost = 1.35, Boosting = false, BoostUntil = 0, SavedSpeed = nil,
-        Heading = nil, SteerDir = nil, NextSteer = 0, LowAhead = false, FreeAhead = 99, MoveWorld = nil,
-        WantJump = false, LastJump = 0, Movement = nil, MoveHooked = false, CtlHooked = false, OrigGetMove = nil,
-        CameraService = nil, ManualUntil = 0, Visited = {}, BotHist = {}, Threats = {}, Nearest = nil, NearestDist = math.huge,
-        StuckT = 0, UnstickUntil = 0, UnstickDir = nil, LastFleePlan = 0, ExploreSince = 0, ReviveBusy = false,
-        CamBlocked = false, CamWin = nil, Hud = nil, PathFolder = nil, Toggle = nil, Speed = 0, Grounded = true,
-        Turn = {}, Log = nil,
-    }
-    local rp = RaycastParams.new()
-    rp.FilterType = Enum.RaycastFilterType.Exclude
-    local function refreshFilter()
-        local ex = {}
-        if LocalPlayer.Character then ex[#ex + 1] = LocalPlayer.Character end
-        local pl = workspace:FindFirstChild("Players")
-        if pl then ex[#ex + 1] = pl end
-        local rigs = workspace:FindFirstChild("Rigs")
-        if rigs then ex[#ex + 1] = rigs end
-        local vb = workspace:FindFirstChild("YY_BotSpawnVisual")
-        if vb then ex[#ex + 1] = vb end
-        if IA.PathFolder then ex[#ex + 1] = IA.PathFolder end
-        rp.FilterDescendantsInstances = ex
-    end
-    local function flat(v) return Vector3.new(v.X, 0, v.Z) end
-    local function myParts()
-        local char = LocalPlayer.Character
-        return char, char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
-    end
-    local function registry(key)
-        local m = IA.Movement
-        if not m or not m.DataRegistry then return nil end
-        local ok, v = pcall(function() return m.DataRegistry:Get(key) end)
-        return ok and v or nil
-    end
-    local function truthy(v) return v ~= nil and v ~= false and v ~= 0 end
-    local function cellKey(pos) return math.floor(pos.X / 32) .. ":" .. math.floor(pos.Z / 32) end
-    local function log(text)
-        if IA.Log then IA.Log(text) end
-    end
-
-    -- ---------- sensores con ancho de personaje ----------
-    local sphereOk = nil
-    local function castWide(origin, dir, len, radius)
-        if sphereOk ~= false then
-            local ok, res = pcall(function() return workspace:Spherecast(origin, radius, dir * len, rp) end)
-            if ok then
-                sphereOk = true
-                return res and res.Distance or nil, res
-            end
-            sphereOk = false
-        end
-        -- sin Spherecast: 3 rayos (centro y bordes del cuerpo)
-        local side = Vector3.new(-dir.Z, 0, dir.X) * radius
-        local bestD, bestR = nil, nil
-        for _, o in ipairs({ origin, origin + side, origin - side }) do
-            local r = workspace:Raycast(o, dir * len, rp)
-            if r and (not bestD or r.Distance < bestD) then bestD, bestR = r.Distance, r end
-        end
-        return bestD, bestR
-    end
-    local DIRS = {}
-    for i = 0, 23 do
-        local a = i / 24 * math.pi * 2
-        DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a))
-    end
-    local function steer(origin, want, len, lastDir)
-        local knee = origin - Vector3.new(0, 1.5, 0)
-        local best, bestScore, lowAhead, freeAhead = nil, -math.huge, false, len
-        for _, d in ipairs(DIRS) do
-            local interest = d:Dot(want)
-            if interest > -0.4 then
-                local dc, rc = castWide(origin, d, len, 1.25)
-                local dk, rk = castWide(knee, d, len, 1.1)
-                -- piso o rampa (normal hacia arriba) no es obstáculo
-                if rc and rc.Normal.Y > 0.6 then dc = nil end
-                if rk and rk.Normal.Y > 0.6 then dk = nil end
-                local chestFree, kneeFree = dc or len, dk or len
-                local free = math.min(chestFree, kneeFree)
-                local jumpable = kneeFree < len * 0.7 and chestFree >= len * 0.95
-                local danger = 1 - free / len
-                if jumpable then danger = danger * 0.3 end
-                if free < 2.2 and not jumpable then danger = 2 end -- pegado a una pared: nunca hacia ahí
-                -- v47: piso adelante (no correr hacia un vacío o una caída grande)
-                local probe = origin + d * math.min(free, 7)
-                if not workspace:Raycast(probe, Vector3.new(0, -22, 0), rp) then danger = math.max(danger, 1.6) end
-                local score = interest - danger * 1.7 + (lastDir and d:Dot(lastDir) * 0.25 or 0)
-                if score > bestScore then best, bestScore = d, score end
-                if interest > 0.98 then freeAhead, lowAhead = free, jumpable end
-            end
-        end
-        return best, lowAhead, freeAhead
-    end
-
-    -- ---------- hooks: entrada (GetMoveVector) y Movement (salto) ----------
-    local function hookControl()
-        if IA.CtlHooked then return true end
-        local ok, ctl = pcall(function()
-            return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule"))
-        end)
-        if not ok or type(ctl) ~= "table" or type(ctl.GetMoveVector) ~= "function" then return false end
-        pcall(function() IA.CameraService = require(ReplicatedStorage.Services.Client.CameraService) end)
-        pcall(function() IA.Interaction = require(ReplicatedStorage.Services.Asset.InteractionService) end)
-        IA.OrigGetMove = ctl.GetMoveVector
-        local okSet = pcall(function()
-            ctl.GetMoveVector = function(self, ...)
-                local real = IA.OrigGetMove(self, ...)
-                if not IA.On or IA.Paused or not IA.MoveWorld then return real end
-                if typeof(real) == "Vector3" and real.Magnitude > 0.1 then
-                    IA.ManualUntil = os.clock() + 1.5 -- tocaste las teclas: control manual
-                end
-                if os.clock() < IA.ManualUntil then return real end
-                local look = (IA.CameraService and IA.CameraService:GetCFrame()) or workspace.CurrentCamera.CFrame
-                return look:VectorToObjectSpace(IA.MoveWorld)
-            end
-        end)
-        IA.CtlHooked = okSet
-        return okSet
-    end
-    local function jumpStep(self)
-        if not IA.On or IA.Paused or os.clock() < IA.ManualUntil then
-            if IA.SwimHeld then self.JumpHeldDown = false IA.SwimHeld = false end
-            return
-        end
-        -- v48: nadar. Verificado: en el agua (término "Swimming") la función Run sube cuando JumpingActive está activo,
-        -- y JumpingActive sale de Movement.JumpHeldDown. Se mantiene apretado mientras nada (sale a la superficie y
-        -- trepa los bordes); al salir del agua se suelta.
-        local okS, swimming = pcall(function() return self.DataRegistry:Get("Swimming") end)
-        if okS and swimming then
-            self.JumpHeldDown = true
-            IA.SwimHeld = true
-        elseif IA.SwimHeld then
-            self.JumpHeldDown = false
-            IA.SwimHeld = false
-        end
-        if IA.WantJump and os.clock() - IA.LastJump > 0.25 then
-            IA.WantJump = false
-            IA.LastJump = os.clock()
-            self:AttemptJump()
-        end
-    end
-    local function hookMovement()
-        if IA.MoveHooked then return true end
-        local ok, Movement = pcall(function() return require(ReplicatedStorage.Objects.Game.Character.Client.Movement) end)
-        if not ok or type(Movement) ~= "table" or type(Movement.Update) ~= "function" then return false end
-        local old = Movement.Update
-        Movement.Update = function(self, ...)
-            old(self, ...)
-            if self.Character and self.Character == LocalPlayer.Character then
-                IA.Movement = self
-                if IA.On then pcall(jumpStep, self) end
-            end
-        end
-        IA.MoveHooked = true
-        return true
-    end
-    local function isGrounded(root)
-        local char = LocalPlayer.Character
-        local attr = char and char:GetAttribute("Grounded")
-        if attr ~= nil then return attr == true end
-        local reg = registry("Grounded")
-        if reg ~= nil then return truthy(reg) end
-        return workspace:Raycast(root.Position, Vector3.new(0, -4, 0), rp) ~= nil
-    end
-
-    -- ---------- percepción ----------
-    local function scan(root)
-        local now = os.clock()
-        local threats, downed, mates = {}, {}, {}
-        local cs = FindCharService and FindCharService()
-        if cs then
-            local ok, chars = pcall(function() return cs:GetCharacters() end)
-            if ok and type(chars) == "table" then
-                for i = 1, #chars do
-                    local v = chars[i]
-                    if type(v) == "table" and v.Done and v.PrimaryPart and v.PrimaryPart.Parent then
                         local name = (v.Model and v.Model.Name) or "?"
                         if v.AI == true then
                             threats[#threats + 1] = { key = v, pos = v.PrimaryPart.Position, name = name }
@@ -309,6 +120,195 @@ function setupYinIA()
         return (ap - ab * t).Magnitude
     end
 
+    -- ---------- navegación propia (v68) ----------
+    local nav = YYNewNav and YYNewNav() or nil
+    IA.Nav, IA.BotSpeed, IA.BotFieldT, IA.NavSeedT = nav, 34, 0, 0
+    -- lo aprendido por mapa: tramos donde se trabó (se evitan la próxima vez). Se guarda en un archivo por mapa.
+    local function learnFile(name) return "yy_ia_" .. string.gsub(tostring(name), "[^%w]", "") .. ".txt" end
+    local function edgeKey(a, b)
+        return string.format("%d,%d,%d>%d,%d,%d", nav.X[a], math.round(nav.Y[a] / 3), nav.Z[a], nav.X[b], math.round(nav.Y[b] / 3), nav.Z[b])
+    end
+    local function loadLearned(name)
+        IA.Learned, IA.LearnedNew = {}, false
+        pcall(function()
+            if isfile and isfile(learnFile(name)) then
+                for line in string.gmatch(readfile(learnFile(name)), "[^\n]+") do
+                    local k, n = string.match(line, "^(.-)=(%d+)$")
+                    if k then IA.Learned[k] = tonumber(n) end
+                end
+            end
+        end)
+    end
+    local function saveLearned()
+        if not IA.LearnedNew or not IA.NavName or not writefile then return end
+        IA.LearnedNew = false
+        local out = {}
+        for k, n in pairs(IA.Learned) do out[#out + 1] = k .. "=" .. n if #out >= 1500 then break end end
+        pcall(writefile, learnFile(IA.NavName), table.concat(out, "\n"))
+    end
+    local function navStep()
+        if not nav then return end
+        local map = workspace:FindFirstChild("Map")
+        local parts = map and map:FindFirstChild("Parts")
+        if not parts or map:GetAttribute("ClientLoaded") == false then return end
+        local name = map:GetAttribute("MapName")
+        if parts ~= IA.NavParts or name ~= IA.NavName then
+            saveLearned()
+            IA.NavParts, IA.NavName = parts, name
+            nav.Reset(map)
+            loadLearned(name)
+            nav.Penalty = next(IA.Learned) ~= nil and function(a, b) return (IA.Learned[edgeKey(a, b)] or 0) * 25 end or nil
+            IA.BotField = nil
+        end
+        local now = os.clock()
+        if now - IA.NavSeedT > 0.4 then
+            IA.NavSeedT = now
+            local _, root = myParts()
+            if root then nav.Near(root.Position, true) end
+        end
+        nav.Work(2.5)
+    end
+    local function navReady() return nav ~= nil and nav.Count > 60 end
+    -- cuánto recorrido le falta al bot más cercano para llegar a cada lugar (por donde se camina, no en línea recta)
+    local function botField()
+        local now = os.clock()
+        if IA.BotField and now - IA.BotFieldT < 0.2 then return IA.BotField end
+        IA.BotFieldT = now
+        local src, top = {}, 30
+        for _, t in ipairs(IA.Threats) do
+            local a, b = nav.Near(t.pos), nav.Near(t.pred)
+            if a then src[#src + 1] = { a, 0 } end
+            if b then src[#src + 1] = { b, 0 } end
+            top = math.max(top, math.min(t.vel.Magnitude, 60))
+        end
+        IA.BotSpeed = math.max(top, IA.BotSpeed * 0.99)
+        IA.BotField = nav.Field(src, 340)
+        return IA.BotField
+    end
+    local function botTime(id)
+        local d = id and botField()[id]
+        return d and d / IA.BotSpeed or 340 / IA.BotSpeed
+    end
+    -- hasta dónde puedo llegar ANTES que cualquier bot (con "margin" segundos de sobra)
+    local function myField(root, maxCost, margin)
+        local here = nav.Near(root.Position, true)
+        if not here then return nil end
+        local bf, bs = botField(), IA.BotSpeed
+        local sp = math.clamp(IA.Speed, 28, 42)
+        local allow = margin and function(id, c)
+            local d = bf[id]
+            return d == nil or c / sp + margin < d / bs
+        end or nil
+        local dist, prev, how = nav.Field({ { here, 0 } }, maxCost, allow)
+        return here, dist, prev, how, sp
+    end
+    local function applyPath(id, prev, how, kind, pos)
+        local path = nav.PathTo(id, prev, how)
+        IA.Target, IA.TargetKind = pos or nav.Pos(id), kind
+        IA.Path, IA.PathIdx, IA.PathFor = path, math.min(2, #path), IA.Target
+        IA.PathFails, IA.PathProgressT, IA.NavPath, IA.Planning = 0, os.clock(), true, false
+    end
+    -- qué tan "abierto" es un lugar: celdas alcanzables a 3 pasos (evita rincones sin salida)
+    local function openArea(id)
+        local seen, layer, n = { [id] = true }, { id }, 0
+        for _ = 1, 3 do
+            local nextLayer = {}
+            for _, a in ipairs(layer) do
+                local adj = nav.Adj[a]
+                for k = 1, #adj, 3 do
+                    local b = adj[k]
+                    if not seen[b] then seen[b] = true n = n + 1 nextLayer[#nextLayer + 1] = b end
+                end
+            end
+            layer = nextLayer
+        end
+        return n
+    end
+    local function navFlee(root)
+        local here, dist, prev, how, sp = myField(root, 280, 0.4)
+        if not here then return false end
+        local now = os.clock()
+        local top = {}
+        local function consider(id, c, free)
+            local tb = botTime(id)
+            local s = tb * 1.1 + math.min(tb - c / sp, 5) * 0.7 - c / sp * 0.25 + nav.Deg[id] * 0.1
+            if (IA.BadSpots[cellKey(nav.Pos(id))] or 0) > now then s = s - 5 end
+            if IA.FleeId == id then s = s + 0.9 end
+            local n = #top
+            if n < 10 then top[n + 1] = { id, s } elseif s > top[n][2] then top[n] = { id, s } else return end
+            table.sort(top, function(a, b) return a[2] > b[2] end)
+        end
+        for id, c in pairs(dist) do if c > 20 then consider(id, c) end end
+        if #top == 0 then
+            -- rodeada: lo menos malo
+            here, dist, prev, how, sp = myField(root, 110, nil)
+            for id, c in pairs(dist) do if c > 8 then consider(id, c) end end
+            if #top == 0 then return false end
+        end
+        local best, bs = nil, -math.huge
+        for _, e in ipairs(top) do
+            local s = e[2] + math.min(openArea(e[1]), 40) * 0.05
+            -- dar media vuelta frena: se prefiere una salida hacia donde ya viene corriendo
+            local a, back = e[1], nil
+            while a and prev[a] and prev[a] ~= here do back = a a = prev[a] end
+            local first = flat(nav.Pos(back or a or e[1]) - root.Position)
+            local v = flat(root.AssemblyLinearVelocity)
+            if first.Magnitude > 1 and v.Magnitude > 8 then s = s - (1 - first.Unit:Dot(v.Unit)) * 0.9 end
+            if s > bs then best, bs = e[1], s end
+        end
+        IA.FleeId = best
+        applyPath(best, prev, how, "flee")
+        return true
+    end
+    -- ¿el plan de huida actual sigue sirviendo? (llega a cada punto antes que los bots). Cambiarlo a cada rato frena
+    local function planOk(root)
+        local path = IA.Path
+        if not (IA.NavPath and IA.TargetKind == "flee" and path and path[IA.PathIdx]) then return false end
+        local sp, at, cost = math.clamp(IA.Speed, 28, 42), root.Position, 0
+        for k = IA.PathIdx, #path do
+            cost = cost + flat(path[k].Position - at).Magnitude
+            at = path[k].Position
+            if cost / sp + 0.25 >= botTime(path[k].Id) then return false end
+        end
+        return cost > 25
+    end
+    local function navTo(root, pos, kind)
+        local goal = nav.Near(pos + Vector3.new(0, 2.7, 0)) or nav.Near(pos)
+        if not goal then return false end
+        local here, dist, prev, how = myField(root, 700, nil)
+        if not here or not dist[goal] then return false end
+        applyPath(goal, prev, how, kind, pos)
+        return true
+    end
+    -- lugar para patrullar: lejos de los bots, abierto y que no visitó hace poco
+    local function navExplore(root)
+        local here, dist, prev, how, sp = myField(root, 260, 1)
+        if not here then return false end
+        local now, ids = os.clock(), {}
+        for id, c in pairs(dist) do if c > 50 then ids[#ids + 1] = id end end
+        if #ids == 0 then return false end
+        local best, bs = nil, -math.huge
+        for _ = 1, 40 do
+            local id = ids[math.random(#ids)]
+            local seenAt = IA.Visited[cellKey(nav.Pos(id))]
+            local s = botTime(id) + (seenAt and math.clamp((now - seenAt) / 30, 0, 1) * 3 or 3) + nav.Deg[id] * 0.2 + math.random()
+            if s > bs then best, bs = id, s end
+        end
+        applyPath(best, prev, how, "explore")
+        return true
+    end
+    -- se trabó en un tramo: ese tramo pasa a "costar" mucho (y queda aprendido para este mapa)
+    local function punishEdge()
+        local path = IA.NavPath and IA.Path
+        local a, b = path and path[IA.PathIdx - 1], path and path[IA.PathIdx]
+        if not (a and b and a.Id and b.Id) then return end
+        local adj = nav.Adj[a.Id]
+        for k = 1, #adj, 3 do if adj[k] == b.Id then adj[k + 1] = adj[k + 1] + 60 end end
+        local key = edgeKey(a.Id, b.Id)
+        IA.Learned[key] = math.min((IA.Learned[key] or 0) + 1, 9)
+        IA.LearnedNew = true
+    end
+
     -- ---------- destinos ----------
     local function pickFlee(root)
         local away = Vector3.zero
@@ -423,102 +423,3 @@ function setupYinIA()
                     IA.Path, IA.PathFor = nil, goal
                     IA.PathFails = IA.PathFails + 1
                     log("sin ruta (" .. tostring(path.Status) .. "): va directo con sensores")
-                end
-            end
-            IA.Planning = false
-        end)
-    end
-    local function setTarget(pos, kind, noPath)
-        if not pos then return end
-        IA.Target, IA.TargetKind = pos, kind
-        IA.Path, IA.PathFor = nil, nil
-        local _, root = myParts()
-        if root and not noPath then planPath(root, pos) end
-    end
-
-    -- ---------- revivir ----------
-    -- v48: revivir igual que cuando lo hacés a mano. Verificado en InteractionService: apretar "Interact" con el caído
-    -- como interacción activa arranca el revivir (StartActivate) y el propio servicio lo termina solo al pasar
-    -- "ReviveLength". Ese largo sale del DataRegistry de QUIEN REVIVE (antes se leía del caído: si no existía usaba
-    -- 1.5 s y el final se mandaba antes de tiempo, por eso fallaba). Si la interacción no aparece, queda el remote.
-    local function interactActive(kind, tag)
-        local IS = IA.Interaction
-        local a = IS and IS.Active
-        if not a or a.Type ~= kind or not a.Asset then return false, a end
-        if tag ~= nil and a.Asset:GetAttribute("Tag") ~= tag then return false, a end
-        return true, a
-    end
-    local function pressInteract(down)
-        local IS = IA.Interaction
-        if not IS then return false end
-        return pcall(function() IS:KeyUsed({ Keybind = "Interact", Key = "Interact", Down = down }) end)
-    end
-    local function isDowned(d)
-        local ok, st = pcall(function() return d.key.State.State end)
-        return ok and st == "Downed"
-    end
-    local function tryRevive(d)
-        if IA.ReviveBusy then return end
-        IA.ReviveBusy = true
-        log("reviviendo a " .. d.name)
-        task.spawn(function()
-            local length = tonumber(registry("ReviveLength")) or 1.5
-            for attempt = 1, 4 do
-                if not IA.On or IA.ReviveAbort or not isDowned(d) then break end
-                -- esperar a que el juego tenga a ese caído como interacción activa (rango 8 studs)
-                local matched = false
-                local t0 = os.clock()
-                while os.clock() - t0 < 1.2 do
-                    if interactActive("Revive", d.tag) then matched = true break end
-                    task.wait(0.05)
-                end
-                local interact = (not matched) and GetInteractRemote and GetInteractRemote() or nil
-                if matched then
-                    pressInteract(true)
-                elseif interact then
-                    pcall(function() interact:FireServer("Revive", d.tag, true) end)
-                end
-                local t1 = os.clock()
-                while os.clock() - t1 < length + 0.35 do
-                    if not IA.On or IA.ReviveAbort or not isDowned(d) then break end
-                    task.wait(0.05)
-                end
-                if interact and isDowned(d) and not IA.ReviveAbort then
-                    pcall(function() interact:FireServer("Revive", d.tag) end)
-                end
-                task.wait(0.3)
-                if not isDowned(d) then log("revivido: " .. d.name) break end
-                if IA.ReviveAbort then log("revivir cortado: bot muy cerca") break end
-                log("sigue caído, reintento " .. attempt)
-            end
-            IA.ReviveBusy = false
-        end)
-    end
-
-    -- ---------- puertas y escaleras (v48) ----------
-    -- Puertas: son interacciones "Interact" (Map.Parts.Interactables). Si una puerta cerrada tapa el paso y el juego
-    -- la tiene como interacción activa, se aprieta "Interact" una vez (lo mismo que hacés vos con la E / el botón).
-    local function tryDoor(pos)
-        if not IA.Interaction or os.clock() - (IA.LastDoor or 0) < 1.5 then return false end
-        local ok, a = interactActive("Interact")
-        if not ok or not a.Asset.PrimaryPart then return false end
-        local to = flat(a.Asset.PrimaryPart.Position - pos)
-        if to.Magnitude > 12 or (IA.Heading and to.Magnitude > 0.5 and to.Unit:Dot(IA.Heading) < 0.1) then return false end
-        IA.LastDoor = os.clock()
-        pressInteract(true)
-        task.delay(0.1, function() pressInteract(false) end)
-        log("abriendo puerta")
-        return true
-    end
-    -- Escaleras: Map.Parts.Ladders. Verificado en Movement: Movement:Climb(escalera) empieza a trepar (lo mismo que
-    -- hace la interacción "Climb"); arriba/abajo se controla con "adelante/atrás" (MoveDirection.Z) y el juego la
-    -- invierte si la cámara mira para el otro lado; al llegar arriba o abajo suelta sola (ManualEndClimb).
-    local function ladders()
-        local map = workspace:FindFirstChild("Map")
-        local parts = map and map:FindFirstChild("Parts")
-        local folder = parts and parts:FindFirstChild("Ladders")
-        return folder and folder:GetChildren() or {}
-    end
-    local function ladderInfo(model)
-        local pp = model:IsA("Model") and model.PrimaryPart or nil
-        if not pp then return nil end

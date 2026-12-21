@@ -1,3 +1,265 @@
+        end)
+    end
+    -- v47: la IA sube su velocidad cuando la necesita (huir, ir a revivir lejos, alcanzar el recorrido) usando el mismo
+    -- multiplicador de la opción "Velocidad" (pestaña Move). Si ya tenés "Velocidad" prendida, no la toca.
+    local function setBoost(on)
+        if on == (IA.Boosting == true) or IA.Boost <= 1.01 and on then return end
+        local G = (type(getgenv) == "function" and getgenv()) or _G
+        if on then
+            if Config.EnableSpeedMultiplier then return end
+            IA.SavedSpeed = { Config.EnableSpeedMultiplier, Config.SpeedMultiplierValue }
+            Config.EnableSpeedMultiplier, Config.SpeedMultiplierValue = true, IA.Boost
+            pcall(function() if SetupSpeedMultiplierHook then SetupSpeedMultiplierHook() end end)
+            G.YYSpeedRestoreRequested, G.YYSpeedApplyRequested = false, true
+            if G.YYApplySpeedMultiplier then pcall(G.YYApplySpeedMultiplier) end
+            IA.Boosting = true
+            log("velocidad extra x" .. IA.Boost)
+        else
+            if IA.Boosting == true and IA.SavedSpeed then
+                Config.EnableSpeedMultiplier, Config.SpeedMultiplierValue = IA.SavedSpeed[1], IA.SavedSpeed[2]
+                G.YYSpeedRestoreRequested = true
+                if G.YYRestoreSpeedMultiplier then pcall(G.YYRestoreSpeedMultiplier) end
+            end
+            IA.Boosting, IA.SavedSpeed = false, nil
+        end
+    end
+    local function drive(dt)
+        local _, root = myParts()
+        if not root or not IA.On or IA.Paused or IA.Mode == "wait" or IA.Mode == "down" then IA.MoveWorld = nil return end
+        local pos = root.Position
+        local vel = flat(root.AssemblyLinearVelocity)
+        IA.Speed = vel.Magnitude
+        IA.Grounded = isGrounded(root)
+        -- v48: trepando una escalera
+        local ladder = climbingLadder()
+        if ladder then
+            local pp = ladder:IsA("Model") and ladder.PrimaryPart
+            local center = pp and pp:FindFirstChild("Center")
+            local look = (IA.CameraService and IA.CameraService:GetCFrame()) or workspace.CurrentCamera.CFrame
+            if pp and center then
+                local faceLadder = (pp.Position - center.WorldPosition)
+                local up = (not IA.Ladder) or IA.Ladder.up
+                local z = up and -1 or 1
+                if look.LookVector:Dot(faceLadder) < 0 then z = -z end
+                IA.MoveWorld = look:VectorToWorldSpace(Vector3.new(0, 0, z))
+                IA.Heading = flat(faceLadder).Magnitude > 0.01 and flat(faceLadder).Unit or IA.Heading
+            end
+            IA.StuckT = 0
+            return
+        end
+        local push = Vector3.zero
+        -- v68: con ruta propia el camino ya esquiva a los bots; el empujón solo queda para cuando están encima
+        if IA.Mode == "flee" and not (IA.NavPath and IA.NearestDist > 13) then
+            for _, t in ipairs(IA.Threats) do
+                local v = flat(pos - t.pred)
+                local d = math.max(v.Magnitude, 1)
+                if d < IA.Danger * 1.3 then push = push + v.Unit * ((IA.Danger * 1.3 - d) / IA.Danger) * 1.4 end
+            end
+        end
+        if not IA.Target and push.Magnitude < 0.01 then IA.MoveWorld = nil return end
+        -- ruta suavizada: el punto más lejano que se ve sin chocar
+        local straightRun = false -- v68: tramo recto, libre y con piso (se puede encadenar saltos)
+        local aim = IA.Target or (pos + push.Unit * 20)
+        local path = IA.Path
+        if path and IA.Target and IA.PathFor == IA.Target then
+            while path[IA.PathIdx] and flat(path[IA.PathIdx].Position - pos).Magnitude < 4 do
+                if path[IA.PathIdx].Action == Enum.PathWaypointAction.Jump then IA.WantJump = true end
+                IA.PathIdx = IA.PathIdx + 1
+                IA.PathProgressT = os.clock()
+            end
+            -- v68: si por el atajo ya quedó más cerca de un punto de más adelante, sigue desde ese
+            if IA.NavPath then
+                local bi, bd = IA.PathIdx, path[IA.PathIdx] and flat(path[IA.PathIdx].Position - pos).Magnitude or 0
+                for k = IA.PathIdx + 1, math.min(#path, IA.PathIdx + 7) do
+                    local dk = flat(path[k].Position - pos).Magnitude
+                    if dk < bd and math.abs(path[k].Position.Y + 2.7 - pos.Y) < 5 then bi, bd = k, dk end
+                    if path[k].Kind == 2 then break end
+                end
+                if bi ~= IA.PathIdx then IA.PathIdx, IA.PathProgressT = bi, os.clock() end
+            end
+            -- v47: 3 s sin llegar al próximo punto, o a más de 14 studs del camino -> ruta nueva desde donde está
+            local nextWp = path[IA.PathIdx]
+            local now0 = os.clock()
+            if nextWp and now0 - IA.LastReplan > 1.2 and (now0 - IA.PathProgressT > 3 or flat(nextWp.Position - pos).Magnitude > 14 + 6) then
+                IA.LastReplan = now0
+                log("ruta nueva (" .. (now0 - IA.PathProgressT > 3 and "sin avanzar" or "fuera del camino") .. ")")
+                setTarget(IA.Target, IA.TargetKind)
+                path = nil
+            end
+            local idx = IA.PathIdx
+            if path and path[idx] then
+                aim = path[idx].Position
+                for j = math.min(#path, idx + (IA.NavPath and 9 or 6)), idx + 1, -1 do
+                    local p = path[j].Position + Vector3.new(0, 2.5, 0)
+                    local jumpy = false
+                    if IA.NavPath then
+                        for k = idx, j do if path[k].Kind and path[k].Kind ~= 1 then jumpy = true break end end
+                    end
+                    if not jumpy and math.abs(p.Y - pos.Y) < 8 and lineClear(pos, p) and (not IA.NavPath or floorBetween(pos, p)) then aim = path[j].Position straightRun = IA.NavPath == true break end
+                end
+                if path[idx].Action == Enum.PathWaypointAction.Jump and flat(path[idx].Position - pos).Magnitude < 7 then IA.WantJump = true end
+            end
+        end
+        local to = flat(aim - pos)
+        if to.Magnitude < 2 and IA.TargetKind ~= "flee" then IA.MoveWorld = nil IA.StuckT = 0 return end
+        local want = to.Magnitude > 0.01 and to.Unit or flat(root.CFrame.LookVector).Unit
+        if push.Magnitude > 0.01 and (want + push).Magnitude > 0.01 then want = (want + push).Unit end
+        if os.clock() < IA.UnstickUntil and IA.UnstickDir then want = IA.UnstickDir end
+        if os.clock() >= IA.NextSteer then
+            IA.NextSteer = os.clock() + 0.05
+            local len = math.clamp(IA.Speed * 0.35 + 6, 7, 24)
+            IA.SteerDir, IA.LowAhead, IA.FreeAhead = steer(pos, want, len, IA.SteerDir)
+        end
+        local target = IA.SteerDir or want
+        -- giro suave
+        local maxTurn = (IA.Mode == "flee" and 12 or 7) * dt
+        if not IA.Heading then IA.Heading = target end
+        local angle = math.atan2(IA.Heading:Cross(target).Y, IA.Heading:Dot(target))
+        local turn = math.clamp(angle, -maxTurn, maxTurn)
+        local h = CFrame.Angles(0, turn, 0) * IA.Heading
+        IA.Heading = flat(h).Magnitude > 0.01 and flat(h).Unit or target
+        -- en el piso y en el aire se "aprieta" hacia donde quiere ir; en el aire Evade usa solo el costado de eso
+        IA.MoveWorld = IA.Heading
+        local needBoost = (IA.Mode == "flee" and IA.NearestDist < IA.Danger * 1.1)
+            or (IA.TargetKind == "revive" and to.Magnitude > 25) or IA.TargetKind == "followpath"
+        if needBoost then IA.BoostUntil = os.clock() + 1.5 end
+        setBoost(os.clock() < IA.BoostUntil)
+        -- v48: puerta cerrada adelante -> abrirla
+        if IA.FreeAhead < 7 or IA.StuckT > 0.3 then
+            local ahead = workspace:Raycast(pos, IA.Heading * 8, rp)
+            local map = workspace:FindFirstChild("Map")
+            local inter = map and map:FindFirstChild("Parts") and map.Parts:FindFirstChild("Interactables")
+            if ahead and inter and ahead.Instance:IsDescendantOf(inter) then tryDoor(pos) end
+        end
+        -- saltos
+        if IA.LowAhead and IA.FreeAhead < 7 then IA.WantJump = true end
+        if IA.Tricks and IA.Grounded then
+            local straight = math.abs(angle) < 0.2
+            if straight and IA.Speed > 24 and IA.FreeAhead > 22 and to.Magnitude > 25 then IA.WantJump = true end -- bhop
+            -- v68: cada salto en recta lleva la velocidad a 48 studs/s (33 x 1.45, el tope del juego): más rápido que los bots
+            if straightRun and math.abs(angle) < 0.15 and IA.Speed > 27 and to.Magnitude > 32 then IA.WantJump = true end
+            local under = workspace:Raycast(pos, Vector3.new(0, -6, 0), rp)
+            if under and under.Normal.Y < 0.94 and under.Normal.Y > 0.5 and IA.Speed > 26 and flat(under.Normal):Dot(IA.Heading) < -0.12 then
+                IA.WantJump = true -- trimp
+            end
+        end
+        -- atasco: quiere moverse y no avanza
+        if IA.Speed < 3 and os.clock() > IA.UnstickUntil then
+            IA.StuckT = IA.StuckT + dt
+            if IA.StuckT > 0.6 then IA.StuckT = 0 unstick(pos, "sin avanzar") end
+        else
+            IA.StuckT = 0
+        end
+        -- vueltas en círculo: mucho giro acumulado sin alejarse
+        local now = os.clock()
+        IA.Turn[#IA.Turn + 1] = { t = now, a = math.abs(turn), p = pos }
+        while IA.Turn[1] and now - IA.Turn[1].t > 2.5 do table.remove(IA.Turn, 1) end
+        local total = 0
+        for _, s in ipairs(IA.Turn) do total = total + s.a end
+        if total > math.pi * 2.6 and IA.Turn[1] and flat(pos - IA.Turn[1].p).Magnitude < 8 and now > IA.UnstickUntil then
+            unstick(pos, "girando en círculo")
+        end
+    end
+
+    -- ---------- cámara (gira la de Evade: CameraService.CameraCFrame) ----------
+    local function cameraStep(dt)
+        if not IA.On or IA.Paused or not IA.Cam or IA.CamBlocked or not IA.Heading then IA.CamWin = nil return end
+        if os.clock() < IA.ManualUntil or IA.Mode == "wait" or IA.Mode == "down" then IA.CamWin = nil return end
+        local cs = IA.CameraService
+        local cam = workspace.CurrentCamera
+        local _, root = myParts()
+        if not cam or not root then return end
+        local base = (cs and typeof(cs.CameraCFrame) == "CFrame") and cs.CameraCFrame or cam.CFrame
+        local look = flat(base.LookVector)
+        if look.Magnitude < 0.05 then return end
+        look = look.Unit
+        local angle = math.atan2(look:Cross(IA.Heading).Y, look:Dot(IA.Heading))
+        -- v68: Evade solo esprinta (33 studs/s en vez de 23) si la cámara mira hacia donde corrés: se gira con el método del
+        -- juego (CameraService:SetCFrame) y rápido cuando huye
+        if cs and type(cs.SetCFrame) == "function" then
+            local fast = IA.Mode == "flee" and 16 or 9
+            local step = math.clamp(angle * (IA.Mode == "flee" and 14 or 7), -fast, fast) * dt
+            if math.abs(step) > math.abs(angle) then step = angle end
+            cs:SetCFrame(CFrame.new(base.Position) * CFrame.Angles(0, step, 0) * base.Rotation)
+            return
+        end
+        local rate = math.clamp(angle * 4.5, -5, 5) * dt + math.sin(os.clock() * 1.7) * 0.0012
+        local focus = (cs and typeof(cs.CameraFocus) == "CFrame") and cs.CameraFocus.Position or (root.Position + Vector3.new(0, 1.5, 0))
+        local rot = CFrame.new(focus) * CFrame.Angles(0, rate, 0) * CFrame.new(-focus)
+        if cs and typeof(cs.CameraCFrame) == "CFrame" then cs.CameraCFrame = rot * cs.CameraCFrame end
+        cam.CFrame = rot * cam.CFrame
+        -- ¿el giro queda? ventanas de 1.5 s: si quiere girar y la cámara no se acerca al rumbo, se deja de girar
+        local now = os.clock()
+        if not IA.CamWin then IA.CamWin = { t = now, a = math.abs(angle) } end
+        if now - IA.CamWin.t > 1.5 then
+            if IA.CamWin.a > 0.5 and math.abs(angle) > IA.CamWin.a - 0.15 then
+                IA.CamWin.fails = (IA.CamWin.fails or 0) + 1
+            else
+                IA.CamWin.fails = 0
+            end
+            local fails = IA.CamWin.fails
+            IA.CamWin = { t = now, a = math.abs(angle), fails = fails }
+            if fails >= 3 then
+                IA.CamBlocked = true
+                log("cámara: el juego no deja girarla; la IA sigue caminando bien igual")
+            end
+        end
+    end
+
+    -- ---------- ruta visible ----------
+    local function drawPath()
+        if not IA.ShowPath then
+            if IA.PathFolder then IA.PathFolder:ClearAllChildren() end
+            return
+        end
+        if not IA.PathFolder then
+            IA.PathFolder = Instance.new("Folder")
+            IA.PathFolder.Name = "YYIAPath"
+            IA.PathFolder.Parent = workspace
+        end
+        IA.PathFolder:ClearAllChildren()
+        local colors = { flee = Color3.fromRGB(255, 80, 80), revive = Color3.fromRGB(90, 255, 140), follow = Color3.fromRGB(200, 120, 255) }
+        local color = colors[IA.Mode] or Color3.fromRGB(120, 180, 255)
+        local function dot(pos, size)
+            local part = Instance.new("Part")
+            part.Shape = Enum.PartType.Ball
+            part.Size = Vector3.new(size, size, size)
+            part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+            part.Material = Enum.Material.Neon
+            part.Color = color
+            part.Transparency = 0.25
+            part.Position = pos
+            part.Parent = IA.PathFolder
+        end
+        if IA.Mode == "follow" then
+            local want = os.clock() - IA.FollowDelay
+            local n = 0
+            for i = #IA.Trail, 1, -1 do
+                local c = IA.Trail[i]
+                if c.t <= want + 3 and c.t >= want - 1 then dot(c.pos, c.jump and 1 or 0.5) n = n + 1 end
+                if n > 40 then break end
+            end
+        elseif IA.Path and IA.PathFor == IA.Target then
+            for i = IA.PathIdx, math.min(#IA.Path, IA.PathIdx + 25) do dot(IA.Path[i].Position + Vector3.new(0, 0.6, 0), 0.6) end
+        end
+        if IA.Target then dot(IA.Target + Vector3.new(0, 1, 0), 1.4) end
+    end
+
+    -- ---------- HUD ----------
+    local MODE_TEXT = {
+        explore = { "Explorando", "Exploring", Color3.fromRGB(110, 170, 255) },
+        flee = { "Huyendo", "Fleeing", Color3.fromRGB(255, 85, 85) },
+        revive = { "Reviviendo", "Reviving", Color3.fromRGB(80, 230, 130) },
+        follow = { "Imitando", "Copying", Color3.fromRGB(200, 120, 255) },
+        wait = { "Esperando personaje", "Waiting for character", Color3.fromRGB(150, 150, 160) },
+        down = { "Derribado", "Downed", Color3.fromRGB(150, 150, 160) },
+        idle = { "Lista", "Ready", Color3.fromRGB(150, 150, 160) },
+    }
+    local function buildHud()
+        if IA.Hud then return end
+        -- el HUD lo da la librería (YinYang.Kit.Hud); acá solo se dice qué mostrar
+        local K = YYKit()
+        if not (K and K.Hud) then warn("[Yin IA] La librería UI no tiene el kit de ventanas (actualizala)") return end
         local H = K.Hud({ Name = "YYYinIA", DisplayOrder = 80, Buttons = { { Key = "pause", Text = "", Width = 60 }, { Key = "other", Text = scriptText("Otro", "Next"), Width = 52 } } })
         local title, sub, pause, other = H.Title, H.Subtitle, H.Buttons.pause, H.Buttons.other
         pause.Activated:Connect(function() IA.Paused = not IA.Paused end)
@@ -31,6 +293,7 @@
     local function stop()
         pcall(setBoost, false)
         IA.On = false
+        pcall(saveLearned)
         IA.MoveWorld, IA.Target, IA.Path, IA.Heading, IA.Mode = nil, nil, nil, nil, "idle"
         for _, c in ipairs(loops) do pcall(function() c:Disconnect() end) end
         loops = {}
@@ -53,6 +316,8 @@
                 if not ok then IA.Detail = "error: " .. tostring(err) log("ERROR think: " .. tostring(err)) end
                 if IA.Hud then pcall(IA.Hud.Update) end
             end
+            local okN, errN = pcall(navStep)
+            if not okN then log("ERROR nav: " .. tostring(errN)) end
             local okD, errD = pcall(drive, dt)
             if not okD then log("ERROR drive: " .. tostring(errD)) end
             if pathAcc >= 0.3 then pathAcc = 0 pcall(drawPath) end

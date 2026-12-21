@@ -769,7 +769,7 @@ function setupInfiniteTools()
     -- ===== TOOLS VISUALES: tools que no tenés, solo en tu pantalla =====
     -- El tool se agrega a tu ToolProfile local. El servidor no se entera: Tasks.Activate se repite sin su ToolAction:FireServer,
     -- y al equiparlo se le informa el índice 1 (manos vacías).
-    local V = { On = false, Name = "Breacher", Item = "SpeedPad", Token = 0 }
+    local V = { On = false, Names = { "Breacher", "Ninguno" }, Fakes = {}, Item = "SpeedPad", Token = 0 }
     IT.V = V
     local LOCAL_TERMS = { EquippedName = true, Grappling = true, Scoped = true, ToolAnimationRootStraight = true }
 
@@ -777,8 +777,10 @@ function setupInfiniteTools()
         pcall(function() M.GameUI:GetHud().SetTools(profile.Tools) end)
         pcall(function() M.GameUI:SetType("MobileButtons", "OwnedItems", profile.Tools) end)
     end
+    -- el tool visual que tenés en la mano (o nil)
     local function holding()
-        return V.Tool ~= nil and V.Profile:GetCurrentTool() == V.Tool
+        local tool = V.Profile and V.Profile:GetCurrentTool()
+        return tool and V.Fakes[tool.Module.Name] == tool and tool or nil
     end
     -- mismo recorrido que Tool.Tasks.Activate en el cliente, sin avisar al servidor
     local function activate(tasks, method)
@@ -817,67 +819,83 @@ function setupInfiniteTools()
         end
         return cooldown
     end
-    local function detach()
-        local profile, tool = V.Profile, V.Tool
-        V.Tool, V.Profile = nil, nil
-        if not tool then return end
-        pcall(function() profile.RegistryTermUpdated = nil end)
-        pcall(function()
-            local index = table.find(profile.Tools, tool)
-            if index and profile.Equipped == index then profile:Equip(1) end
-        end)
-        pcall(function() profile.DataRegistry.Set = nil end)
-        pcall(function()
-            local index = table.find(profile.Tools, tool)
-            if index then table.remove(profile.Tools, index) end
-        end)
-        if tool.Module.Name == "Breacher" then pcall(function() workspace.Effects.Portals:ClearAllChildren() end) end
+    -- saca un tool visual (o todos si no se dice cuál)
+    local function detach(only)
+        local profile = V.Profile
+        if not profile then return end
+        local gone = {}
+        for name, tool in pairs(V.Fakes) do
+            if only == nil or name == only then gone[name] = tool end
+        end
+        if next(gone) == nil then return end
+        pcall(function() if holding() then profile:Equip(1) end end)
+        for name, tool in pairs(gone) do
+            V.Fakes[name] = nil
+            pcall(function()
+                local index = table.find(profile.Tools, tool)
+                if index then table.remove(profile.Tools, index) end
+            end)
+            if name == "Breacher" then pcall(function() workspace.Effects.Portals:ClearAllChildren() end) end
+        end
+        if next(V.Fakes) == nil then
+            pcall(function() profile.RegistryTermUpdated = nil end)
+            pcall(function() profile.DataRegistry.Set = nil end)
+            V.Profile, V.Char = nil, nil
+        end
         syncHud(profile)
     end
-    local function attach(ch)
+    local function hookProfile(ch)
         local profile, reg = ch.ToolProfile, ch.DataRegistry
-        local module = ReplicatedStorage.Tools:FindFirstChild(V.Name)
+        V.Profile, V.Char = profile, ch
+        reg.Set = function(self, key, value)
+            local class = getmetatable(self).__index
+            local target = key == "Equipped" and profile.Tools[value]
+            if target and V.Fakes[target.Module.Name] == target then
+                if self.LastSent.Equipped ~= 1 then
+                    self.ToSend.Equipped = 1
+                    self.DataEmpty = false
+                else
+                    self.ToSend.Equipped = nil
+                end
+                return self:SetTerm(key, value)
+            elseif LOCAL_TERMS[key] and holding() then
+                return self:SetTerm(key, value)
+            end
+            return class.Set(self, key, value)
+        end
+        -- cuando el servidor cambia tus tools, los visuales quedan al final de la lista en vez de borrarse
+        profile.RegistryTermUpdated = function(self, term)
+            local class = getmetatable(self).__index
+            if term ~= "Tools" or next(V.Fakes) == nil then return class.RegistryTermUpdated(self, term) end
+            local held = holding()
+            local kept = {}
+            for i = #self.Tools, 1, -1 do
+                local tool = self.Tools[i]
+                if V.Fakes[tool.Module.Name] == tool then table.insert(kept, 1, tool) table.remove(self.Tools, i) end
+            end
+            pcall(class.RegistryTermUpdated, self, term)
+            for _, tool in ipairs(kept) do table.insert(self.Tools, tool) end
+            if held then
+                local index = table.find(self.Tools, held)
+                self.Equipped = index
+                reg:SetTerm("Equipped", index)
+            end
+            syncHud(self)
+        end
+    end
+    local function attach(ch, name)
+        local profile = ch.ToolProfile
+        local module = ReplicatedStorage.Tools:FindFirstChild(name)
         if not module or #profile.Tools < 2 then return end
         for _, tool in pairs(profile.Tools) do
-            if tool.Module == module then return end -- ese ya lo tenés de verdad
+            if tool.Module == module then return end -- ese ya lo tenés
         end
         profile:AddTool(module)
         local tool = profile.Tools[#profile.Tools]
         if not tool or tool.Module ~= module then return end
-        V.Tool, V.Profile, V.Char = tool, profile, ch
         tool.Tasks.Activate = activate
-        reg.Set = function(self, key, value)
-            local class = getmetatable(self).__index
-            if V.Tool == tool then
-                if key == "Equipped" and profile.Tools[value] == tool then
-                    if self.LastSent.Equipped ~= 1 then
-                        self.ToSend.Equipped = 1
-                        self.DataEmpty = false
-                    else
-                        self.ToSend.Equipped = nil
-                    end
-                    return self:SetTerm(key, value)
-                elseif LOCAL_TERMS[key] and holding() then
-                    return self:SetTerm(key, value)
-                end
-            end
-            return class.Set(self, key, value)
-        end
-        -- cuando el servidor cambia tus tools, el visual queda al final de la lista en vez de borrarse
-        profile.RegistryTermUpdated = function(self, term)
-            local class = getmetatable(self).__index
-            if term ~= "Tools" or V.Tool ~= tool then return class.RegistryTermUpdated(self, term) end
-            local held = self:GetCurrentTool() == tool
-            local index = table.find(self.Tools, tool)
-            if index then table.remove(self.Tools, index) end
-            pcall(class.RegistryTermUpdated, self, term)
-            table.insert(self.Tools, tool)
-            if held then
-                self.Equipped = #self.Tools
-                reg:SetTerm("Equipped", #self.Tools)
-            end
-            syncHud(self)
-        end
+        V.Fakes[name] = tool
+        if V.Profile ~= profile or rawget(profile, "RegistryTermUpdated") == nil then hookProfile(ch) end
         syncHud(profile)
     end
     -- portales del Breacher visual: mismo teletransporte del juego, sin mandar PortalTeleport
@@ -978,9 +996,20 @@ function setupInfiniteTools()
             while V.On and V.Token == token do
                 local ok, ch = pcall(M.Chars.GetLocalCharacter, M.Chars)
                 ch = ok and ch or nil
-                if V.Tool and (ch ~= V.Char or V.Tool.Module.Name ~= V.Name) then detach() end
-                if ch and not V.Tool then pcall(attach, ch) end
-                if V.Tool and refillTool(V.Tool) and holding() then pcall(V.Profile.UpdateResources, V.Profile) end
+                if V.Profile and ch ~= V.Char then detach() end
+                for name in pairs(table.clone(V.Fakes)) do
+                    if not table.find(V.Names, name) then
+                        detach(name)
+                    elseif V.Profile and not table.find(V.Profile.Tools, V.Fakes[name]) then
+                        V.Fakes[name] = nil -- se perdió al reaparecer: se vuelve a agregar abajo
+                    end
+                end
+                for _, name in ipairs(V.Names) do
+                    if ch and name ~= "Ninguno" and not V.Fakes[name] then pcall(attach, ch, name) end
+                end
+                for _, tool in pairs(V.Fakes) do
+                    if refillTool(tool) and holding() == tool then pcall(V.Profile.UpdateResources, V.Profile) end
+                end
                 task.wait(0.2)
             end
         end)
@@ -1023,11 +1052,15 @@ function setupInfiniteTools()
         if not enabled then visualOff() return end
         if not visualOn() and visualToggle then visualToggle.SetValue(false) end
     end)
-    TabExtra:CreateDropdown("Tool visual", "Visual tool", {
-        "Breacher", "GrappleHook", "GrappleShot", "ImpulseLauncher", "ConcussionLauncher", "RPG", "StunBaton", "AK-47", "Shotgun",
+    local VISUAL_TOOLS = {
+        "Ninguno", "Breacher", "GrappleHook", "GrappleShot", "ImpulseLauncher", "ConcussionLauncher", "RPG", "StunBaton", "AK-47", "Shotgun",
         "Revolver", "Sniper", "SilencedSMG", "SilencedPistol", "M1Garand", "Makarov", "Knife", "Machete", "EnergySword",
-    }, "Breacher", function(value)
-        if type(value) == "string" then V.Name = value end
+    }
+    TabExtra:CreateDropdown("Tool visual", "Visual tool", VISUAL_TOOLS, "Breacher", function(value)
+        if type(value) == "string" then V.Names[1] = value end
+    end)
+    TabExtra:CreateDropdown("Tool visual 2", "Visual tool 2", VISUAL_TOOLS, "Ninguno", function(value)
+        if type(value) == "string" then V.Names[2] = value end
     end)
     TabExtra:CreateDropdown("Objeto visual", "Visual item", {
         "SpeedPad", "JumpPad", "Teleporter", "Barrier", "Beacon", "Floodlight", "Landmine", "LightbeamTurret", "Sensor",
