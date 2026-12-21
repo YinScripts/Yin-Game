@@ -453,7 +453,7 @@ function setupInfiniteTools()
     if type(env.YY_InfTools) == "table" and type(env.YY_InfTools.Off) == "function" then
         pcall(env.YY_InfTools.Off)
     end
-    local IT = { On = false, Token = 0, Seq = 0, Max = 30, Local = {}, Wraps = {} }
+    local IT = { On = false, Token = 0, Seq = 0, Max = 30, Local = {}, Wraps = {}, VisualId = nil }
     env.YY_InfTools = IT
     local M = nil
 
@@ -469,6 +469,11 @@ function setupInfiniteTools()
                 Build = require(RS.Objects.Game.Tool.Tasks.Types.Build),
                 Registry = require(RS.Items.Registry),
                 Content = require(RS.Items.Content),
+                Inventory = require(RS.Client.Services.UserData.Inventory),
+                Camera = require(RS.Services.Client.CameraService),
+                GameUI = require(RS.Services.UI.GameUIService),
+                Impulse = require(RS.Services.Shared.GenericImpulse),
+                PortalView = require(RS.Objects.Game.ToolProfile.ViewmodelVisuals.Types.Portal),
             }
         end)
         if ok then M = mods else warn("[Yin Tools] " .. tostring(mods)) end
@@ -485,22 +490,27 @@ function setupInfiniteTools()
     local function isMine(tag) return tag ~= nil and IT.Local[tag] ~= nil end
 
     -- ===== carga infinita =====
+    local function refillTool(tool)
+        local changed = false
+        for _, entry in pairs(tool.Tasks and tool.Tasks.Tasks or {}) do
+            local clip = entry.Resource and entry.Resource.Resource
+            local info = clip and clip.ResourceInfo
+            if info and info.Type == "Clip" then
+                if (info.Reserve or 0) > 0 then
+                    if clip.Reserve < clip.MaxReserve then clip.Reserve = clip.MaxReserve; changed = true end
+                elseif clip.Ammo < clip.Cap then
+                    clip.Ammo = clip.Cap
+                    changed = true
+                end
+            end
+        end
+        return changed
+    end
     local function refill(ch)
         local profile = ch.ToolProfile
         local changed = false
         for _, tool in pairs(profile and profile.Tools or {}) do
-            for _, entry in pairs(tool.Tasks and tool.Tasks.Tasks or {}) do
-                local clip = entry.Resource and entry.Resource.Resource
-                local info = clip and clip.ResourceInfo
-                if info and info.Type == "Clip" then
-                    if (info.Reserve or 0) > 0 then
-                        if clip.Reserve < clip.MaxReserve then clip.Reserve = clip.MaxReserve; changed = true end
-                    elseif clip.Ammo < clip.Cap then
-                        clip.Ammo = clip.Cap
-                        changed = true
-                    end
-                end
-            end
+            if refillTool(tool) then changed = true end
         end
         if changed then pcall(profile.UpdateResources, profile) end
     end
@@ -673,12 +683,12 @@ function setupInfiniteTools()
             return function(self, ...)
                 local r = table.pack(original(self, ...))
                 local data = r[1]
-                if IT.On and type(data) == "table" then
+                if type(data) == "table" then
                     if data[3] == true and isMine(data[1]) then
                         -- martillazo a uno local: acelera el armado, como el servidor
                         pcall(M.Deploy.Boost, M.Deploy, data[1], 2.5, 1.2)
                         r[1] = {}
-                    elseif data[3] == nil and type(data[1]) == "number" and typeof(data[2]) == "CFrame" then
+                    elseif data[3] == nil and (IT.On or data[1] == IT.VisualId) and type(data[1]) == "number" and typeof(data[2]) == "CFrame" then
                         task.defer(place, data[1], data[2])
                         r[1] = {}
                     end
@@ -689,7 +699,7 @@ function setupInfiniteTools()
         -- el límite de objetos por ronda no corre para los locales
         wrap(M.Build, "GetClientPosition", function(original)
             return function(self, ...)
-                if not IT.On then return original(self, ...) end
+                if not IT.On and self.PlacingID ~= IT.VisualId then return original(self, ...) end
                 local real = self.DataRegistry
                 self.DataRegistry = {
                     Get = function(_, key)
@@ -725,45 +735,308 @@ function setupInfiniteTools()
         end)
     end
 
-    local function turnOff()
-        IT.On = false
-        IT.Token = IT.Token + 1
-        IT.Installed = false
-        for _, undo in ipairs(IT.Wraps) do pcall(undo) end
-        IT.Wraps = {}
-        clearLocal()
-    end
-    IT.Off = turnOff
-
-    local function turnOn()
-        if not loadModules() then return false end
-        IT.On = true
-        IT.Token = IT.Token + 1
-        local token = IT.Token
-        install()
-        task.spawn(function()
-            local map = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Parts")
-            while IT.On and IT.Token == token do
-                -- mapa nuevo: los objetos locales del anterior se van
-                local now = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Parts")
-                if now ~= map then map = now; clearLocal() end
-                local ok, ch = pcall(M.Chars.GetLocalCharacter, M.Chars)
-                if ok and ch then
-                    pcall(refill, ch)
-                    pcall(stepLocal, ch)
+    -- arranca o apaga lo compartido (objetos locales) según lo que esté prendido: Tools infinitos y/o un objeto visual
+    local function refresh()
+        local active = IT.On or IT.VisualId ~= nil
+        if active and not IT.Running then
+            IT.Running = true
+            IT.Token = IT.Token + 1
+            local token = IT.Token
+            install()
+            task.spawn(function()
+                local map = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Parts")
+                while IT.Running and IT.Token == token do
+                    -- mapa nuevo: los objetos locales del anterior se van
+                    local now = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Parts")
+                    if now ~= map then map = now; clearLocal() end
+                    local ok, ch = pcall(M.Chars.GetLocalCharacter, M.Chars)
+                    if ok and ch then
+                        if IT.On then pcall(refill, ch) end
+                        pcall(stepLocal, ch)
+                    end
+                    task.wait(0.15)
                 end
-                task.wait(0.15)
+            end)
+        elseif not active and IT.Running then
+            IT.Running = false
+            IT.Token = IT.Token + 1
+            IT.Installed = false
+            for _, undo in ipairs(IT.Wraps) do pcall(undo) end
+            IT.Wraps = {}
+            clearLocal()
+        end
+    end
+
+    -- ===== TOOLS VISUALES: tools que no tenés, solo en tu pantalla =====
+    -- El tool se agrega a tu ToolProfile local. El servidor no se entera: Tasks.Activate se repite sin su ToolAction:FireServer,
+    -- y al equiparlo se le informa el índice 1 (manos vacías).
+    local V = { On = false, Name = "Breacher", Item = "SpeedPad", Token = 0 }
+    IT.V = V
+    local LOCAL_TERMS = { EquippedName = true, Grappling = true, Scoped = true, ToolAnimationRootStraight = true }
+
+    local function syncHud(profile)
+        pcall(function() M.GameUI:GetHud().SetTools(profile.Tools) end)
+        pcall(function() M.GameUI:SetType("MobileButtons", "OwnedItems", profile.Tools) end)
+    end
+    local function holding()
+        return V.Tool ~= nil and V.Profile:GetCurrentTool() == V.Tool
+    end
+    -- mismo recorrido que Tool.Tasks.Activate en el cliente, sin avisar al servidor
+    local function activate(tasks, method)
+        local ref = tasks:GetMethodReferenceFromMethodTable(method)
+        local resource = tasks:GetResourceFromMethodTable(method)
+        if ref then ref.LastActivated = tick() end
+        if method.ResourceIncrement then resource:Increment(method.ResourceIncrement) end
+        local kind, phrase = tasks:ActivationTypeFromMethodTable(method)
+        local cooldown = nil
+        if phrase ~= "Update" then
+            local info = tasks:GetCooldownInfoFromMethod(method)
+            tasks.Parent:AddCooldown(info)
+            cooldown = info.Cooldown
+        end
+        local aim, view, body
+        if ref then aim, view, body = ref:ActivateClient(kind, method) end
+        local info = method.Info
+        if info and info.Projectile and not info.Radius then
+            -- el gancho: el proyectil normalmente lo devuelve el servidor
+            local look, start = aim, nil
+            if typeof(aim) == "table" then look, start = aim[1], aim[2] end
+            local char = tasks.Character
+            if typeof(look) == "Vector3" and look.Magnitude > 0.001 then
+                task.spawn(function()
+                    pcall(M.Impulse.Impulse, M.Impulse, "Projectile", {
+                        Projectile = info.Projectile, Speed = info.Speed, Gravity = info.Gravity, Lifetime = info.Lifetime,
+                        Start = start or char.HumanoidRootPart.HeadPos.WorldPosition, Look = look.Unit, Creator = char,
+                    })
+                end)
+            end
+        end
+        if method.VisualName then
+            local profile = tasks.Parent.Parent
+            profile.ViewmodelVisuals:Task(method.VisualName, view)
+            profile.CharacterVisuals:Task(method.VisualName, body)
+        end
+        return cooldown
+    end
+    local function detach()
+        local profile, tool = V.Profile, V.Tool
+        V.Tool, V.Profile = nil, nil
+        if not tool then return end
+        pcall(function() profile.RegistryTermUpdated = nil end)
+        pcall(function()
+            local index = table.find(profile.Tools, tool)
+            if index and profile.Equipped == index then profile:Equip(1) end
+        end)
+        pcall(function() profile.DataRegistry.Set = nil end)
+        pcall(function()
+            local index = table.find(profile.Tools, tool)
+            if index then table.remove(profile.Tools, index) end
+        end)
+        if tool.Module.Name == "Breacher" then pcall(function() workspace.Effects.Portals:ClearAllChildren() end) end
+        syncHud(profile)
+    end
+    local function attach(ch)
+        local profile, reg = ch.ToolProfile, ch.DataRegistry
+        local module = ReplicatedStorage.Tools:FindFirstChild(V.Name)
+        if not module or #profile.Tools < 2 then return end
+        for _, tool in pairs(profile.Tools) do
+            if tool.Module == module then return end -- ese ya lo tenés de verdad
+        end
+        profile:AddTool(module)
+        local tool = profile.Tools[#profile.Tools]
+        if not tool or tool.Module ~= module then return end
+        V.Tool, V.Profile, V.Char = tool, profile, ch
+        tool.Tasks.Activate = activate
+        reg.Set = function(self, key, value)
+            local class = getmetatable(self).__index
+            if V.Tool == tool then
+                if key == "Equipped" and profile.Tools[value] == tool then
+                    if self.LastSent.Equipped ~= 1 then
+                        self.ToSend.Equipped = 1
+                        self.DataEmpty = false
+                    else
+                        self.ToSend.Equipped = nil
+                    end
+                    return self:SetTerm(key, value)
+                elseif LOCAL_TERMS[key] and holding() then
+                    return self:SetTerm(key, value)
+                end
+            end
+            return class.Set(self, key, value)
+        end
+        -- cuando el servidor cambia tus tools, el visual queda al final de la lista en vez de borrarse
+        profile.RegistryTermUpdated = function(self, term)
+            local class = getmetatable(self).__index
+            if term ~= "Tools" or V.Tool ~= tool then return class.RegistryTermUpdated(self, term) end
+            local held = self:GetCurrentTool() == tool
+            local index = table.find(self.Tools, tool)
+            if index then table.remove(self.Tools, index) end
+            pcall(class.RegistryTermUpdated, self, term)
+            table.insert(self.Tools, tool)
+            if held then
+                self.Equipped = #self.Tools
+                reg:SetTerm("Equipped", #self.Tools)
+            end
+            syncHud(self)
+        end
+        syncHud(profile)
+    end
+    -- portales del Breacher visual: mismo teletransporte del juego, sin mandar PortalTeleport
+    local function portalHitbox(view, color, portal)
+        local old = portal:FindFirstChild("Hitbox")
+        if not old then return end
+        local hitbox = old:Clone()
+        old:Destroy()
+        hitbox.Parent = portal
+        hitbox.Touched:Connect(function(part)
+            local ch = M.Chars:GetLocalCharacter()
+            local char = LocalPlayer.Character
+            if not ch or not char or part.Parent ~= char or part.Name ~= "HumanoidRootPart" then return end
+            for _, p in ipairs(workspace.Effects.Portals:GetChildren()) do
+                if p:GetAttribute("Touching") == true or os.clock() - (p:GetAttribute("YYLast") or 0) <= 0.3 then return end
+            end
+            if part.Size.Y <= 3 and math.abs(part.AssemblyLinearVelocity.Y) <= 1 then return end
+            local reg = ch.DataRegistry
+            if (reg:Get("Seated") or 0) ~= 0 or (reg:Get("Climbing") or 0) ~= 0 then return end
+            local exit = workspace.Effects.Portals:FindFirstChild("Portal" .. (color == "Yellow" and "Blue" or "Yellow"))
+            if not exit then return end
+            exit:SetAttribute("Touching", true)
+            exit:SetAttribute("YYLast", os.clock())
+            char:SetAttribute("TeleportedAt", os.clock())
+            char.PrimaryPart.CFrame = exit.CFrame
+            local look = exit.CFrame.LookVector
+            if math.abs(look.Y) <= 0.7 then
+                local position = reg:Get("LookCFrame").Position
+                M.Camera:SetCFrame(CFrame.new(position) * exit.CFrame.Rotation)
+                reg:Set("ShiftMoveDirection", look)
+            else
+                reg:Set("ShiftY", look)
+            end
+            view:TeleportVisual(color)
+        end)
+        hitbox.TouchEnded:Connect(function(part)
+            if part.Parent == LocalPlayer.Character and part.Name == "HumanoidRootPart" then
+                portal:SetAttribute("Touching", nil)
+            end
+        end)
+    end
+    local function hookPortals()
+        if V.PortalUndo then return end
+        local original = M.PortalView.AddPortal
+        local mine = function(self, color, data)
+            local fake = holding()
+            original(self, color, data)
+            if fake then
+                local portal = workspace.Effects.Portals:FindFirstChild("Portal" .. color)
+                if portal then portalHitbox(self, color, portal) end
+            end
+        end
+        M.PortalView.AddPortal = mine
+        V.PortalUndo = function()
+            if M.PortalView.AddPortal == mine then M.PortalView.AddPortal = original end
+            V.PortalUndo = nil
+        end
+    end
+    -- el objeto visual se puede colocar aunque tengas 0
+    local function hookCount()
+        if V.CountUndo or type(setreadonly) ~= "function" then return end
+        local inv = M.Inventory
+        local original = inv.ConsumableCount
+        local mine = function(id)
+            local n = original(id)
+            if id == IT.VisualId and (n or 0) <= 0 then return 99 end
+            return n
+        end
+        local function put(fn)
+            local frozen = table.isfrozen(inv)
+            if frozen then setreadonly(inv, false) end
+            inv.ConsumableCount = fn
+            if frozen then setreadonly(inv, true) end
+        end
+        put(mine)
+        V.CountUndo = function()
+            if inv.ConsumableCount == mine then put(original) end
+            V.CountUndo = nil
+        end
+    end
+
+    local function visualOff()
+        V.On = false
+        V.Token = V.Token + 1
+        detach()
+        if V.PortalUndo then pcall(V.PortalUndo) end
+        if V.CountUndo then pcall(V.CountUndo) end
+        IT.VisualId = nil
+        refresh()
+    end
+    local function visualOn()
+        if not loadModules() then return false end
+        V.On = true
+        V.Token = V.Token + 1
+        local token = V.Token
+        hookPortals()
+        task.spawn(function()
+            while V.On and V.Token == token do
+                local ok, ch = pcall(M.Chars.GetLocalCharacter, M.Chars)
+                ch = ok and ch or nil
+                if V.Tool and (ch ~= V.Char or V.Tool.Module.Name ~= V.Name) then detach() end
+                if ch and not V.Tool then pcall(attach, ch) end
+                if V.Tool and refillTool(V.Tool) and holding() then pcall(V.Profile.UpdateResources, V.Profile) end
+                task.wait(0.2)
             end
         end)
         return true
+    end
+    local function placeVisual()
+        if not V.On then
+            pcall(notifyLoadStatus, "Primero prendé Tools visuales", 4, "Turn on Visual Tools first")
+            return
+        end
+        local module = ReplicatedStorage.Items.BaseItems.Loadout.Deployables:FindFirstChild(V.Item)
+        local ch = M.Chars:GetLocalCharacter()
+        if not module or not ch then return end
+        IT.VisualId = module:GetAttribute("ID")
+        pcall(M.Content.Clone, module, "Client") -- si el modelo no llegó todavía, esto lo pide
+        hookCount()
+        refresh()
+        ch.ToolProfile:AttemptEquip("Hammer", IT.VisualId)
+    end
+
+    IT.Off = function()
+        IT.On = false
+        visualOff()
     end
 
     YYPlace(TabExtra, 4.25)
     local toggle
     toggle = TabExtra:CreateFloatingToggle("Tools infinitos", "Infinite Tools", false, function(enabled)
-        if not enabled then turnOff() return end
-        if not turnOn() and toggle then toggle.SetValue(false) end
+        if enabled and not loadModules() then
+            if toggle then toggle.SetValue(false) end
+            return
+        end
+        IT.On = enabled == true
+        refresh()
     end)
+
+    YYPlace(TabExtra, 4.26)
+    local visualToggle
+    visualToggle = TabExtra:CreateFloatingToggle("Tools visuales", "Visual Tools", false, function(enabled)
+        if not enabled then visualOff() return end
+        if not visualOn() and visualToggle then visualToggle.SetValue(false) end
+    end)
+    TabExtra:CreateDropdown("Tool visual", "Visual tool", {
+        "Breacher", "GrappleHook", "GrappleShot", "ImpulseLauncher", "ConcussionLauncher", "RPG", "StunBaton", "AK-47", "Shotgun",
+        "Revolver", "Sniper", "SilencedSMG", "SilencedPistol", "M1Garand", "Makarov", "Knife", "Machete", "EnergySword",
+    }, "Breacher", function(value)
+        if type(value) == "string" then V.Name = value end
+    end)
+    TabExtra:CreateDropdown("Objeto visual", "Visual item", {
+        "SpeedPad", "JumpPad", "Teleporter", "Barrier", "Beacon", "Floodlight", "Landmine", "LightbeamTurret", "Sensor",
+    }, "SpeedPad", function(value)
+        if type(value) == "string" then V.Item = value end
+    end)
+    TabExtra:CreateFloatingButton("Colocar objeto visual", "Place visual item", placeVisual)
+    TabExtra:CreateDivider()
 end
 pcall(setupInfiniteTools)
 
