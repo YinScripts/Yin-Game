@@ -330,6 +330,7 @@
         end)
         loops[#loops + 1] = LocalPlayer.CharacterAdded:Connect(function()
             IA.Target, IA.Path, IA.Heading, IA.SteerDir, IA.Movement = nil, nil, nil, nil, nil
+            IA.Ladder, IA.TargetKind = nil, nil
         end)
         return true
     end

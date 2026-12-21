@@ -280,6 +280,8 @@
             IA.Detail = IA.Nearest and string.format("%s · %d m", IA.Nearest.name, math.floor(IA.NearestDist)) or ""
         else
             -- v48: yendo a una escalera o trepando: no se cambia de objetivo hasta terminar
+            -- v68: si dejó de ir a la escalera (cayó, huyó o reapareció), se olvida; si no, quedaba parada para siempre
+            if IA.Ladder and IA.TargetKind ~= "ladder" and not climbingLadder() then IA.Ladder = nil end
             local done = IA.Ladder ~= nil
             if done then IA.Detail = scriptText("Escalera", "Ladder") end
             -- 2) revivir
