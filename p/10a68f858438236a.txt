@@ -71,7 +71,7 @@
     --   * nunca cambia la velocidad, solo la direccion; giro maximo 240 grados/s con joystick y 90 grados/s con la
     --     camara (asi un giro rapido de camara para mirar atras casi no te desvia: queda "medio bloqueado" adelante)
     local bhopCameraSteering = false -- apagado por defecto: el Bunny Hop queda igual que el del 9/12
-    local BHOP_TURN_RATE = math.rad(240)
+    local BHOP_TURN_RATE = math.rad(360) -- Darks (20/12): "if it panned faster... legendary" (antes 240); slider abajo
     local BHOP_CAM_RATE = math.rad(90)
     local BHOP_CAM_CONE = math.rad(80)
     local bhopSteerT = nil
@@ -109,8 +109,10 @@
             local md, lc = reg:Get("MoveDirection"), reg:Get("LookCFrame")
             if typeof(md) == "Vector3" and typeof(lc) == "CFrame" then input = lc:VectorToWorldSpace(md) end
         end
+        local byJoy = false
         if typeof(input) == "Vector3" and Vector3.new(input.X, 0, input.Z).Magnitude > 0.1 then
             target = Vector3.new(input.X, 0, input.Z).Unit
+            byJoy = true
         else
             local camera = workspace.CurrentCamera
             if not camera then return end
@@ -130,7 +132,7 @@
         local direction = cur * math.cos(step) + perp * math.sin(step)
         local adjusted = direction.Unit * flat.Magnitude
         reg:Set("Velocity", Vector3.new(adjusted.X, velocity.Y, adjusted.Z))
-        if bhopCamFollow and rate == BHOP_TURN_RATE then
+        if bhopCamFollow and byJoy then
             local dyaw = math.atan2(-direction.X, -direction.Z) - math.atan2(-cur.X, -cur.Z)
             if dyaw > math.pi then dyaw = dyaw - 2 * math.pi elseif dyaw < -math.pi then dyaw = dyaw + 2 * math.pi end
             pcall(bhopRotateCamera, dyaw)
@@ -391,6 +393,15 @@
     TabMove:CreateToggle(
         "Cámara sigue el joystick", "Camera follows joystick", true,
         function(enabled) bhopCamFollow = enabled == true end
+    )
+
+    TabMove:CreateSlider(
+        "Steer Turn Speed",
+        90, 720, 360,
+        function(value)
+            value = tonumber(value)
+            if value then BHOP_TURN_RATE = math.rad(value) end
+        end
     )
 
     -- dara: toggle "Bhop Hold Jump" (ToggleBhopHold)
