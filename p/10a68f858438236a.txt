@@ -74,9 +74,17 @@
     -- Darks (20/12): separar: "Dirigir con joystick" (joystick + cámara que sigue) y "Dirigir con cámara" (la cámara
     -- gira el rumbo, lo de bryannxz7). Cada uno es su propio toggle; la velocidad (Bhop Accel) no se toca.
     local bhopJoySteering = false
-    -- Darks (20/12): "an option that would allow you to gain speed" (en el aire y en el piso). Friccion negativa del
-    -- Movement de Evade mientras te moves (la misma tecnica que Bhop Accel y el slide infinito), con tope de velocidad.
-    local speedGain = { On = false, Power = 0.6, Max = 120 }
+    -- Darks (20/12): "an option that would allow you to gain speed" (en el aire y en el piso).
+    -- Probado en vivo: en el piso la friccion negativa NO sube la velocidad (Run la limita a la velocidad base); lo que
+    -- si funciona es subir BaseSpeed con ModifyMovement {"Speed", x} (1500 = normal, 2250 -> 50 de velocidad). Mientras
+    -- te moves el multiplicador sube Power por segundo hasta Max; al soltar el joystick vuelve a x1. En el aire ademas
+    -- friccion negativa (como Bhop Accel).
+    local speedGain = { On = false, Power = 0.2, Max = 2, Mult = 1, Sent = 1, T = nil }
+    local function speedGainBase()
+        local c = YYCOL
+        if type(c) == "table" and c.Speed and tonumber(c.SpeedValue) then return tonumber(c.SpeedValue) end
+        return 1500
+    end
     local BHOP_TURN_RATE = math.rad(360) -- Darks (20/12): "if it panned faster... legendary" (antes 240); slider abajo
     local BHOP_CAM_RATE = math.rad(90)
     local BHOP_CAM_CONE = math.rad(80)
@@ -208,12 +216,24 @@
             end
         end
 
-        -- ganar velocidad (aire y piso): solo si nada mas puso friccion, te estas moviendo y no llegaste al tope
-        if desiredFriction == nil and speedGain.On then
+        -- ganar velocidad (aire y piso)
+        if speedGain.On then
             local md = nil
             pcall(function() md = self.DataRegistry:Get("MoveDirection") end)
             local moving = typeof(md) == "Vector3" and md.Magnitude > 0.1
-            if moving and getCurrentSpeed(self.Character) < speedGain.Max then
+            local now = os.clock()
+            local gdt = math.clamp(now - (speedGain.T or now), 0, 0.1)
+            speedGain.T = now
+            if moving then
+                speedGain.Mult = math.min(speedGain.Max, speedGain.Mult + speedGain.Power * gdt)
+            else
+                speedGain.Mult = 1
+            end
+            if math.abs(speedGain.Mult - speedGain.Sent) >= 0.03 or (speedGain.Mult == 1 and speedGain.Sent ~= 1) then
+                speedGain.Sent = speedGain.Mult
+                movementValueSet("Speed", math.floor(speedGainBase() * speedGain.Mult + 0.5))
+            end
+            if desiredFriction == nil and moving and not grounded and speedGain.Mult < speedGain.Max then
                 desiredFriction = -speedGain.Power
             end
         end
@@ -478,19 +498,25 @@
 
     TabMove:CreateToggle(
         "Ganar velocidad (aire y piso)", "Gain speed (air and ground)", false,
-        function(enabled) speedGain.On = enabled == true end
+        function(enabled)
+            speedGain.On = enabled == true
+            if not speedGain.On and speedGain.Sent ~= 1 then
+                speedGain.Mult, speedGain.Sent = 1, 1
+                movementValueSet("Speed", speedGainBase())
+            end
+        end
     )
     TabMove:CreateSlider(
         "Gain Power",
-        0.1, 3, speedGain.Power,
+        0.05, 1, speedGain.Power,
         function(value)
             local n = tonumber(value)
             if n then speedGain.Power = n end
         end
     )
     TabMove:CreateSlider(
-        "Gain Max Speed",
-        30, 250, speedGain.Max,
+        "Gain Max (x)",
+        1.2, 4, speedGain.Max,
         function(value)
             local n = tonumber(value)
             if n then speedGain.Max = n end
