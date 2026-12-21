@@ -70,6 +70,7 @@
     -- Darks (20/12): separar: "Dirigir con joystick" (joystick + cámara que sigue) y "Dirigir con cámara" (la cámara
     -- gira el rumbo, lo de bryannxz7). Cada uno es su propio toggle; la velocidad (Bhop Accel) no se toca.
     local bhopJoySteering = false
+    local bhopJoyDirect = false -- 21/12 (bryannxz7): joystick directo como antes (va al toque hacia donde apuntes, tambien atras)
     -- bryannxz7 (21/12): "como bloqueada la camara, que siga donde la camara" y "con trimp el joystick te lleva donde no
     -- quieres" -> Camara bloqueada: en el bhop el rumbo va SIEMPRE hacia donde mira la camara (sin el limite de 80 grados),
     -- con la velocidad de giro del slider, y el joystick ya no dirige. Tiene prioridad sobre los otros dos modos.
@@ -130,7 +131,7 @@
         bhopCamSvc.CameraCFrame = CFrame.new(cf.Position) * CFrame.Angles(0, dyaw, 0) * (cf - cf.Position)
     end
     local function steerBhopWithCamera(self)
-        if not (bhopCameraSteering or bhopJoySteering or bhopCamLock) or not self or not self.DataRegistry then return end
+        if not (bhopCameraSteering or bhopJoySteering or bhopCamLock or bhopJoyDirect) or not self or not self.DataRegistry then return end
         local reg = self.DataRegistry
         local velocity = reg:Get("Velocity")
         if typeof(velocity) ~= "Vector3" then return end
@@ -151,7 +152,11 @@
         end
         local byJoy = false
         local joyActive = typeof(input) == "Vector3" and Vector3.new(input.X, 0, input.Z).Magnitude > 0.1
-        if bhopCamLock then
+        if joyActive and bhopJoyDirect then
+            -- como el 20/12 (74497b6): sin giro gradual ni camara que sigue, la direccion cambia al toque
+            target = Vector3.new(input.X, 0, input.Z).Unit
+            rate = math.huge
+        elseif bhopCamLock then
             local camera = workspace.CurrentCamera
             if not camera then return end
             local look = camera.CFrame.LookVector
@@ -446,6 +451,11 @@
     TabMove:CreateToggle(
         "Cámara bloqueada", "Camera lock", false,
         function(enabled) bhopCamLock = enabled == true end
+    )
+
+    TabMove:CreateToggle(
+        "Joystick directo (como antes)", "Direct joystick (classic)", false,
+        function(enabled) bhopJoyDirect = enabled == true end
     )
 
     TabMove:CreateToggle(
