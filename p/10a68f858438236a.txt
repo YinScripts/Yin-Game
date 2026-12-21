@@ -418,7 +418,7 @@
         {
             imageId = "rbxassetid://77466337396355",
             name = "Darks",
-            description = "Thanks to one of the creators of dara hub for contributing with us!"
+            description = "Thanks for contributing with us!"
         }
     )
 
