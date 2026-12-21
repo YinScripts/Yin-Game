@@ -1,13 +1,9 @@
     local slideFrictionOn = false
     local lastLocalMovement = nil
     local crouchPauseUntil = 0
-    -- v99: al ejecutar el script otra vez, se quita el gancho de Movement de la ejecución anterior (si había uno)
-    pcall(function()
-        local G = getgenv()
-        if G.YY_MovementOrig then
-            require(ReplicatedStorage.Objects.Game.Character.Client.Movement).Update = G.YY_MovementOrig
-        end
-    end)
+    -- 20/12: ya no se restaura el Update original al re-ejecutar (borraba el gancho de Fake Trimp y otros). Ahora
+    -- cada ejecución tiene su ficha (YY_MoveToken, se crea en la sección Fake Trimp) y el gancho viejo pasa de largo.
+    local moveToken = getgenv().YY_MoveToken
 
     -- JumpHeldDown alone misses simulated bunny hop and some mobile jump inputs.
     local function slideJumpRequested(self)
@@ -371,10 +367,9 @@
 
         -- v99: se guarda el Update ORIGINAL del juego; si otra ejecución ya lo había enganchado, se engancha sobre el
         -- original (así el gancho viejo, con su Bunny Hop prendido, deja de correr)
-        local G = getgenv()
-        movementOldUpdate = G.YY_MovementOrig or Movement.Update
-        G.YY_MovementOrig = movementOldUpdate
+        movementOldUpdate = Movement.Update
         Movement.Update = function(self, ...)
+            if getgenv().YY_MoveToken ~= moveToken then return movementOldUpdate(self, ...) end -- ejecución vieja
             pcall(movementPreStep, self) -- v53: antes del juego (ver arreglo de arriba)
             movementOldUpdate(self, ...)
             pcall(movementStep, self)
