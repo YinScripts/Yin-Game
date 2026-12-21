@@ -625,8 +625,7 @@ function setupInfiniteTools()
     end
     local function stepLocal(ch)
         local root = ch.Model and ch.Model.PrimaryPart
-        local humanoid = ch.Model and ch.Model:FindFirstChildOfClass("Humanoid")
-        local alive = root and humanoid and humanoid.Health > 0
+        local alive = root and not ch.DataRegistry:Get("Downed") -- Evade puede dejar Humanoid.Health en 0 estando vivo
         for tag, rec in pairs(table.clone(IT.Local)) do
             if not rec.Container.Parent then
                 IT.Local[tag] = nil
