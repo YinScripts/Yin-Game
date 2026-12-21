@@ -221,8 +221,7 @@
     local lastMode = nil
     local function think()
         local _, root, hum = myParts()
-        -- v68: Evade puede dejar Humanoid.Health en 0 estando vivo (quedaba parada "Esperando personaje"): manda "Downed"
-        if not root or not hum or (IA.Movement == nil and hum.Health <= 0) then IA.Mode, IA.MoveWorld = "wait", nil return end
+        if not root or not hum or hum.Health <= 0 then IA.Mode, IA.MoveWorld = "wait", nil return end
         refreshFilter()
         if truthy(registry("Downed")) then IA.Mode, IA.MoveWorld, IA.Detail = "down", nil, "" return end
         local threats, downed, mates = scan(root)
