@@ -75,6 +75,20 @@
     local BHOP_CAM_RATE = math.rad(90)
     local BHOP_CAM_CONE = math.rad(80)
     local bhopSteerT = nil
+    -- Darks (20/12): "the camera doesn't rotate with the motion button" -> cuando el joystick gira el rumbo, la camara
+    -- gira lo mismo (verificado en vivo: la camara de Evade sale de CameraService.CameraCFrame, rotarlo persiste)
+    local bhopCamFollow = true
+    local bhopCamSvc = nil
+    local function bhopRotateCamera(dyaw)
+        if not bhopCamSvc then
+            local ok, svc = pcall(function() return require(game:GetService("ReplicatedStorage").Services.Client.CameraService) end)
+            if not ok or type(svc) ~= "table" then return end
+            bhopCamSvc = svc
+        end
+        local cf = bhopCamSvc.CameraCFrame
+        if typeof(cf) ~= "CFrame" then return end
+        bhopCamSvc.CameraCFrame = CFrame.new(cf.Position) * CFrame.Angles(0, dyaw, 0) * (cf - cf.Position)
+    end
     local function steerBhopWithCamera(self)
         if not bhopCameraSteering or not self or not self.DataRegistry then return end
         local reg = self.DataRegistry
@@ -116,6 +130,11 @@
         local direction = cur * math.cos(step) + perp * math.sin(step)
         local adjusted = direction.Unit * flat.Magnitude
         reg:Set("Velocity", Vector3.new(adjusted.X, velocity.Y, adjusted.Z))
+        if bhopCamFollow and rate == BHOP_TURN_RATE then
+            local dyaw = math.atan2(-direction.X, -direction.Z) - math.atan2(-cur.X, -cur.Z)
+            if dyaw > math.pi then dyaw = dyaw - 2 * math.pi elseif dyaw < -math.pi then dyaw = dyaw + 2 * math.pi end
+            pcall(bhopRotateCamera, dyaw)
+        end
         local manager = self.Constraints
         local mover = manager and manager.Constraints and manager.Constraints.BaseMover
         if mover and mover:IsA("LinearVelocity") and mover.Enabled then
@@ -367,6 +386,11 @@
     TabMove:CreateToggle(
         "Dirigir con cámara", "Steer with camera", false,
         function(enabled) bhopCameraSteering = enabled == true end
+    )
+
+    TabMove:CreateToggle(
+        "Cámara sigue el joystick", "Camera follows joystick", true,
+        function(enabled) bhopCamFollow = enabled == true end
     )
 
     -- dara: toggle "Bhop Hold Jump" (ToggleBhopHold)
