@@ -442,6 +442,331 @@ function setupPadsAndVote()
 end
 pcall(setupPadsAndVote)
 
+-- ===== TOOLS INFINITOS (gancho, Breacher, lanzadores y objetos para colocar) =====
+-- Gancho y Breacher: la carga se descuenta solo en el cliente (Projectile.Destroy / Portal.AddPortal), así que rellenarla
+-- alcanza. Lanzadores: el servidor lleva su propia cuenta; al agotarse, los tiros de más se ven y empujan solo para vos.
+-- Objetos para colocar (Jump Pad, Speed Pad, Teleporter, Barrier...): se arman SOLO en tu pantalla con el DeployableService
+-- del juego y no se gastan: Build.ActivateClient devuelve {} (lo mismo que devuelve el juego cuando no hay nada para colocar).
+-- El efecto de los pads y el teletransporte (que normalmente hace el servidor) se repite acá con los mismos valores.
+function setupInfiniteTools()
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    if type(env.YY_InfTools) == "table" and type(env.YY_InfTools.Off) == "function" then
+        pcall(env.YY_InfTools.Off)
+    end
+    local IT = { On = false, Token = 0, Seq = 0, Max = 30, Local = {}, Wraps = {} }
+    env.YY_InfTools = IT
+    local M = nil
+
+    local function loadModules()
+        if M then return true end
+        local ok, mods = pcall(function()
+            local RS = ReplicatedStorage
+            return {
+                Chars = require(RS.Services.Asset.CharacterService),
+                Deploy = require(RS.Services.Items.DeployableService),
+                Shared = require(RS.Services.UI.SharedUIService),
+                Popup = require(RS.Services.UI.PopupService.Types.Teleporter),
+                Build = require(RS.Objects.Game.Tool.Tasks.Types.Build),
+                Registry = require(RS.Items.Registry),
+                Content = require(RS.Items.Content),
+            }
+        end)
+        if ok then M = mods else warn("[Yin Tools] " .. tostring(mods)) end
+        return ok
+    end
+    local function wrap(owner, key, make)
+        local original = owner[key]
+        local mine = make(original)
+        owner[key] = mine
+        IT.Wraps[#IT.Wraps + 1] = function()
+            if owner[key] == mine then owner[key] = original end
+        end
+    end
+    local function isMine(tag) return tag ~= nil and IT.Local[tag] ~= nil end
+
+    -- ===== carga infinita =====
+    local function refill(ch)
+        local profile = ch.ToolProfile
+        local changed = false
+        for _, tool in pairs(profile and profile.Tools or {}) do
+            for _, entry in pairs(tool.Tasks and tool.Tasks.Tasks or {}) do
+                local clip = entry.Resource and entry.Resource.Resource
+                local info = clip and clip.ResourceInfo
+                if info and info.Type == "Clip" then
+                    if (info.Reserve or 0) > 0 then
+                        if clip.Reserve < clip.MaxReserve then clip.Reserve = clip.MaxReserve; changed = true end
+                    elseif clip.Ammo < clip.Cap then
+                        clip.Ammo = clip.Cap
+                        changed = true
+                    end
+                end
+            end
+        end
+        if changed then pcall(profile.UpdateResources, profile) end
+    end
+
+    -- ===== objetos locales =====
+    local function removeLocal(tag)
+        local rec = IT.Local[tag]
+        IT.Local[tag] = nil
+        if rec and rec.Box then pcall(function() rec.Container:Destroy() end) end
+    end
+    local function clearLocal()
+        for tag in pairs(table.clone(IT.Local)) do removeLocal(tag) end
+    end
+    local function skinFor(ch, module)
+        for _, id in ipairs(ch.DataRegistry:Get("ToolSkins") or {}) do
+            local entry = M.Registry.TryGetById(id)
+            local original = entry and entry.Module:FindFirstChild("Original")
+            if original and original:IsA("ObjectValue") and original.Value == module then return id end
+        end
+        return nil
+    end
+    local function upgradesFor(ch, id)
+        for _, up in pairs(ch.DataRegistry:Get("Upgrades") or {}) do
+            if up[1] == id then return up[2] or {} end
+        end
+        return {}
+    end
+    -- mismas mejoras que aplica el juego (Set, Add y después los multiplicadores)
+    local function applyUpgrades(settings, config, list)
+        local mult = {}
+        for index, up in pairs(config.Upgrades or {}) do
+            local mod = table.find(list, index) and up.DeployableModifiers
+            if mod then
+                for k, v in pairs(mod.Set or {}) do settings[k] = v end
+                for k, v in pairs(mod.Add or {}) do settings[k] = (settings[k] or 0) + v end
+                for k, v in pairs(mod.Multipliers or mod.Multiply or {}) do mult[k] = (mult[k] or 1) + (v - 1) end
+            end
+        end
+        for k, v in pairs(mult) do settings[k] = (settings[k] or 0) * v end
+        return settings
+    end
+    local function place(id, cf)
+        local ch = M.Chars:GetLocalCharacter()
+        local folder = workspace.Effects.Deployables
+        local entry = M.Registry.TryGetById(id)
+        local visual = entry and M.Content.Peek(entry.Module, "Client")
+        if not ch or not visual or not visual.PrimaryPart then return end
+        IT.Seq = IT.Seq + 1
+        local tag = -(700000 + IT.Seq)
+        local size = visual.PrimaryPart.Size
+        local container = Instance.new("Model")
+        container.Name = entry.Module.Name
+        local box = Instance.new("Part")
+        box.Name = "BoundingBox"
+        box.Size = size
+        box.Transparency = 1
+        box.Anchored = true
+        box.CanCollide = false
+        box.CanTouch = false
+        box.CanQuery = false
+        box.CFrame = cf * CFrame.new(0, size.Y / 2, 0)
+        box.Parent = container
+        container.PrimaryPart = box
+        container:SetAttribute("Tag", tag)
+        container:SetAttribute("Team", ch.Model:GetAttribute("Team"))
+        container:SetAttribute("Owner", LocalPlayer.Name)
+        local ups = upgradesFor(ch, id)
+        local rec = { Container = container, Box = box, Kind = entry.Module.Name, Seq = IT.Seq, Last = 0 }
+        if rec.Kind == "SpeedPad" then
+            -- valores de SpeedPad.Modules.Server (el módulo del cliente no los trae)
+            rec.Settings = applyUpgrades({ Length = 2, Boost = 1.3, Stack = 0 }, require(entry.Module), ups)
+        end
+        IT.Local[tag] = rec
+        container.Parent = folder
+        local ok, err = pcall(M.Deploy.Build, M.Deploy, container, id, skinFor(ch, entry.Module), ups, LocalPlayer.Name)
+        if not ok then
+            warn("[Yin Tools] " .. tostring(err))
+            removeLocal(tag)
+            return
+        end
+        -- tope para no llenar el mapa: se va el más viejo
+        local count, oldest = 0, nil
+        for t, r in pairs(IT.Local) do
+            count = count + 1
+            if not oldest or r.Seq < IT.Local[oldest].Seq then oldest = t end
+        end
+        if count > IT.Max then removeLocal(oldest) end
+    end
+
+    local function speedPad(ch, rec)
+        local s = rec.Settings
+        IT.Pads = IT.Pads or {}
+        local slot = nil
+        if not IT.Pads.SpeedPad then
+            slot = "SpeedPad"
+        else
+            for i = 0, s.Stack - 1 do
+                if not IT.Pads["SpeedPad" .. i] then slot = "SpeedPad" .. i end
+            end
+        end
+        if not slot then return false end
+        local active = 0
+        for _ in pairs(IT.Pads) do active = active + 1 end
+        local boost = active > 0 and s.Boost ^ (0.5 / active) or s.Boost
+        IT.Pads[slot] = true
+        task.spawn(function()
+            pcall(M.Chars.RunTask, M.Chars, ch, "Movement", { SpeedChange = { Type = slot, Value = boost, Length = s.Length } })
+            IT.Pads[slot] = nil
+        end)
+        pcall(M.Shared.SetType, M.Shared, "Vignette", Color3.fromRGB(125, 155, 255), s.Length, true)
+        return true
+    end
+    local function stepLocal(ch)
+        local root = ch.Model and ch.Model.PrimaryPart
+        local humanoid = ch.Model and ch.Model:FindFirstChildOfClass("Humanoid")
+        local alive = root and humanoid and humanoid.Health > 0
+        for tag, rec in pairs(table.clone(IT.Local)) do
+            if not rec.Container.Parent then
+                IT.Local[tag] = nil
+            else
+                rec.Object = rec.Object or M.Deploy:GetDeployableFromTag(tag)
+                local obj = rec.Object
+                if obj and obj.Building == false then
+                    if not rec.Built then
+                        rec.Built = true
+                        rec.Container:SetAttribute("Active", true)
+                        rec.Container:SetAttribute("Built", true)
+                    end
+                    if alive and (rec.Kind == "JumpPad" or rec.Kind == "SpeedPad") then
+                        -- el servidor busca tu HumanoidRootPart a 5 studs del centro (+2 de alto)
+                        local p = root.CFrame:PointToObjectSpace(rec.Box.Position + Vector3.new(0, 2, 0))
+                        local h = root.Size / 2
+                        local near = Vector3.new(math.clamp(p.X, -h.X, h.X), math.clamp(p.Y, -h.Y, h.Y), math.clamp(p.Z, -h.Z, h.Z))
+                        local wait = rec.Kind == "JumpPad" and 2 or 5
+                        if (p - near).Magnitude <= 5 and os.clock() - rec.Last > wait then
+                            if rec.Kind == "JumpPad" then
+                                rec.Last = os.clock()
+                                pcall(obj.Use, obj, ch.Model)
+                            elseif speedPad(ch, rec) then
+                                rec.Last = os.clock()
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- ===== teletransporte entre teleporters cuando uno de los dos es local =====
+    local function teleportTo(from, target)
+        local ch = M.Chars:GetLocalCharacter()
+        local root = ch and ch.Model and ch.Model.PrimaryPart
+        if not root then return end
+        local reg = ch.DataRegistry
+        if (reg:Get("Seated") or 0) ~= 0 or (reg:Get("Climbing") or 0) ~= 0 or reg:Get("Grappling") then return end
+        local toObj = M.Deploy:Get(target:GetAttribute("Tag"))
+        local fromObj = from and M.Deploy:Get(from:GetAttribute("Tag"))
+        if not toObj or toObj.Building or (fromObj and fromObj.Building) then return end
+        local humanoid = ch.Model:FindFirstChildOfClass("Humanoid")
+        local up = root.Size.Y / 2 + (humanoid and humanoid.HipHeight or 0)
+        pcall(M.Chars.RunTask, M.Chars, ch, "Teleport", CFrame.new(target.PrimaryPart.Position + Vector3.new(0, up, 0)))
+        pcall(toObj.Use, toObj)
+        if fromObj then pcall(fromObj.Use, fromObj, true) end
+    end
+
+    local function install()
+        if IT.Installed then return end
+        IT.Installed = true
+        wrap(M.Build, "ActivateClient", function(original)
+            return function(self, ...)
+                local r = table.pack(original(self, ...))
+                local data = r[1]
+                if IT.On and type(data) == "table" then
+                    if data[3] == true and isMine(data[1]) then
+                        -- martillazo a uno local: acelera el armado, como el servidor
+                        pcall(M.Deploy.Boost, M.Deploy, data[1], 2.5, 1.2)
+                        r[1] = {}
+                    elseif data[3] == nil and type(data[1]) == "number" and typeof(data[2]) == "CFrame" then
+                        task.defer(place, data[1], data[2])
+                        r[1] = {}
+                    end
+                end
+                return table.unpack(r, 1, r.n)
+            end
+        end)
+        -- el límite de objetos por ronda no corre para los locales
+        wrap(M.Build, "GetClientPosition", function(original)
+            return function(self, ...)
+                if not IT.On then return original(self, ...) end
+                local real = self.DataRegistry
+                self.DataRegistry = {
+                    Get = function(_, key)
+                        if key == "DeployableLimit" then return 99 end
+                        return real:Get(key)
+                    end,
+                }
+                local r = table.pack(pcall(original, self, ...))
+                self.DataRegistry = real
+                if not r[1] then return false, CFrame.identity end
+                return table.unpack(r, 2, r.n)
+            end
+        end)
+        wrap(M.Popup, "Set", function(original)
+            return function(self, from, ...)
+                original(self, from, ...)
+                -- el juego crea una opción por teleporter, en este mismo orden
+                local index = 0
+                for _, target in ipairs(workspace.Effects.Deployables:GetChildren()) do
+                    if target ~= from and target.Name == "Teleporter" then
+                        index = index + 1
+                        local option = self.Options[index]
+                        if option and (isMine(target:GetAttribute("Tag")) or (from and isMine(from:GetAttribute("Tag")))) then
+                            local copy = option:Clone()
+                            copy.Parent = option.Parent
+                            option:Destroy()
+                            self.Options[index] = copy
+                            copy.Activated:Connect(function() teleportTo(from, target) end)
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    local function turnOff()
+        IT.On = false
+        IT.Token = IT.Token + 1
+        IT.Installed = false
+        for _, undo in ipairs(IT.Wraps) do pcall(undo) end
+        IT.Wraps = {}
+        clearLocal()
+    end
+    IT.Off = turnOff
+
+    local function turnOn()
+        if not loadModules() then return false end
+        IT.On = true
+        IT.Token = IT.Token + 1
+        local token = IT.Token
+        install()
+        task.spawn(function()
+            local map = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Parts")
+            while IT.On and IT.Token == token do
+                -- mapa nuevo: los objetos locales del anterior se van
+                local now = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Parts")
+                if now ~= map then map = now; clearLocal() end
+                local ok, ch = pcall(M.Chars.GetLocalCharacter, M.Chars)
+                if ok and ch then
+                    pcall(refill, ch)
+                    pcall(stepLocal, ch)
+                end
+                task.wait(0.15)
+            end
+        end)
+        return true
+    end
+
+    YYPlace(TabExtra, 4.25)
+    local toggle
+    toggle = TabExtra:CreateFloatingToggle("Tools infinitos", "Infinite Tools", false, function(enabled)
+        if not enabled then turnOff() return end
+        if not turnOn() and toggle then toggle.SetValue(false) end
+    end)
+end
+pcall(setupInfiniteTools)
+
 -- ===== MAPAS LOCALES + ESPECTAR (v60) =====
 -- Mapas: Roblox no deja bajar los modelos de mapas de Evade (GetObjects devuelve vacío: asset privado, probado en juego).
 -- Se capturan mientras se juegan (workspace.Map es un Folder → se pasa a Model) junto con el TERRENO de esa zona
