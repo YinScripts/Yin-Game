@@ -89,39 +89,24 @@ do
         "No Item Limit",
         false,
         function(enabled)
-            if not enabled then return end
-            local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-
-            for i = 1, 4 do
-                local a = PlayerGui:FindFirstChild("Shared")
-                if a then a = a:FindFirstChild("HUD") end
-                if a then a = a:FindFirstChild("Interactors") end
-                if a then a = a:FindFirstChild("Popups") end
-                if a then a = a:FindFirstChild("Usables") end
-                if a then a = a:FindFirstChild("Wheel") end
-                if a then
-                    local b = a:FindFirstChild("Item" .. i)
-                    if b then b = b:FindFirstChild("Icon") end
-                    if b then b = b:FindFirstChild("TooMany") end
-                    if b then b:Destroy() end
-                end
+            -- La rueda actual (Client.UI.Game.UsablesWheel) lee ServerInfo.UseLimit de cada objeto para marcar "LIMIT REACHED"
+            local ok, Registry = pcall(function() return require(ReplicatedStorage.Items.Registry) end)
+            local folder = ok and ReplicatedStorage.Items.BaseItems.Loadout:FindFirstChild("Consumables")
+            if not folder then
+                if enabled and DaraItemLimitToggle then DaraItemLimitToggle.SetValue(false) end
+                return
             end
-
-            for i = 1, 4 do
-                local a = ReplicatedStorage:FindFirstChild("Misc")
-                if a then a = a:FindFirstChild("UI") end
-                if a then a = a:FindFirstChild("Shared") end
-                if a then a = a:FindFirstChild("HUD") end
-                if a then a = a:FindFirstChild("Interactors") end
-                if a then a = a:FindFirstChild("Popups") end
-                if a then a = a:FindFirstChild("Usables") end
-                if a then a = a:FindFirstChild("Wheel") end
-                if a then
-                    local b = a:FindFirstChild("Item" .. i)
-                    if b then b = b:FindFirstChild("Icon") end
-                    if b then b = b:FindFirstChild("TooMany") end
-                    if b then b:Destroy() end
-                end
+            for _, module in ipairs(folder:GetChildren()) do
+                pcall(function()
+                    local info = Registry.GetConfig(module:GetAttribute("ID")).ServerInfo
+                    if type(info) ~= "table" then return end
+                    if enabled and type(info.UseLimit) == "number" and info.UseLimit < 1e6 then
+                        module:SetAttribute("YYUseLimit", info.UseLimit)
+                        info.UseLimit = 1e9
+                    elseif not enabled and module:GetAttribute("YYUseLimit") then
+                        info.UseLimit = module:GetAttribute("YYUseLimit")
+                    end
+                end)
             end
         end,
         {
