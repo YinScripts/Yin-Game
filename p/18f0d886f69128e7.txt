@@ -297,7 +297,7 @@ if UI.ResetFiles and UI.ResetFiles.Stats then
     for _, f in ipairs({ "EVADE_V52_Settings.json", "EVADE_V52_Settings_MoveMapAvatar.json", "YinYang_BotonesMovidos.json",
         "YinYang_EffectColors.json", "YinYang_EmoteRapido.json", "YinYang_ObjetoRapido.json", "YinYang_HudColors.json",
         "YinYang_HudAnim.json", "YinYang_HudIcons.json", "YinYang_CamDelantera.txt", "YinYang_DobleRueda.txt",
-        "YinYang_CatalogVisual.json" }) do
+        "YinYang_CatalogVisual.json", "YinYang_BotonesExtra.json" }) do
         table.insert(UI.ResetFiles.Stats, f)
     end
 end

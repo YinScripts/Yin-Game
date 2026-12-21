@@ -6,6 +6,8 @@
 -- v82: toggle "Quitar botones de Yin Yang" (Acercar, Tabla/stats y Pases de la barra de arriba).
 function setupMoverBotonesSection()
     local MB = { File = "YinYang_BotonesMovidos.json", Saved = {}, Editing = false, Applying = false }
+    -- botones extra (20/12): el usuario elige toggles o botones de Yin Yang y aparecen como botones del juego
+    local XB = { File = "YinYang_BotonesExtra.json", Ids = {}, Objs = {} }
     pcall(function()
         if type(isfile) == "function" and isfile(MB.File) then
             local data = HttpService:JSONDecode(readfile(MB.File))
@@ -46,6 +48,9 @@ function setupMoverBotonesSection()
         if stats and stats:IsA("GuiObject") then list[#list + 1] = { Key = "GameHud/BottomLeft", Obj = stats, Resize = true } end
         local jump = path(PG, "TouchGui", "TouchControlFrame", "JumpButton")
         if jump and jump:IsA("GuiObject") then list[#list + 1] = { Key = "Roblox/JumpButton", Obj = jump } end
+        for id, obj in pairs(XB.Objs) do
+            if obj.Parent then list[#list + 1] = { Key = "Yin/" .. id, Obj = obj, Resize = true } end
+        end
         return list
     end
     local function toUD(t) return UDim2.new(t[1], t[2], t[3], t[4]) end
@@ -417,11 +422,277 @@ function setupMoverBotonesSection()
         end
     end
 
+    -- ---------- botones extra ----------
+    -- Cada botón copia el estilo del botón POV de Evade (Game.HUD.Mobile.Left.Mobile.ChangePovButton). Toggles: se
+    -- prende/apaga con SetValue del registro de opciones; botones: Fire. Se mueven y achican con "Mover botones".
+    local function buildExtraButtons()
+        pcall(function()
+            if type(isfile) == "function" and isfile(XB.File) then
+                local data = HttpService:JSONDecode(readfile(XB.File))
+                if type(data) == "table" then
+                    for _, id in ipairs(data) do if type(id) == "string" then XB.Ids[#XB.Ids + 1] = id end end
+                end
+            end
+        end)
+        local function saveIds()
+            pcall(function() if type(writefile) == "function" then writefile(XB.File, HttpService:JSONEncode(XB.Ids)) end end)
+        end
+        local function entries()
+            local out = {}
+            for _, e in ipairs((UI and UI._GlobalOptionRegistry) or {}) do
+                local ok = (e.Kind == "Toggle" and type(e.SetValue) == "function" and type(e.GetValue) == "function")
+                    or (e.Kind == "Button" and type(e.Fire) == "function")
+                if ok and type(e.Id) == "string" then out[#out + 1] = e end
+            end
+            return out
+        end
+        local function find(id)
+            for _, e in ipairs(entries()) do if e.Id == id then return e end end
+            return nil
+        end
+        local function nameOf(e) return scriptText(e.NameSpanish or e.Id, e.NameEnglish or e.NameSpanish or e.Id) end
+
+        local gui = PG:FindFirstChild("YinBotonesExtra")
+        if gui then gui:Destroy() end
+        gui = Instance.new("ScreenGui")
+        gui.Name = "YinBotonesExtra"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = true
+        gui.DisplayOrder = 5
+        gui.Parent = PG
+        XB.Gui = gui
+
+        local ON, OFF = Color3.fromRGB(120, 230, 120), Color3.fromRGB(255, 255, 255)
+        local function template()
+            return path(PG, "Game", "HUD", "Mobile", "Left", "Mobile", "ChangePovButton")
+        end
+        local function makeOne(e, i)
+            local tpl = template()
+            local size = 58
+            local b
+            if tpl then
+                pcall(function() if tpl.AbsoluteSize.X > 20 then size = math.floor(tpl.AbsoluteSize.X) end end)
+                b = tpl:Clone()
+                for _, d in ipairs(b:GetDescendants()) do
+                    if d:IsA("LuaSourceContainer") then d:Destroy() end
+                end
+                for _, d in ipairs(b:GetDescendants()) do
+                    if d:IsA("ImageLabel") then d.Visible = false end
+                end
+            else
+                b = Instance.new("ImageButton")
+                b.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+                b.BackgroundTransparency = 0.5
+                Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+                local st = Instance.new("UIStroke", b)
+                st.Color, st.Thickness, st.Transparency = OFF, 1.5, 0.3
+            end
+            b.Name = "YinExtra"
+            b.Image = ""
+            b.Visible = true
+            b.AnchorPoint = Vector2.new(0.5, 0.5)
+            b.Size = UDim2.fromOffset(size, size)
+            b.Position = UDim2.new(1, -math.floor(size * 2.6), 0.22, (i - 1) * (size + 12))
+            local lbl = b:FindFirstChildWhichIsA("TextLabel", true)
+            if not lbl then
+                lbl = Instance.new("TextLabel")
+                lbl.BackgroundTransparency = 1
+                lbl.Font = Enum.Font.GothamBold
+                lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+                lbl.Parent = b
+            end
+            lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+            lbl.Position = UDim2.fromScale(0.5, 0.5)
+            lbl.Size = UDim2.fromScale(0.86, 0.7)
+            lbl.TextScaled = true
+            lbl.TextWrapped = true
+            lbl.Text = nameOf(e)
+            local strokeObj = b:FindFirstChildOfClass("UIStroke")
+            local baseTh = strokeObj and strokeObj.Thickness or 1.5
+            local baseCol = strokeObj and strokeObj.Color or OFF
+            local function paint()
+                if e.Kind ~= "Toggle" then return end
+                local on = false
+                pcall(function() on = e.GetValue() == true end)
+                if strokeObj then
+                    strokeObj.Color = on and ON or baseCol
+                    strokeObj.Thickness = on and baseTh + 1.5 or baseTh
+                end
+                lbl.TextColor3 = on and ON or Color3.fromRGB(255, 255, 255)
+            end
+            b.Activated:Connect(function()
+                if MB.Editing then return end
+                if e.Kind == "Toggle" then
+                    pcall(function() e.SetValue(not e.GetValue()) end)
+                    paint()
+                else
+                    pcall(e.Fire)
+                    if strokeObj then
+                        strokeObj.Color = ON
+                        task.delay(0.25, function() pcall(function() strokeObj.Color = baseCol end) end)
+                    end
+                end
+            end)
+            paint()
+            b.Parent = gui
+            return b, paint
+        end
+        local painters = {}
+        local function rebuild()
+            for _, o in pairs(XB.Objs) do pcall(function() o:Destroy() end) end
+            XB.Objs, painters = {}, {}
+            local n = 0
+            for _, id in ipairs(XB.Ids) do
+                local e = find(id)
+                if e then
+                    n = n + 1
+                    local obj, paint = makeOne(e, n)
+                    XB.Objs[id] = obj
+                    painters[#painters + 1] = paint
+                end
+            end
+            applySoon()
+        end
+        XB.Rebuild = rebuild
+        -- el estado puede cambiar desde el menú: se repinta cada 0,4 s
+        task.spawn(function()
+            while gui.Parent do
+                for _, p in ipairs(painters) do pcall(p) end
+                task.wait(0.4)
+            end
+        end)
+        -- esperar a que el menú termine de crear las opciones y a que exista el botón POV del juego (si hay)
+        task.delay(3, rebuild)
+        PG.ChildAdded:Connect(function(c)
+            if c.Name == "Game" and #XB.Ids > 0 then task.delay(1.5, rebuild) end
+        end)
+
+        -- selector: lista con buscador
+        function XB.OpenPicker()
+            local old = guiParent():FindFirstChild("YinElegirBotones")
+            if old then old:Destroy() end
+            local pg = Instance.new("ScreenGui")
+            pg.Name = "YinElegirBotones"
+            pg.ResetOnSpawn = false
+            pg.IgnoreGuiInset = true
+            pg.DisplayOrder = 2147483646
+            pg.Parent = guiParent()
+            local box = Instance.new("Frame")
+            box.AnchorPoint = Vector2.new(0.5, 0.5)
+            box.Position = UDim2.fromScale(0.5, 0.5)
+            box.Size = UDim2.new(0, 340, 0.82, 0)
+            box.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
+            box.BackgroundTransparency = 0.05
+            box.Parent = pg
+            Instance.new("UICorner", box).CornerRadius = UDim.new(0, 14)
+            local bst = Instance.new("UIStroke", box)
+            bst.Color, bst.Transparency = Color3.fromRGB(255, 255, 255), 0.75
+            local title = Instance.new("TextLabel")
+            title.BackgroundTransparency = 1
+            title.Position = UDim2.fromOffset(14, 8)
+            title.Size = UDim2.new(1, -110, 0, 26)
+            title.Font = Enum.Font.GothamBold
+            title.TextSize = 15
+            title.TextXAlignment = Enum.TextXAlignment.Left
+            title.TextColor3 = Color3.fromRGB(245, 245, 245)
+            title.Parent = box
+            local function setTitle()
+                title.Text = scriptText("Botones extra", "Extra buttons") .. " (" .. #XB.Ids .. ")"
+            end
+            setTitle()
+            local done = Instance.new("TextButton")
+            done.AnchorPoint = Vector2.new(1, 0)
+            done.Position = UDim2.new(1, -10, 0, 8)
+            done.Size = UDim2.fromOffset(84, 28)
+            done.BackgroundColor3 = Color3.fromRGB(240, 240, 240)
+            done.TextColor3 = Color3.fromRGB(10, 10, 10)
+            done.Font = Enum.Font.GothamBold
+            done.TextSize = 13
+            done.Text = scriptText("Listo", "Done")
+            done.Parent = box
+            Instance.new("UICorner", done).CornerRadius = UDim.new(0, 9)
+            done.Activated:Connect(function() pg:Destroy() end)
+            local search = Instance.new("TextBox")
+            search.Position = UDim2.fromOffset(10, 42)
+            search.Size = UDim2.new(1, -20, 0, 30)
+            search.BackgroundColor3 = Color3.fromRGB(32, 32, 36)
+            search.TextColor3 = Color3.fromRGB(240, 240, 240)
+            search.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+            search.PlaceholderText = scriptText("Buscar...", "Search...")
+            search.Text = ""
+            search.ClearTextOnFocus = false
+            search.Font = Enum.Font.GothamMedium
+            search.TextSize = 13
+            search.Parent = box
+            Instance.new("UICorner", search).CornerRadius = UDim.new(0, 8)
+            local scroll = Instance.new("ScrollingFrame")
+            scroll.Position = UDim2.fromOffset(10, 80)
+            scroll.Size = UDim2.new(1, -20, 1, -90)
+            scroll.BackgroundTransparency = 1
+            scroll.BorderSizePixel = 0
+            scroll.ScrollBarThickness = 4
+            scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+            scroll.CanvasSize = UDim2.new()
+            scroll.Parent = box
+            local ll = Instance.new("UIListLayout", scroll)
+            ll.Padding = UDim.new(0, 4)
+            ll.SortOrder = Enum.SortOrder.LayoutOrder
+            local all = entries()
+            local function has(id) return table.find(XB.Ids, id) ~= nil end
+            local rows = {}
+            for i, e in ipairs(all) do
+                local tabName = string.match(e.Id, "^(.-)::") or ""
+                local r = Instance.new("TextButton")
+                r.LayoutOrder = i
+                r.Size = UDim2.new(1, -6, 0, 34)
+                r.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+                r.AutoButtonColor = true
+                r.Font = Enum.Font.GothamMedium
+                r.TextSize = 13
+                r.TextXAlignment = Enum.TextXAlignment.Left
+                r.TextTruncate = Enum.TextTruncate.AtEnd
+                r.TextColor3 = Color3.fromRGB(235, 235, 235)
+                r.Parent = scroll
+                Instance.new("UICorner", r).CornerRadius = UDim.new(0, 8)
+                local rp = Instance.new("UIPadding", r)
+                rp.PaddingLeft, rp.PaddingRight = UDim.new(0, 10), UDim.new(0, 8)
+                local label = nameOf(e) .. (tabName ~= "" and ("  ·  " .. tabName) or "") .. (e.Kind == "Button" and "  ▶" or "")
+                local function paintRow()
+                    local on = has(e.Id)
+                    r.Text = (on and "✓  " or "+  ") .. label
+                    r.BackgroundColor3 = on and Color3.fromRGB(46, 70, 50) or Color3.fromRGB(28, 28, 32)
+                end
+                paintRow()
+                r.Activated:Connect(function()
+                    local idx = table.find(XB.Ids, e.Id)
+                    if idx then table.remove(XB.Ids, idx) else XB.Ids[#XB.Ids + 1] = e.Id end
+                    saveIds()
+                    paintRow()
+                    setTitle()
+                    rebuild()
+                end)
+                rows[#rows + 1] = { r = r, key = string.lower(label .. " " .. (e.NameSpanish or "") .. " " .. (e.NameEnglish or "")) }
+            end
+            search:GetPropertyChangedSignal("Text"):Connect(function()
+                local q = string.lower(search.Text)
+                for _, it in ipairs(rows) do
+                    it.r.Visible = q == "" or string.find(it.key, q, 1, true) ~= nil
+                end
+            end)
+        end
+    end
+    pcall(buildExtraButtons)
+
     YYSectionHeader(TabExtra, 5.80, "BOTONES", "BUTTONS")
     YYPlace(TabExtra, 5.81)
     TabExtra:CreateLabel("Mové y achicá los botones del juego, el de saltar, vida y velocidad y los objetos (celular, en ronda).",
         "Move and resize the game buttons, jump, health and speed and the items (mobile, in a round).", 11)
     TabExtra:CreateButton("Mover botones", "Move buttons", function() task.spawn(startEditor) end)
+    TabExtra:CreateLabel("Elegí toggles o botones de Yin Yang para tenerlos en pantalla como los botones del juego. Se mueven y achican con Mover botones.",
+        "Choose Yin Yang toggles or buttons to have them on screen like the game buttons. Move and resize them with Move buttons.", 11)
+    TabExtra:CreateButton("Elegir botones extra", "Choose extra buttons", function()
+        if XB.OpenPicker then task.spawn(XB.OpenPicker) end
+    end)
     TabExtra:CreateToggle("Quitar botones de Yin Yang", "Hide Yin Yang buttons", false, function(enabled)
         setHide(enabled == true)
     end)
