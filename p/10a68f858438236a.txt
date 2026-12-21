@@ -88,8 +88,9 @@
     -- loop propio (no depende del gancho de Movement.Update, que otras ejecuciones o Fake Trimp pueden pisar)
     task.spawn(function()
         local CS = nil
+        local hb = game:GetService("RunService").Heartbeat
         while true do
-            local dt = RunService.Heartbeat:Wait()
+            local dt = hb:Wait()
             if speedGain.On then
                 pcall(function()
                     if not CS then CS = require(ReplicatedStorage.Services.Asset.CharacterService) end
