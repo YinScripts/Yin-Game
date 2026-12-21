@@ -68,9 +68,11 @@
     --   * joystick (atras / costados) -> la direccion gira HACIA donde apuntas, de a poco (como un strafe)  [Darks]
     --   * sin joystick -> sigue la camara solo si mira mas o menos para adelante (hasta 80 grados); si giras la camara
     --     para atras o al costado, seguis para adelante: la camara queda libre (como un emote de correr)  [bryannxz7]
-    --   * nunca cambia la velocidad, solo la direccion; giro maximo 240 grados por segundo
+    --   * nunca cambia la velocidad, solo la direccion; giro maximo 240 grados/s con joystick y 90 grados/s con la
+    --     camara (asi un giro rapido de camara para mirar atras casi no te desvia: queda "medio bloqueado" adelante)
     local bhopCameraSteering = false -- apagado por defecto: el Bunny Hop queda igual que el del 9/12
     local BHOP_TURN_RATE = math.rad(240)
+    local BHOP_CAM_RATE = math.rad(90)
     local BHOP_CAM_CONE = math.rad(80)
     local bhopSteerT = nil
     local function steerBhopWithCamera(self)
@@ -85,6 +87,7 @@
         if flat.Magnitude < 1 or dt <= 0 then return end
         local cur = flat.Unit
         local target = nil
+        local rate = BHOP_TURN_RATE
         -- verificado en Terms.lua de Evade (20/12, en vivo): "MoveDirection" es el joystick LOCAL (GetMoveVector, relativo a la
         -- camara) y "GlobalMoveDirection" = LookCFrame:VectorToWorldSpace(MoveDirection), ya en el mundo. Se usa el global.
         local input = reg:Get("GlobalMoveDirection")
@@ -101,12 +104,12 @@
             local fwd = Vector3.new(look.X, 0, look.Z)
             if fwd.Magnitude < 0.001 then return end
             fwd = fwd.Unit
-            if math.acos(math.clamp(cur:Dot(fwd), -1, 1)) <= BHOP_CAM_CONE then target = fwd end
+            if math.acos(math.clamp(cur:Dot(fwd), -1, 1)) <= BHOP_CAM_CONE then target = fwd; rate = BHOP_CAM_RATE end
         end
         if not target then return end
         local ang = math.acos(math.clamp(cur:Dot(target), -1, 1))
         if ang < 0.001 then return end
-        local step = math.min(ang, BHOP_TURN_RATE * dt)
+        local step = math.min(ang, rate * dt)
         local perp = target - cur * cur:Dot(target)
         if perp.Magnitude < 0.0001 then perp = Vector3.new(-cur.Z, 0, cur.X) end
         perp = perp.Unit
