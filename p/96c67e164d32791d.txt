@@ -142,7 +142,7 @@ do
             local toolsFolder = ReplicatedStorage:FindFirstChild("Tools")
             if not toolsFolder then
                 if DaraToolDilayToggle then DaraToolDilayToggle.SetValue(false) end
-                warn("[Dara Tool dilay] No disponible: no se encontro ReplicatedStorage.Tools en este juego")
+                warn("[Yin Tool delay] No disponible: no se encontro ReplicatedStorage.Tools en este juego")
                 return
             end
 
@@ -353,13 +353,13 @@ do
     local DaraColaToggle = nil
     YYPlace(TabExtra, 4.30)
     DaraColaToggle = TabExtra:CreateFloatingToggle(
-        "Dara Cola",
-        "Dara Cola",
+        "Yin Cola",
+        "Yin Cola",
         false,
         function(enabled)
             if not DaraColaReady then
                 if enabled and DaraColaToggle then DaraColaToggle.SetValue(false) end
-                warn("[Dara Cola] No disponible: falta ReplicatedStorage.Tools.Cola o alguna funcion del executor (getrawmetatable, setreadonly, newcclosure, getnamecallmethod, firesignal)")
+                warn("[Yin Cola] No disponible: falta ReplicatedStorage.Tools.Cola o alguna funcion del executor (getrawmetatable, setreadonly, newcclosure, getnamecallmethod, firesignal)")
                 return
             end
             DaraColaEndlessEnabled = enabled
@@ -367,7 +367,7 @@ do
             if not ok then
                 DaraColaEndlessEnabled = false
                 if DaraColaToggle then DaraColaToggle.SetValue(false) end
-                warn("[Dara Cola] No se pudo activar: " .. tostring(err))
+                warn("[Yin Cola] No se pudo activar: " .. tostring(err))
             end
         end,
         {

@@ -281,13 +281,13 @@ do
 
     YYPlace(TabMove, 3.10)
     DaraTrimpToggle = TabMove:CreateFloatingToggle(
-        "Dara Trimp",
-        "Dara Trimp",
+        "Yin Trimp",
+        "Yin Trimp",
         false,
         function(enabled)
             if not trimpReady then
                 if enabled and DaraTrimpToggle then DaraTrimpToggle.SetValue(false) end
-                warn("[Dara Trimp] No disponible: no se encontro ReplicatedStorage.Objects.Game.Character.Client.Movement en este juego")
+                warn("[Yin Trimp] No disponible: no se encontro ReplicatedStorage.Objects.Game.Character.Client.Movement en este juego")
                 return
             end
             FakeTrimp.Enabled = enabled
@@ -534,7 +534,7 @@ do
             pcall(function()
                 game:GetService("StarterGui"):SetCore("SendNotification", {
                     Title = "Trimp x Frontal",
-                    Text = scriptText("Apagá Salto frontal y Dara Trimp: se pisan con esta opción", "Turn off Front Jump and Dara Trimp: they conflict with this"),
+                    Text = scriptText("Apagá Salto frontal y Yin Trimp: se pisan con esta opción", "Turn off Front Jump and Yin Trimp: they conflict with this"),
                     Duration = 4,
                 })
             end)
