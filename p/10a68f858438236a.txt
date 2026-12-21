@@ -499,6 +499,7 @@
     TabMove:CreateToggle(
         "Ganar velocidad (aire y piso)", "Gain speed (air and ground)", false,
         function(enabled)
+            if enabled and not movementTryEnable(nil) then return end
             speedGain.On = enabled == true
             if not speedGain.On and speedGain.Sent ~= 1 then
                 speedGain.Mult, speedGain.Sent = 1, 1
