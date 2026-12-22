@@ -507,6 +507,8 @@ function setupMoverBotonesSection()
             lbl.TextScaled = true
             lbl.TextWrapped = true
             lbl.Text = nameOf(e)
+            -- 21/12 (Darks): con el tema Glass el botón extra lleva la capa de vidrio líquido de Yin-UI
+            pcall(function() if UI and UI.LiquidRegister then UI.LiquidRegister(b, "skin") end end)
             local strokeObj = b:FindFirstChildOfClass("UIStroke")
             local baseTh = strokeObj and strokeObj.Thickness or 1.5
             local baseCol = strokeObj and strokeObj.Color or OFF
