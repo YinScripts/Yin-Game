@@ -186,7 +186,7 @@ end)()
 end
 
 
-local KEY_PORTAL_URL = "https://yinyangkeysystemnick.up.railway.app/"
+local KEY_PORTAL_URL = "https://yin-key-cloudflare-test.yinyangkeys-nick.workers.dev/"
 local KEY_VALIDATE_URL = KEY_PORTAL_URL .. "api/validate?key="
 local KEY_CACHE_FILE = "SAE_EvadeBeta_Key.txt"
 local KeyHttpService = game:GetService("HttpService")
