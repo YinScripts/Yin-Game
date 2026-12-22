@@ -550,4 +550,7 @@ refreshScriptLanguage()
 
 pcall(YYPersistFlush)
 
+-- 21/12: avisa a la librería que terminó la carga (deja de pausar la carga por frames)
+pcall(function() _G.YinYang.FinishLoading() end)
+
 return UI

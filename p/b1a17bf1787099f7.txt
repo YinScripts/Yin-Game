@@ -59,7 +59,7 @@ local files = {
     {"p/c635f96fad6b5429.txt", 26301, 1169510594},
     {"p/b6f4d6b19774c408.txt", 27739, 2093633155},
     {"p/9faf82973db80b47.txt", 27984, 2102457491},
-    {"p/050164810fa69a4d.txt", 40899, 3686452594},
+    {"p/050164810fa69a4d.txt", 41039, 2032401751},
 }
 local result, nextIndex, completed, failure = {}, 1, 0, nil
 local function checksum(s)
@@ -76,6 +76,26 @@ local function yyXor(s)
     if not bxor then return nil end
     if type(buffer) == "table" and buffer.fromstring and buffer.readu8 and buffer.writeu8 and buffer.tostring then
         local b = buffer.fromstring(s)
+        -- 21/12 (lag al ejecutar): de a 4 bytes (clave repetida a 28 bytes); mismo resultado, ~7 veces mas rapido
+        if buffer.readu32 and buffer.writeu32 and buffer.create then
+            local n = #s
+            local kb = buffer.create(28)
+            for k = 0, 27 do buffer.writeu8(kb, k, key[k % 14 + 1]) end
+            local kw = {}
+            for k = 0, 6 do kw[k] = buffer.readu32(kb, k * 4) end
+            local i, j = 0, 0
+            while i + 4 <= n do
+                buffer.writeu32(b, i, bxor(buffer.readu32(b, i), kw[j]))
+                i = i + 4
+                j = j + 1
+                if j == 7 then j = 0 end
+            end
+            while i < n do
+                buffer.writeu8(b, i, bxor(buffer.readu8(b, i), key[i % 14 + 1]))
+                i = i + 1
+            end
+            return buffer.tostring(b)
+        end
         for i = 0, #s - 1 do
             buffer.writeu8(b, i, bxor(buffer.readu8(b, i), key[i % #key + 1]))
         end
