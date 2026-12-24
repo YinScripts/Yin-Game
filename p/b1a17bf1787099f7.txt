@@ -173,9 +173,9 @@ for _ = 1, 6 do
             local i = nextIndex
             nextIndex = nextIndex + 1
             if i > #files or failure then break end
-            local item, body, lastError = files[i], nil, nil
+            local item, body, lastError, first = files[i], nil, nil, preferred
             for attempt = 1, 4 do
-                local which = (preferred + attempt - 2) % 2 + 1
+                local which = (first + attempt - 2) % 2 + 1
                 local ok, data = download(bases[which] .. item[1], 20)
                 if ok and type(data) == "string" and #data == item[2] and checksum(data) == item[3] then
                     body = data
