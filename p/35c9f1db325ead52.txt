@@ -391,7 +391,7 @@
                     local fid = nil
                     if not preview then
                         pcall(function()
-                            if isLocalEmote(self) then
+                            if isLocalEmote(self) and not (GENV.YYEvade and GENV.YYEvade.Pick) then -- manda el elegido en la pestaña Emote
                                 fid = resolveFake(self)
                             end
                         end)

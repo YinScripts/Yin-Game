@@ -649,6 +649,280 @@ function AllDesign.SetStatus(label, text, color)
     AllDesign.Page().SetStatus(label, text, color)
 end
 
+-- 24/12 (Nick): todos los emotes de Evade (los que haya en Items.Registry, así los nuevos aparecen solos), con sus variantes.
+-- No se copia nada: cuando Evade crea TU emote (Objects.Items.Emote.new) se le cambia el módulo por el elegido, y el juego mismo
+-- reproduce animación, sonido, objeto y efectos originales. La velocidad sigue siendo la del emote equipado. Solo se ve en tu pantalla.
+do
+    local G = (type(getgenv) == "function" and getgenv()) or _G
+    local E = { Pick = nil, Live = nil, Painters = {} }
+    G.YYEvade = E
+    local RS = game:GetService("ReplicatedStorage")
+    local Class, Content, Registry, ItemVisual
+    pcall(function() Class = require(RS.Objects.Items.Emote) end)
+    pcall(function() Content = require(RS.Items.Content) end)
+    pcall(function() Registry = require(RS.Items.Registry) end)
+    pcall(function() ItemVisual = require(RS.Client.UI.Components.Cards.ItemVisual) end)
+
+    local function rigType()
+        local kind = nil
+        pcall(function() kind = Enum.HumanoidRigType[LocalPlayer:GetAttribute("RigType")] end)
+        return kind
+    end
+    -- pone en el objeto de emote de Evade el emote elegido (o le devuelve el suyo)
+    local function dress(obj, pick)
+        local module = pick and pick.Module or obj.YYReal
+        obj.EmoteModule = module
+        obj.Info = require(module)
+        obj.EmoteInfo = obj.Info.EmoteInfo
+        obj.YYPick = pick
+        obj.GetSelection = nil
+        if not pick then return end
+        if pick.Variant then
+            obj.GetSelection = function(self)
+                local limit = os.clock() + 8
+                local folder = Content.Peek(module, "Selection")
+                while not folder and self.Active and self.YYPick == pick and os.clock() < limit do
+                    task.wait(0.1)
+                    folder = Content.Peek(module, "Selection")
+                end
+                return folder and folder:FindFirstChild(pick.Variant)
+            end
+        end
+        -- los que duran un tiempo fijo los corta el servidor; como para él es otro emote, se corta desde acá
+        local length = obj.EmoteInfo and tonumber(obj.EmoteInfo.Length) or 0
+        if length > 0 then
+            task.spawn(function()
+                local limit = os.clock() + 10
+                while obj.Active and obj.YYPick == pick and not (obj.Animations and obj.Animations.Animation) and os.clock() < limit do task.wait(0.1) end
+                task.wait(length)
+                if obj.Active and obj.YYPick == pick and E.Live == obj then
+                    pcall(function() YYGetRemote("Character", "CharacterTask"):FireServer("Emote", 0) end)
+                end
+            end)
+        end
+    end
+    function E.OnNew(obj, slot)
+        if obj.Character ~= LocalPlayer.Character then return end
+        if slot ~= nil and slot ~= 0 and slot ~= 1 then return end -- invitado en un emote de a dos
+        obj.YYReal = obj.EmoteModule
+        E.Live = obj
+        if E.Pick then dress(obj, E.Pick) end
+    end
+    if Class and type(Class.new) == "function" and not G.YYEvadeHooked then
+        local original = Class.new
+        G.YYEvadeHooked = pcall(function()
+            Class.new = function(char, module, rig, slot, host)
+                local obj = original(char, module, rig, slot, host)
+                local now = G.YYEvade
+                if now and now.OnNew then
+                    local ok, err = pcall(now.OnNew, obj, slot)
+                    if not ok then warn("[Yin Yang] emote de Evade: " .. tostring(err)) end
+                end
+                return obj
+            end
+        end)
+    end
+    -- si ya estás haciendo un emote, cambia en el momento
+    function E.Refresh()
+        local obj = E.Live
+        if not (obj and obj.Active and obj.YYReal) then return end
+        pcall(function()
+            obj:Deactivate()
+            obj.Idle, obj.Moving, obj.UpdateModule = nil, nil, nil
+            obj.Active = true
+            dress(obj, E.Pick)
+            task.spawn(function() obj:Activate(false) end)
+        end)
+    end
+    function E.Paint()
+        for _, painter in ipairs(E.Painters) do pcall(painter) end
+    end
+    function E.Set(pick)
+        if E.Pick == pick then return end
+        E.Pick = pick
+        if pick and Content then pcall(Content.Request, pick.Module, rigType()) end
+        E.Refresh()
+        E.Paint()
+    end
+
+    local list = nil
+    function E.List()
+        if list then return list end
+        list = {}
+        if not (Class and Content and Registry and G.YYEvadeHooked) then return list end
+        pcall(function()
+            for _, entry in pairs(Registry.GetAll()) do
+                local module = entry.Module
+                if module and type(entry.Categories) == "table" and table.find(entry.Categories, "Emotes") then
+                    local name = module.Name
+                    pcall(function() name = require(module).AppearanceInfo.Name or name end)
+                    local many = false
+                    pcall(function() many = Content.Has(module, "Selection") end)
+                    local item = { Id = entry.Id, Module = module, Name = name, Many = many }
+                    item.Key = string.lower((name .. module.Name):gsub("[%s%p]", ""))
+                    list[#list + 1] = item
+                end
+            end
+        end)
+        table.sort(list, function(a, b)
+            if a.Name:lower() ~= b.Name:lower() then return a.Name:lower() < b.Name:lower() end
+            return a.Id < b.Id
+        end)
+        return list
+    end
+
+    function E.Build(page, onPick)
+        local items = E.List()
+        if #items == 0 then return end
+        local PER_PAGE, COLS = 9, 3
+        AllDesign.Header(page, "TODOS LOS EMOTES DE EVADE", "ALL EVADE EMOTES",
+            "Elige uno y usa cualquier emote que tengas equipado: tú verás el elegido.",
+            "Pick one and use any emote you have equipped: you will see the one you picked.", "Emote")
+        local search = AllDesign.Page().Input(page, { Name = "EvadeEmoteSearch", Icon = "rbxassetid://6031154871",
+            Placeholder = scriptText("Buscar emote", "Search emote"), PlaceholderEs = "Buscar emote", PlaceholderEn = "Search emote" })
+
+        local grid = YYKitMake("Frame")
+        grid.Name, grid.BackgroundTransparency, grid.ZIndex = "EvadeEmoteGrid", 1, 9
+        grid.Size, grid.Parent = UDim2.new(1, 0, 0, 3 * 128 - 8), page
+        local cards = {}
+        for i = 1, PER_PAGE do
+            local card, stroke = AllDesign.Page().Card(grid, { Name = "EvadeEmoteCard", Height = 120, Transparency = 0.4 })
+            local col, row = (i - 1) % COLS, math.floor((i - 1) / COLS)
+            card.Size = UDim2.new(1 / COLS, -6, 0, 120)
+            card.Position = UDim2.new(col / COLS, 3, 0, row * 128)
+            card.ClipsDescendants = true
+            local label = AllDesign.Page().Label(card, { Text = "", TextSize = 11, Position = UDim2.new(0, 4, 1, -32), Size = UDim2.new(1, -8, 0, 30) })
+            label.TextXAlignment, label.TextYAlignment = Enum.TextXAlignment.Center, Enum.TextYAlignment.Center
+            label.TextTruncate = Enum.TextTruncate.AtEnd
+            local badge = AllDesign.Page().Label(card, { Text = "", TextSize = 11, Font = Enum.Font.GothamBold, Position = UDim2.new(1, -40, 0, 5), Size = UDim2.fromOffset(34, 14) })
+            badge.TextXAlignment, badge.ZIndex = Enum.TextXAlignment.Right, 14
+            local button = YYKitMake("TextButton")
+            button.Size, button.BackgroundTransparency, button.Text, button.ZIndex, button.Parent = UDim2.fromScale(1, 1), 1, "", 15, card
+            cards[i] = { Card = card, Stroke = stroke, Label = label, Badge = badge, Button = button }
+        end
+
+        local nav = YYKitMake("Frame")
+        nav.Name, nav.BackgroundTransparency, nav.ZIndex = "EvadeEmoteNav", 1, 9
+        nav.Size, nav.Parent = UDim2.new(1, 0, 0, 38), page
+        local at, found, dirty = 1, items, true
+        local counter = AllDesign.Page().Label(nav, { Text = "", TextSize = 12, Font = Enum.Font.GothamBold, Position = UDim2.fromScale(0.3, 0), Size = UDim2.fromScale(0.4, 1) })
+        counter.TextXAlignment, counter.TextYAlignment = Enum.TextXAlignment.Center, Enum.TextYAlignment.Center
+        local function pages() return math.max(1, math.ceil(#found / PER_PAGE)) end
+
+        local function paint()
+            local palette = GetAvatarPalette()
+            for i, c in ipairs(cards) do
+                local item = found[(at - 1) * PER_PAGE + i]
+                c.Card.Visible = item ~= nil
+                if item then
+                    local on = E.Pick ~= nil and E.Pick.Id == item.Id
+                    c.Card:SetAttribute("ThemeRole", on and "Accent" or "Secondary")
+                    c.Card.BackgroundColor3 = on and palette.Accent or palette.Secondary
+                    c.Card.BackgroundTransparency = on and 0.1 or 0.4
+                    c.Stroke.Transparency = on and 0 or 0.55
+                    local ink = on and AvatarContrastColor(palette.Accent) or palette.Text
+                    c.Label:SetAttribute("ThemeTextRole", on and "AccentText" or "Text")
+                    c.Badge:SetAttribute("ThemeTextRole", on and "AccentText" or "Text")
+                    c.Label.TextColor3, c.Badge.TextColor3 = ink, ink
+                    c.Label.Text = item.Name
+                    c.Badge.Text = item.Many and (on and E.Pick.Variant .. "/" .. (item.Count or "?") or "x" .. (item.Count or "+")) or ""
+                end
+            end
+            counter.Text = at .. " / " .. pages() .. "  (" .. #found .. ")"
+        end
+        E.Painters[#E.Painters + 1] = paint
+
+        -- la vista 3D es la misma que usa Evade en su rueda; solo se arman las 9 que se ven
+        local function draw()
+            for i, c in ipairs(cards) do
+                local item = found[(at - 1) * PER_PAGE + i]
+                if c.Id ~= (item and item.Id) then
+                    c.Id = item and item.Id
+                    if c.View then c.View:Destroy() c.View = nil end
+                    if item and ItemVisual then
+                        local view = nil
+                        pcall(function() view = RS.Client.UI.Game.EmoteWheel.Preview:Clone() end)
+                        view = view or Instance.new("ViewportFrame")
+                        view.BackgroundTransparency, view.AnchorPoint, view.Visible, view.ZIndex = 1, Vector2.zero, true, 11
+                        view.Position, view.Size, view.Parent = UDim2.fromOffset(2, 2), UDim2.new(1, -4, 1, -34), c.Card
+                        c.View = view
+                        task.spawn(pcall, ItemVisual.Model, item.Id, view)
+                    end
+                end
+            end
+        end
+        local function go(target)
+            at = (target - 1) % pages() + 1
+            dirty = true
+            paint()
+        end
+        for i, side in ipairs({ "‹", "›" }) do
+            local holder = AllDesign.Page().Button(nav, { Text = side, TextSize = 20, OnClick = function() go(at + (i == 1 and -1 or 1)) end })
+            holder.Size, holder.Position = UDim2.new(0.28, 0, 0, 38), UDim2.fromScale(i == 1 and 0 or 0.72, 0)
+        end
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            local key = string.lower((search.Text:gsub("[%s%p]", "")))
+            if key == "" then found = items else
+                found = {}
+                for _, item in ipairs(items) do if item.Key:find(key, 1, true) then found[#found + 1] = item end end
+            end
+            go(1)
+        end)
+
+        local function variants(item)
+            if not item.Many then return nil end
+            local names, limit = {}, os.clock() + 8
+            pcall(Content.Request, item.Module, rigType())
+            local folder = Content.Peek(item.Module, "Selection")
+            while not folder and os.clock() < limit do task.wait(0.1) folder = Content.Peek(item.Module, "Selection") end
+            for _, child in ipairs(folder and folder:GetChildren() or {}) do if tonumber(child.Name) then names[#names + 1] = child.Name end end
+            table.sort(names, function(a, b) return tonumber(a) < tonumber(b) end)
+            item.Count = #names > 0 and #names or nil
+            return names
+        end
+        local busy = false
+        for i, c in ipairs(cards) do
+            c.Button.MouseButton1Click:Connect(function()
+                local item = found[(at - 1) * PER_PAGE + i]
+                if not item or busy then return end
+                busy = true
+                pcall(function()
+                    local now = E.Pick
+                    local pick = { Id = item.Id, Module = item.Module }
+                    if item.Many then -- cada toque pasa a la variante siguiente; después de la última se apaga
+                        local names = variants(item) or {}
+                        local nextIndex = now and now.Id == item.Id and (table.find(names, now.Variant) or 0) + 1 or 1
+                        pick.Variant = names[nextIndex]
+                        if not pick.Variant then pick = nil end
+                    elseif now and now.Id == item.Id then
+                        pick = nil
+                    end
+                    if pick and onPick then onPick() end
+                    E.Set(pick)
+                end)
+                busy = false
+            end)
+        end
+        cards[1].Card:GetPropertyChangedSignal("BackgroundColor3"):Connect(function() task.defer(paint) end)
+        paint()
+
+        task.spawn(function()
+            while grid:IsDescendantOf(game) do
+                if dirty then
+                    local shown, node = true, grid
+                    while node and node:IsA("GuiObject") do
+                        if not node.Visible then shown = false break end
+                        node = node.Parent
+                    end
+                    if shown and grid.AbsoluteSize.X > 0 then dirty = false draw() end
+                end
+                task.wait(0.3)
+            end
+            if G.YYEvade == E and E.Pick then E.Set(nil) end
+        end)
+    end
+end
+
 function setupEmoteCarousel()
 local EmoteCarousel = nil
 local EmotePages = {

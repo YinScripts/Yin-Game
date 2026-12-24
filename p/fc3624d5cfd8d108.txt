@@ -310,6 +310,7 @@ getgenv().YYBuildPCEmoteChanger = function()
 
     AllDesign.Button(page, "APLICAR EMOTE VISUAL", "APPLY VISUAL EMOTE", applyVisualEmote, true)
     statusLabel = AllDesign.Status(page, "Listo para aplicar un cambio visual.", "Ready to apply a visual change.")
+    pcall(function() getgenv().YYEvade.Build(page) end)
     TabEmote:ResetContentContainer()
 
     -- Orden de la página según el orden de creación (mismo ajuste que la pestaña All, por la mezcla de elementos)
@@ -363,10 +364,12 @@ getgenv().YYBuildMobileEmoteChanger = function()
     page = makeEmoteCarouselPage("MobileEmoteCarouselContent")
     EmotePages.Mobile = page
     TabEmote:SetContentContainer(page)
+    pcall(function() getgenv().YYEvade.Build(page, clearMobileEmoteSelection) end)
     trackEmoteInstance(TabEmote:CreateLabel("Emotes", "Emotes", 16))
     EmoteMobileGridController = TabEmote:CreateImageGrid(nil, nil, EmoteGridItems, function(item, index, isSelected)
         if isSelected then
             EmoteState.emoteIdx = emoteIndexByKey[item.emoteKey]
+            if getgenv().YYEvade then getgenv().YYEvade.Set(nil) end
             if item.emoteKey == "YinYangGuitar" then task.spawn(YYGuitarTemplate) end
             if item.meme then task.spawn(YYMemePreload, item.meme) end
         else
