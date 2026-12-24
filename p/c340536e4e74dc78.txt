@@ -1,6 +1,16 @@
 function AvatarStripRig(rig)
     local removed = 0
     if not rig then return removed end
+    -- 24/12: primero se vacía la descripción puesta. Si solo se borraban las piezas, Roblox las daba por puestas y al aplicar un
+    -- avatar con la misma ropa no las volvía a poner (Restablecer skin dejaba el avatar sin ropa).
+    pcall(function()
+        local humanoid = rig:FindFirstChildOfClass("Humanoid")
+        local desc = humanoid:GetAppliedDescription()
+        for _, p in ipairs(YYAvatarListProps) do desc[p] = "" end
+        pcall(function() desc:SetAccessories({}, true) end)
+        desc.Shirt, desc.Pants, desc.GraphicTShirt = 0, 0, 0
+        AvatarApplyDescriptionSafe(humanoid, desc)
+    end)
     for _, d in ipairs(rig:GetDescendants()) do
         if d:IsA("Accoutrement") or d:IsA("Clothing") or d:IsA("ShirtGraphic") then
             local joints = rig:FindFirstChild("Joints")
