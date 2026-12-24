@@ -66,7 +66,7 @@
     end
 end
 
-local ENABLE_KEY_SYSTEM_UI = false
+local ENABLE_KEY_SYSTEM_UI = true
 -- v83 (pedido de Nick): estos usuarios no ven la ventana de key ni tienen que verificar (solo ellos)
 do
     local SIN_KEY = { ["vx6x7x"] = true, ["sephtis_morana"] = true, ["mousoza"] = true }
