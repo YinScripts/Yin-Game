@@ -615,6 +615,22 @@ function YYGuitarFX(rig, model)
     end)
 end
 
+-- Los emotes OG de Evade traen un aura propia (Attachment "RootAura" en la HumanoidRootPart real). Es del emote que se hace de base,
+-- no de la guitarra: se apaga mientras la guitarra está puesta. El juego la borra solo al cortar el emote.
+function YYGuitarHideAura(model)
+    local char = LocalPlayer.Character
+    if not char then return end
+    local function off(inst)
+        if not (inst:IsA("ParticleEmitter") or inst:IsA("Beam") or inst:IsA("Trail") or inst:IsA("Light")) then return end
+        if not inst:FindFirstAncestor("RootAura") then return end
+        inst.Enabled = false
+        if inst:IsA("ParticleEmitter") then inst:Clear() end
+    end
+    local con = char.DescendantAdded:Connect(function(inst) task.defer(pcall, off, inst) end)
+    model.Destroying:Connect(function() con:Disconnect() end)
+    for _, inst in ipairs(char:GetDescendants()) do pcall(off, inst) end
+end
+
 function YYSpawnGuitar(rig, epoch)
     local template = YYGuitarTemplate()
     if not template or epoch ~= emoteGeneration or not rig.Parent then return end
@@ -631,6 +647,7 @@ function YYSpawnGuitar(rig, epoch)
     motor.Parent = clone
     clone.Parent = rig
     table.insert(activeProps, clone)
+    pcall(YYGuitarHideAura, clone)
     local okFx, errFx = pcall(YYGuitarFX, rig, clone)
     if not okFx then warn("[Yin Yang] Efectos de la guitarra: " .. tostring(errFx)) end
 end
