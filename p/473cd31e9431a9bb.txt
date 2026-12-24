@@ -521,6 +521,7 @@ bindEmoteCharacterLifecycle(LocalPlayer.Character)
 setupRoundCleanupWatchers()
 
 local EmoteGridItems = {
+    { Image = "rbxassetid://106514789586133", LabelES = "Guitarra Yin Yang", LabelEN = "Yin Yang Guitar", emoteKey = "YinYangGuitar" },
     { Image = "rbxassetid://74660035371902",  LabelES = "Broom of Doom",   LabelEN = "Broom of Doom",   emoteKey = "Broom"          },
     { Image = "rbxassetid://73174831119162",  LabelES = "Griddy",         LabelEN = "Griddy",         emoteKey = "Griddy" },
     { Image = "rbxassetid://98064200423688",  LabelES = "Popular",        LabelEN = "Popular",        emoteKey = "Popular" },

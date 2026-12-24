@@ -367,6 +367,7 @@ getgenv().YYBuildMobileEmoteChanger = function()
     EmoteMobileGridController = TabEmote:CreateImageGrid(nil, nil, EmoteGridItems, function(item, index, isSelected)
         if isSelected then
             EmoteState.emoteIdx = emoteIndexByKey[item.emoteKey]
+            if item.emoteKey == "YinYangGuitar" then task.spawn(YYGuitarTemplate) end
         else
             EmoteState.emoteIdx = nil
             cleanupActiveEmote()

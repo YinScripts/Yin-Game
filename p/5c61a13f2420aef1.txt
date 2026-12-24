@@ -193,6 +193,7 @@ local EMOTES = {
     { label = "Banger",          animId = "rbxassetid://89805417778763",  soundId = "", emoteName = "Banger"         },
     { label = "Broom of Doom",   animId = "rbxassetid://112692937680187", soundId = "", emoteName = "Broom"          },
     { label = "Bold March",      animId = "rbxassetid://89755710041366",  soundId = "", emoteName = "BoldMarch"      },
+    { label = "Yin Yang Guitar", animId = "rbxassetid://111570274714712", soundId = "rbxassetid://114846968069031", emoteName = "YinYangGuitar" },
 }
 
 local IDLE_IDS = {
@@ -449,7 +450,106 @@ end
 
 local GHOULISH_ROOT_OFFSET = CFrame.new(0, -4.1, 3)
 
+-- 24/12 (Nick): guitarra Yin Yang propia (modelo 116413134610872). Usa la animación, el sonido y el agarre de Rockin' Stride.
+-- { nombre, malla, x, y, z respecto del Handle, acabado (t textura, n luz, m metal, w blanco, b negro), textura }
+YYGuitarParts = {
+    { "CuerpoYin", 127653690452404, 0.4324, -1.9904, -0.0158, "t", "rbxassetid://77107148403899" },
+    { "CuerpoYang", 123976342932847, -0.4309, -2.2512, -0.0158, "t", "rbxassetid://116105420117893" },
+    { "Luz", 97652692404193, 0.0018, -0.5395, -0.039, "n" },
+    { "OjoYang", 129972068793027, 0.138, 0.214, -0.1105, "w" },
+    { "OjoYin", 101429769061229, -0.1455, -0.326, -0.1105, "b" },
+    { "Metal", 120577029597608, -0.0188, -0.505, -0.1028, "m" },
+    { "Puntas", 122183228433422, 0.0018, -2.1218, -0.0104, "m" },
+    { "Mastil", 102011741254033, 0, -0.0134, -0.088, "b" },
+    { "Diapason", 80186033301435, 0, 0.1566, -0.17, "b" },
+    { "Filete", 133294870740232, 0, 0.1671, -0.181, "w" },
+    { "Incrustaciones", 123155745929932, 0, 0.0024, -0.1865, "w" },
+    { "PalaYin", 86405572960381, 0.1501, 2.1548, -0.09, "b" },
+    { "PalaYang", 81080545652129, -0.1736, 2.0153, -0.09, "w" },
+    { "Negro", 76664890165113, -0.3581, -2.1855, -0.181, "b" },
+    { "Blanco", 97783404636161, 0.1371, -2.1141, -0.215, "w" },
+    { "Cuerdas", 121061344614777, 0.0048, -0.23, -0.2055, "m" },
+}
+-- Arma la guitarra una sola vez (baja las 16 mallas juntas) y después se clona. Devuelve nil si alguna no cargó.
+function YYGuitarTemplate()
+    if YYGuitarModel then return YYGuitarModel end
+    if YYGuitarLoading then
+        while YYGuitarLoading do task.wait(0.05) end
+        return YYGuitarModel
+    end
+    YYGuitarLoading = true
+    local model = Instance.new("Model")
+    model.Name = "EmoteModel"
+    local handle = Instance.new("Part")
+    handle.Name = "Handle"
+    handle.Size = Vector3.new(0.2, 0.2, 0.2)
+    handle.Transparency = 1
+    handle.CanCollide, handle.CanTouch, handle.CanQuery, handle.Massless = false, false, false, true
+    handle.CastShadow = false
+    handle.Parent = model
+    local looks = {
+        t = { Color3.new(1, 1, 1), Enum.Material.SmoothPlastic, 0.06 },
+        n = { Color3.fromRGB(225, 236, 255), Enum.Material.Neon, 0 },
+        m = { Color3.fromRGB(196, 200, 210), Enum.Material.SmoothPlastic, 0.35 },
+        w = { Color3.fromRGB(240, 240, 238), Enum.Material.SmoothPlastic, 0.05 },
+        b = { Color3.fromRGB(14, 14, 17), Enum.Material.SmoothPlastic, 0.08 },
+    }
+    local pending, failed = #YYGuitarParts, nil
+    for _, info in ipairs(YYGuitarParts) do
+        task.spawn(function()
+            local ok, err = pcall(function()
+                local part = game:GetService("AssetService"):CreateMeshPartAsync(
+                    Content.fromUri("rbxassetid://" .. string.format("%d", info[2])),
+                    { CollisionFidelity = Enum.CollisionFidelity.Box })
+                local look = looks[info[6]]
+                part.Name = "Guitar" .. info[1]
+                part.Color, part.Material, part.Reflectance = look[1], look[2], look[3]
+                if info[7] then part.TextureID = info[7] end
+                part.CanCollide, part.CanTouch, part.CanQuery, part.Massless = false, false, false, true
+                part.CastShadow = info[6] == "t"
+                local weld = Instance.new("Weld")
+                weld.Part0, weld.Part1, weld.C0 = handle, part, CFrame.new(info[3], info[4], info[5])
+                weld.Parent = part
+                part.Parent = model
+            end)
+            if not ok then failed = tostring(err) end
+            pending = pending - 1
+        end)
+    end
+    local limit = os.clock() + 20
+    while pending > 0 and os.clock() < limit do task.wait(0.05) end
+    if pending > 0 or failed then
+        warn("[Yin Yang] No se pudo cargar la guitarra: " .. (failed or "tardó demasiado"))
+        model:Destroy()
+    else
+        YYGuitarModel = model
+    end
+    YYGuitarLoading = false
+    return YYGuitarModel
+end
+
+function YYSpawnGuitar(rig, epoch)
+    local template = YYGuitarTemplate()
+    if not template or epoch ~= emoteGeneration or not rig.Parent then return end
+    local arm = rig:FindFirstChild("Left Arm", true)
+    if not arm then return end
+    local clone = template:Clone()
+    local handle = clone.Handle
+    local motor = Instance.new("Motor6D")
+    motor.Name = "Handle"
+    motor.C0 = CFrame.new(0.0410614, -0.997284, 0.139328, 0, 0, 1, 1, 0, 0, 0, 1, 0)
+    motor.C1 = CFrame.new(0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+    handle.CFrame = arm.CFrame * motor.C0 * motor.C1:Inverse()
+    motor.Part0, motor.Part1 = arm, handle
+    motor.Parent = clone
+    clone.Parent = rig
+    table.insert(activeProps, clone)
+end
+
 function spawnEmoteProps(emote, rig, expectedEpoch)
+    if emote.emoteName == "YinYangGuitar" then
+        return YYSpawnGuitar(rig, expectedEpoch or emoteGeneration)
+    end
     local cacheKey = emote.emoteKey or emote.emoteName
     local mod = emoteModuleCache[cacheKey]
     if not mod and emote.emoteName == "Broom" then
