@@ -193,7 +193,7 @@ local EMOTES = {
     { label = "Banger",          animId = "rbxassetid://89805417778763",  soundId = "", emoteName = "Banger"         },
     { label = "Broom of Doom",   animId = "rbxassetid://112692937680187", soundId = "", emoteName = "Broom"          },
     { label = "Bold March",      animId = "rbxassetid://89755710041366",  soundId = "", emoteName = "BoldMarch"      },
-    { label = "Yin Yang Guitar", animId = "rbxassetid://111570274714712", soundId = "rbxassetid://114846968069031", emoteName = "YinYangGuitar" },
+    { label = "Yin Yang Guitar", animId = "rbxassetid://111570274714712", soundId = "", emoteName = "YinYangGuitar" },
 }
 
 local IDLE_IDS = {

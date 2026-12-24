@@ -236,6 +236,7 @@ do
         ["WinterRide"] = 1837309597,
         ["Writhing"] = 1840686367,
         ["Xylobone"] = 1843700415,
+        ["YinYangGuitar"] = { 126689739383509, 1837657244 }, -- las 2 canciones de Krampus Rockin' Stride (evento XMAS26)
         ["ZenSerenity"] = 1847476575,
         ["ZombieStride"] = 1131937949,
     }
