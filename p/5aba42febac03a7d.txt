@@ -277,64 +277,6 @@ local speedHookDiagLabel = TabEmote:CreateLabel(
     11
 )
 
--- v91 (pedido de Nick): PRUEBA "¿los demás ven el emote?". Reproduce la animación del emote elegido en la lista de
--- abajo (cambio de emote) en tu PERSONAJE REAL (LocalPlayer.Character), no en la copia visual de workspace.Rigs
--- (esa la arma cada cliente con RigService y nunca le llega a nadie). Dura 10 s. Si el amigo la ve, las animaciones
--- de tu personaje real llegan a los demás. En la consola queda "[Prueba emote]" con lo que pasó de tu lado.
-do
-    local busy = false
-    local function runTest()
-        if busy then return end
-        local emote = EmoteState.emoteIdx and EMOTES[EmoteState.emoteIdx]
-        if not emote or not emote.animId or emote.animId == "" then
-            notifyLoadStatus("Elegí primero un emote de la lista de abajo.", 4, "Pick an emote from the list below first.")
-            return
-        end
-        local char = LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local animator = hum and hum:FindFirstChildOfClass("Animator")
-        if not animator then
-            print("[Prueba emote] tu personaje real no tiene Humanoid/Animator:", char and char:GetFullName() or "sin personaje")
-            notifyLoadStatus("Tu personaje no tiene Animator: la prueba no se puede hacer.", 5, "Your character has no Animator: can't run the test.")
-            return
-        end
-        busy = true
-        local anim = Instance.new("Animation")
-        anim.AnimationId = emote.animId
-        anim.Parent = hum
-        local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
-        if not ok or not track then
-            print("[Prueba emote] no se pudo cargar la animación:", tostring(track))
-            anim:Destroy()
-            busy = false
-            return
-        end
-        track.Priority = Enum.AnimationPriority.Action
-        track.Looped = true
-        track:Play()
-        print("[Prueba emote] reproduciendo", emote.animId, "en", char:GetFullName(), "(10 s)")
-        notifyLoadStatus("Prueba 10 s: pedile a tu amiga que mire tu personaje.", 5, "10 s test: ask your friend to look at your character.")
-        task.delay(1, function()
-            print("[Prueba emote] a 1 s, de tu lado sigue sonando:", tostring(track.IsPlaying))
-        end)
-        task.delay(10, function()
-            pcall(function() track:Stop(0.2) end)
-            pcall(function() anim:Destroy() end)
-            print("[Prueba emote] terminó")
-            busy = false
-        end)
-    end
-    TabEmote:CreateButton("Prueba: ¿lo ven los demás?", "Test: can others see it?", function()
-        task.spawn(function()
-            local ok, err = pcall(runTest)
-            if not ok then
-                busy = false
-                print("[Prueba emote] error:", tostring(err))
-            end
-        end)
-    end)
-end
-
 local function TryHookSpeedMultiplier()
     if speedMultiplierHooked then return end
     pcall(SetupSpeedMultiplierHook)
