@@ -367,6 +367,14 @@ YYAvatarBodyOverrides = nil -- lo completa la sección "PARTES CORPORALES" (Cust
 -- 24/12 (reporte "Catalog bugged"): de a un cambio de avatar por vez. Catálogo, Korblox, "aplicar avatar" y el vigilante leen la
 -- descripción del rig, la cambian y la vuelven a poner (la carga tarda): si dos se pisaban, un objeto se perdía del rig pero
 -- quedaba guardado, y volvía a aparecer solo en el próximo rig. El dueño es el hilo (puede llamarse anidado).
+YYAvatarHiddenHead = nil -- lo que escondió "Headless + Deleted" (propiedad -> ids); se guarda con el look y vuelve al apagarlo
+function YYAvatarJoinIds(a, b)
+    local out = {}
+    for id in (tostring(a or "") .. "," .. tostring(b or "")):gmatch("%d+") do
+        if not table.find(out, id) then out[#out + 1] = id end
+    end
+    return table.concat(out, ",")
+end
 YYAvatarOwner = nil
 function YYAvatarWaitFree()
     local t0 = os.clock()
@@ -398,6 +406,7 @@ function YYAvatarRemember(desc, fromUsername)
             if look.props[p] ~= nil and original ~= nil then look.props[p] = original end
         end
     end
+    for p, ids in pairs(YYAvatarHiddenHead or {}) do look.props[p] = YYAvatarJoinIds(ids, look.props[p]) end
     for _, p in ipairs(YYAvatarColorProps) do
         pcall(function()
             local c = desc[p]

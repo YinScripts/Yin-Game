@@ -501,6 +501,7 @@ local function build(mainFrame, host)
     end
     leftButton("Restablecer", "Reset", -70, "Accent", function()
         if AC.Original and not AC.Busy then
+            YYAvatarHiddenHead = nil
             task.spawn(applyDescription, AC.Original:Clone(), "Avatar restablecido.", "Avatar reset.")
         end
     end)
@@ -508,6 +509,7 @@ local function build(mainFrame, host)
         YYAvatarWaitFree()
         local desc = currentDescription()
         if not desc or AC.Busy then return end
+        YYAvatarHiddenHead = nil
         for _, map in pairs(ASSET_PROPS) do
             if map[2] then
                 desc[map[1]] = ""

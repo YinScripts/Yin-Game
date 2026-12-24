@@ -165,6 +165,14 @@ local function toggleAsset(id, assetType, name)
     end
     id = tostring(id)
     name = tostring(name or id)
+    -- si lo había escondido "Headless + Deleted", desde ahora manda lo que toques acá
+    local hidden = YYAvatarHiddenHead and YYAvatarHiddenHead[map[1]]
+    if hidden then
+        local keep = idList(hidden)
+        local at = table.find(keep, id)
+        if at then table.remove(keep, at) end
+        YYAvatarHiddenHead[map[1]] = table.concat(keep, ",")
+    end
     local removed
     if map[2] then
         local list = idList(desc[map[1]])

@@ -128,6 +128,7 @@ HeadlessDeletedToggle = TabAvatar:CreateToggle(
             end
             return
         end
+        pcall(YYAvatarLocked, YYAvatarHideHead, enabled)
         pcall(YYAvatarBump)
         if enabled then
             local visualRig = GetAvatarVisualHumanoid()

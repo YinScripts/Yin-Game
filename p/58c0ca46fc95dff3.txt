@@ -500,6 +500,7 @@ function YYAvatarResetSkin()
         for key in pairs(YYAvatarBodyOverrides) do YYAvatarBodyOverrides[key] = nil end
     end
     YYPersist.Data.avatar = nil
+    YYAvatarHiddenHead = nil
     YYPersist.Data.avatarRemoved = nil -- v75
     for key, value in pairs(YYPersist.Data.opts) do
         if value == true and string.sub(key, 1, 9) == "Avatar|T|" then YYPersist.Data.opts[key] = false end
@@ -641,6 +642,29 @@ function YYAvatarApplyPart(humanoid, description)
     end
     warn("[Avatar] ApplyDescription (pieza):", err)
     return false, tostring(err)
+end
+
+-- "Headless + Deleted": sombreros, pelo y cara se sacan también de la descripción del rig. Antes solo se borraban las piezas y el
+-- catálogo los seguía dando por puestos (había que tocarlos dos veces). Al apagarlo vuelven.
+function YYAvatarHideHead(enabled)
+    local rig, humanoid = GetAvatarVisualHumanoid()
+    local ok, desc = pcall(function() return humanoid:GetAppliedDescription() end)
+    if not (rig and ok and desc) then
+        if not enabled then YYAvatarHiddenHead = nil end
+        return
+    end
+    local hidden, changed = YYAvatarHiddenHead or {}, false
+    for _, p in ipairs({ "HatAccessory", "HairAccessory", "FaceAccessory" }) do
+        local from = enabled and desc[p] or hidden[p]
+        if from and from ~= "" then
+            changed = true
+            local all = YYAvatarJoinIds(hidden[p], desc[p])
+            if enabled then hidden[p] = all end
+            desc[p] = enabled and "" or all
+        end
+    end
+    YYAvatarHiddenHead = enabled and hidden or nil
+    if changed then YYAvatarApplyPart(humanoid, desc) end
 end
 
 function ApplyCustomBodyPart(partInfo, enabled)

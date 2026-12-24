@@ -53,6 +53,7 @@ function ApplyAvatarByUsername()
     end
 
     if type(YYAvatarBodyOverrides) == "table" then YYAvatarBodyOverrides.RightLeg = nil end
+    YYAvatarHiddenHead = nil
     pcall(YYAvatarRemember, descriptionOrError, true)
     pcall(YYAvatarReapplyToggles) -- Korblox / Headless + Deleted siguen puestos sobre el avatar nuevo
     pcall(YYAvatarBump, visualRig)
