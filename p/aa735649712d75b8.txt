@@ -1,22 +1,3 @@
-        end
-    end
-end
-
-local autoSpawnLoopStarted = false
-local function StartAutoSpawnLoop()
-    if autoSpawnLoopStarted then return end
-    autoSpawnLoopStarted = true
-
-    task.spawn(function()
-        while true do
-            if Config.EnableAutoForceSpawn then
-                pcall(applyAutoSpawn)
-            end
-            task.wait(0.2)
-        end
-    end)
-end
-
 StartAutoSpawnLoop()
 end -- fin del bloque de locales
 

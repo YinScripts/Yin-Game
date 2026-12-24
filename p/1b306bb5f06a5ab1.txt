@@ -669,8 +669,11 @@ print("OK REVIVE AURA: Function loaded successfully")
 
 do -- bloque de locales: libera 7 variables locales del script principal
 local SetPlayerModeRemote = nil
-local autoSpawnLastFired  = 0
-local AUTO_SPAWN_COOLDOWN = 3
+-- 24/12 (medido en vivo): el servidor tarda ~0,7 s en levantarte desde que le llega el pedido. Antes se miraba cada 0,2 s y había
+-- 3 s de espera fija (también para una segunda caída o si el pedido se perdía: el remoto es Unreliable). Ahora sale en el mismo
+-- cuadro en que caés. Va UN solo pedido por caída: si se repite, el servidor te reaparece dos veces y te cambia de lugar.
+local autoSpawnMine, autoSpawnLooked = nil, 0
+local autoSpawnAsked, autoSpawnAt = nil, 0
 
 local function GetSetPlayerModeRemote()
     if SetPlayerModeRemote then return SetPlayerModeRemote end
@@ -684,31 +687,45 @@ local function GetSetPlayerModeRemote()
 end
 
 local function applyAutoSpawn()
-    if not Config.EnableAutoForceSpawn then return end
-
-    local now = tick()
-    if now - autoSpawnLastFired < AUTO_SPAWN_COOLDOWN then return end
-
-    local charService = FindCharService()
-    if not charService then return end
-
-    local ok, chars = pcall(function() return charService:GetCharacters() end)
-    if not ok or not chars then return end
-
-    for i = 1, #chars do
-        local v = chars[i]
-        if type(v) == "table" and v.Done and v.Local then
-            local okState, isDowned = pcall(function()
-                return v.State and v.State.State == "Downed"
-            end)
-            if okState and isDowned then
-                autoSpawnLastFired = now
-                local remote = GetSetPlayerModeRemote()
-                if remote then
-                    pcall(function() remote:FireServer(true) end)
-                    print("✓ [AutoSpawn] Downed state detected — Force Spawn fired")
-                else
-                    warn("[AutoSpawn] SetPlayerMode remote not found")
-                end
+    local now = os.clock()
+    if now - autoSpawnLooked > 0.1 or not autoSpawnMine then
+        autoSpawnLooked = now
+        autoSpawnMine = nil
+        local charService = FindCharService()
+        local chars = charService and charService:GetCharacters() or {}
+        for i = 1, #chars do
+            local v = chars[i]
+            if type(v) == "table" and v.Local then
+                if v.Done then autoSpawnMine = v end
+                break
             end
-            break
+        end
+    end
+    local mine = autoSpawnMine
+    if not mine or not mine.State or mine.State.State ~= "Downed" then return end
+    -- mismo personaje todavía caído: solo se reintenta si ya tendría que haber respondido
+    if autoSpawnAsked == mine and now - autoSpawnAt < 1.1 + math.clamp(GetServerPing(), 0, 1) * 1.5 then return end
+    local remote = GetSetPlayerModeRemote()
+    if not remote then return end
+    autoSpawnAsked, autoSpawnAt = mine, now
+    remote:FireServer(true)
+end
+
+local autoSpawnLoopStarted = false
+local function StartAutoSpawnLoop()
+    if autoSpawnLoopStarted then return end
+    autoSpawnLoopStarted = true
+
+    task.spawn(function()
+        while true do
+            if Config.EnableAutoForceSpawn then
+                pcall(applyAutoSpawn)
+                RunService.Heartbeat:Wait()
+            else
+                autoSpawnMine, autoSpawnAsked = nil, nil
+                task.wait(0.2)
+            end
+        end
+    end)
+end
+
