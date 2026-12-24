@@ -1,6 +1,6 @@
 -- 24/12: las partes se bajan de un commit fijo. Con "main", GitHub guarda cada archivo unos 5 minutos: justo despues de publicar se
 -- mezclaban partes viejas con la lista nueva y no abria. Si GitHub falla o esta bloqueado, se usa la copia de jsDelivr.
-local commit = "a369aac2dd0a725856295a1e40cfe1e5d6070cf9"
+local commit = "7f9e40abf802bf0fc6c33210e38275116f962377"
 local bases = {
     "https://raw.githubusercontent.com/YinScripts/Yin-Game/" .. commit .. "/",
     "https://cdn.jsdelivr.net/gh/YinScripts/Yin-Game@" .. commit .. "/",
