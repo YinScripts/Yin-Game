@@ -701,6 +701,22 @@ do
             end)
         end
     end
+    -- si un emote se corta mientras su entrada se está descargando, Roblox la reproduce igual cuando llega y queda encima de todo:
+    -- se paran las animaciones de emotes que no sean del que está activo
+    local function sweep(rig)
+        local human = rig and rig:FindFirstChildOfClass("Humanoid")
+        local animator = human and human:FindFirstChildOfClass("Animator")
+        if not animator then return end
+        local live = E.Live
+        local mine = {}
+        if live and live.Active then for _, track in pairs(live.Animations) do mine[track] = true end end
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            local anim = track.Animation
+            if anim and not mine[track] and anim:IsDescendantOf(RS.Items) and (track.Priority == Enum.AnimationPriority.Action3 or track.Priority == Enum.AnimationPriority.Action4) then
+                track:Stop(0)
+            end
+        end
+    end
     function E.OnNew(obj, slot)
         if obj.Character ~= LocalPlayer.Character then return end
         if slot ~= nil and slot ~= 0 and slot ~= 1 then return end -- invitado en un emote de a dos
@@ -709,6 +725,16 @@ do
         obj.Init = function(self, holder) -- se guarda quién lo maneja, para poder rehacerlo si cambias de emote
             self.YYHolder = holder
             return Class.Init(self, holder)
+        end
+        obj.Deactivate = function(self, ...)
+            local rig = self.Rig
+            Class.Deactivate(self, ...)
+            task.spawn(function()
+                for _, seconds in ipairs({ 0.3, 0.7, 2, 4 }) do
+                    task.wait(seconds)
+                    pcall(sweep, rig)
+                end
+            end)
         end
         if E.Pick then dress(obj, E.Pick) end
     end
