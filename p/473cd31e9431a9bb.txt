@@ -745,6 +745,16 @@ do
         E.Paint()
     end
 
+    function E.Stage()
+        local gui = LocalPlayer:WaitForChild("PlayerGui")
+        local stage = gui:FindFirstChild("YYEvadeStage")
+        if not stage then
+            stage = Instance.new("ScreenGui")
+            stage.Name, stage.Enabled, stage.ResetOnSpawn, stage.Parent = "YYEvadeStage", false, false, gui
+        end
+        return stage
+    end
+
     local list = nil
     function E.List()
         if list then return list end
@@ -844,9 +854,18 @@ do
                         pcall(function() view = RS.Client.UI.Game.EmoteWheel.Preview:Clone() end)
                         view = view or Instance.new("ViewportFrame")
                         view.BackgroundTransparency, view.AnchorPoint, view.Visible, view.ZIndex = 1, Vector2.zero, true, 11
-                        view.Position, view.Size, view.Parent = UDim2.fromOffset(2, 2), UDim2.new(1, -4, 1, -34), c.Card
+                        view.Position, view.Size, view.Parent = UDim2.fromOffset(2, 2), UDim2.fromOffset(120, 86), E.Stage()
                         c.View = view
-                        task.spawn(pcall, ItemVisual.Model, item.Id, view)
+                        -- el código de Evade no puede tocar nada adentro de nuestra ventana: arma la vista en PlayerGui y recién lista se muda
+                        task.spawn(function()
+                            local ok = pcall(ItemVisual.Model, item.Id, view)
+                            local limit = os.clock() + 12
+                            while ok and c.View == view and not view:FindFirstChildWhichIsA("Model", true) and os.clock() < limit do task.wait(0.1) end
+                            task.wait(0.4)
+                            if c.View ~= view or not c.Card.Parent then view:Destroy() return end
+                            view.Size, view.Parent = UDim2.new(1, -4, 1, -34), c.Card
+                            view.ImageTransparency = 0
+                        end)
                     end
                 end
             end
@@ -918,6 +937,7 @@ do
                 end
                 task.wait(0.3)
             end
+            for _, c in ipairs(cards) do if c.View then pcall(c.View.Destroy, c.View) end end
             if G.YYEvade == E and E.Pick then E.Set(nil) end
         end)
     end
