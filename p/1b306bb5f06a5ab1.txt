@@ -517,19 +517,23 @@ function applyAutoTicket()
     local speedMult = math.clamp(tonumber(Config.AutoTicketSpeed) or 100, 25, 400) / 100 -- fix9: 100 = igual que antes
     local duration = (0.5 + math.clamp(GetServerPing(), 0, 0.5)) / speedMult
 
+    local found = false
     for i = 1, #contexts do
         if not Config.EnableAutoTicket then return end
         local ctx = contexts[i]
 
         if type(ctx) == "table" and ctx.CollectableIDs then
-            for _, collectable in pairs(ctx.CollectableIDs) do
+            for id, collectable in pairs(table.clone(ctx.CollectableIDs)) do
                 if not Config.EnableAutoTicket then return end
 
                 local ok, position = pcall(function()
                     return collectable.CollectableData.Position
                 end)
 
-                if ok and position then
+                -- 24/12: en la misma lista Evade ahora pone puntos, tokens y notas, con posición CFrame: CFrame.new(CFrame) daba error y
+                -- cortaba todo antes del primer ticket. Los tickets son los de Vector3. Los que ya juntó otro (salieron de la lista) se saltean
+                if ok and typeof(position) == "Vector3" and ctx.CollectableIDs[id] == collectable then
+                    found = true
                     local char = LocalPlayer.Character
                     local root = char and char:FindFirstChild("HumanoidRootPart")
                     if root then
@@ -543,6 +547,12 @@ function applyAutoTicket()
                 end
             end
         end
+    end
+    -- hay tickets en el mapa pero la lista guardada no los tiene: es de una partida anterior, se busca de nuevo
+    if not found then
+        pcall(function()
+            if #workspace.Effects.Tickets:GetChildren() > 0 then AutoTicketContexts = nil end
+        end)
     end
 end
 
