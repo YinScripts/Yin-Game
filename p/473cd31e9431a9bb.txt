@@ -692,7 +692,7 @@ do
         local length = obj.EmoteInfo and tonumber(obj.EmoteInfo.Length) or 0
         if length > 0 then
             task.spawn(function()
-                local limit = os.clock() + 10
+                local limit = os.clock() + 30
                 while obj.Active and obj.YYPick == pick and not (obj.Animations and obj.Animations.Animation) and os.clock() < limit do task.wait(0.1) end
                 task.wait(length)
                 if obj.Active and obj.YYPick == pick and E.Live == obj then
@@ -706,6 +706,10 @@ do
         if slot ~= nil and slot ~= 0 and slot ~= 1 then return end -- invitado en un emote de a dos
         obj.YYReal = obj.EmoteModule
         E.Live = obj
+        obj.Init = function(self, holder) -- se guarda quién lo maneja, para poder rehacerlo si cambias de emote
+            self.YYHolder = holder
+            return Class.Init(self, holder)
+        end
         if E.Pick then dress(obj, E.Pick) end
     end
     if Class and type(Class.new) == "function" and not G.YYEvadeHooked then
@@ -725,14 +729,9 @@ do
     -- si ya estás haciendo un emote, cambia en el momento
     function E.Refresh()
         local obj = E.Live
-        if not (obj and obj.Active and obj.YYReal) then return end
-        pcall(function()
-            obj:Deactivate()
-            obj.Idle, obj.Moving, obj.UpdateModule = nil, nil, nil
-            obj.Active = true
-            dress(obj, E.Pick)
-            task.spawn(function() obj:Activate(false) end)
-        end)
+        if not (obj and obj.Active and obj.YYHolder and obj.YYHolder.Emote == obj) then return end
+        -- uno nuevo (no el mismo objeto): si el anterior estaba en su entrada, su hilo le pisaba la animación al nuevo
+        task.spawn(pcall, obj.YYHolder.RegistryTermUpdated, obj.YYHolder, "Emote")
     end
     function E.Paint()
         for _, painter in ipairs(E.Painters) do pcall(painter) end
