@@ -678,7 +678,7 @@ function YYMemeGet(key)
     while YYMemeLoading[key] do task.wait() end
     if YYMemeCache[key] then return YYMemeCache[key] end
     YYMemeLoading[key] = true
-    local ref = "7c0638d50fe973fbc718d2e2438603225f73b83b"
+    local ref = "37512bda961ffa8cdf167936a830060c79c4b11c"
     local lastError = nil
     for _, url in ipairs({ "https://raw.githubusercontent.com/YinScripts/Yin-UI/" .. ref .. "/", "https://cdn.jsdelivr.net/gh/YinScripts/Yin-UI@" .. ref .. "/" }) do
         local ok, data = pcall(function()
