@@ -714,7 +714,7 @@ function YYMemeGet(key)
     return YYMemeCache[key]
 end
 
-function YYMemeProp(prop, rig)
+function YYMemeProp(prop)
     local made = {}
     local model = Instance.new("Model")
     model.Name = "EmoteModel"
@@ -765,6 +765,17 @@ function YYMemeProp(prop, rig)
     return model, root
 end
 
+-- al elegirlo se arma y se descarta el objeto: así la malla ya está bajada cuando hacés el emote
+function YYMemePreload(key)
+    local data = YYMemeGet(key)
+    for _, variant in ipairs(data and data.Variants or {}) do
+        for _, prop in ipairs(variant.Props) do
+            local ok, model = pcall(YYMemeProp, prop)
+            if ok then model:Destroy() end
+        end
+    end
+end
+
 -- devuelve algo que se corta igual que una animación (Stop), para que la limpieza de emotes no cambie
 function YYMemePlay(emote, rig, epoch)
     local track = { Stopped = false }
@@ -808,7 +819,7 @@ function YYMemePlay(emote, rig, epoch)
             step()
         end)
         for _, prop in ipairs(variant.Props) do
-            local ok, model, root = pcall(YYMemeProp, prop, rig)
+            local ok, model, root = pcall(YYMemeProp, prop)
             local part = prop.Part == "HumanoidRootPart" and hrp or rig:FindFirstChild(prop.Part)
             if not ok then
                 warn("[Yin Yang] Objeto del emote " .. emote.label .. ": " .. tostring(model))

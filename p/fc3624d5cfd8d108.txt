@@ -368,7 +368,7 @@ getgenv().YYBuildMobileEmoteChanger = function()
         if isSelected then
             EmoteState.emoteIdx = emoteIndexByKey[item.emoteKey]
             if item.emoteKey == "YinYangGuitar" then task.spawn(YYGuitarTemplate) end
-            if item.meme then task.spawn(YYMemeGet, item.meme) end
+            if item.meme then task.spawn(YYMemePreload, item.meme) end
         else
             EmoteState.emoteIdx = nil
             cleanupActiveEmote()
