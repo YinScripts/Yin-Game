@@ -14,6 +14,63 @@ local function notify(es, en, duration)
         game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Yin Yang", Text = spanish and es or en, Duration = duration })
     end)
 end
+-- 24/12 (Nick): Solara y Xeno no son compatibles. Se avisa antes de descargar, con "Cerrar" o "Usar igual".
+-- A otros ejecutores a los que les falten funciones que usa el script solo les sale una notificacion.
+local function executorWarning(name)
+    local choice = nil
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "YinYangExecutorWarning"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 10000
+    local function make(class, props, parent)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do o[k] = v end
+        o.Parent = parent
+        return o
+    end
+    local shade = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.4, BorderSizePixel = 0, Active = true }, gui)
+    local card = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(380, 206),
+        BackgroundColor3 = Color3.fromRGB(16, 16, 18), BorderSizePixel = 0 }, shade)
+    make("UICorner", { CornerRadius = UDim.new(0, 14) }, card)
+    local function text(y, h, font, size, color, value)
+        return make("TextLabel", { Position = UDim2.fromOffset(22, y), Size = UDim2.new(1, -44, 0, h), BackgroundTransparency = 1, Font = font, TextSize = size,
+            TextColor3 = color, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = value }, card)
+    end
+    text(20, 44, Enum.Font.GothamBold, 18, Color3.new(1, 1, 1),
+        spanish and (name .. " no es compatible con Yin Yang") or (name .. " is not compatible with Yin Yang"))
+    text(70, 70, Enum.Font.Gotham, 14, Color3.fromRGB(190, 190, 198), spanish
+        and "A este ejecutor le faltan funciones que el script necesita: puede no abrir, fallar o dejarte sin poder moverte. Te recomendamos usar otro ejecutor."
+        or "This executor is missing functions the script needs: it may not open, fail or leave you unable to move. We recommend using another executor.")
+    local function button(x, bg, fg, value, result)
+        -- Modal = true: suelta el mouse en primera persona (PC) para poder tocar los botones
+        local b = make("TextButton", { Position = UDim2.new(x, x == 0 and 22 or 6, 1, -58), Size = UDim2.new(0.5, -28, 0, 38), BackgroundColor3 = bg, BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = fg, Text = value, Modal = true }, card)
+        make("UICorner", { CornerRadius = UDim.new(0, 10) }, b)
+        b.Activated:Connect(function() choice = choice or result end)
+    end
+    button(0, Color3.fromRGB(42, 42, 48), Color3.fromRGB(215, 215, 220), spanish and "Usar igual" or "Use anyway", "use")
+    button(0.5, Color3.new(1, 1, 1), Color3.new(0, 0, 0), spanish and "Cerrar" or "Close", "close")
+    local shown = type(gethui) == "function" and pcall(function() gui.Parent = gethui() end) and gui.Parent ~= nil
+    if not shown then shown = pcall(function() gui.Parent = game:GetService("CoreGui") end) end
+    if not shown then shown = pcall(function() gui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 10) end) end
+    if not shown or not gui.Parent then return true end
+    while not choice and gui.Parent do task.wait() end
+    pcall(function() gui:Destroy() end)
+    return choice ~= "close"
+end
+local executorName = ""
+pcall(function() executorName = tostring((identifyexecutor or getexecutorname)()) end)
+local unsupported = nil
+for _, name in ipairs({ "Solara", "Xeno" }) do
+    if executorName:lower():find(name:lower(), 1, true) then unsupported = name end
+end
+if unsupported then
+    local ok, continue_ = pcall(executorWarning, unsupported)
+    if ok and not continue_ then return end
+elseif not (getgc and hookfunction and getconnections and firesignal) then
+    notify("A tu ejecutor le faltan funciones: algunas opciones de Yin Yang pueden no andar.", "Your executor is missing functions: some Yin Yang options may not work.", 10)
+end
 -- HttpGet con limite de tiempo: una descarga colgada no deja todo esperando para siempre
 local function download(url, limit)
     local done, ok, data = false, false, "sin respuesta"
