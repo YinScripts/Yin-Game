@@ -238,9 +238,7 @@ do
         ["Xylobone"] = 1843700415,
         ["YinYangGuitar"] = { 126689739383509, 1837657244 }, -- las 2 canciones de Krampus Rockin' Stride (evento XMAS26)
         ["MD_ScarletNoel"] = { 136857220457638, 100158948532987, 1836019934, 1843497734, 139958007305031, 9043018829, 9047440767 },
-        ["MD_NinjaStyle"] = 97658958064965,
         ["MD_Skeleton"] = 135357423706497,
-        ["MD_StreetCat"] = 74943168755265,
         ["ZenSerenity"] = 1847476575,
         ["ZombieStride"] = 1131937949,
     }
