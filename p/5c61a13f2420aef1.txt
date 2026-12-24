@@ -777,14 +777,27 @@ function YYMemePreload(key)
 end
 
 -- devuelve algo que se corta igual que una animación (Stop), para que la limpieza de emotes no cambie
+-- hay una sola a la vez y queda anotada en getgenv: si el script se ejecuta de nuevo con un emote puesto, la copia nueva corta
+-- la de la anterior (si no, el personaje seguía haciendo esa animación para siempre)
+function YYMemeStop()
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    local last = env.YYMemeTrack
+    env.YYMemeTrack = nil
+    if last then pcall(last.Stop, last) end
+end
+YYMemeStop()
 function YYMemePlay(emote, rig, epoch)
-    local track = { Stopped = false }
+    YYMemeStop()
+    local track = { Stopped = false, Props = {} }
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    env.YYMemeTrack = track
     local motors = {}
     function track:Stop()
         if self.Stopped then return end
         self.Stopped = true
         if self.Conn then self.Conn:Disconnect() end
         for _, m in ipairs(motors) do pcall(function() m[1].Transform = CFrame.identity end) end
+        for _, model in ipairs(self.Props) do pcall(function() model:Destroy() end) end
     end
     task.spawn(function()
         local data = YYMemeGet(emote.meme)
@@ -815,7 +828,7 @@ function YYMemePlay(emote, rig, epoch)
             end
         end
         track.Conn = RunService.Stepped:Connect(function()
-            if epoch ~= emoteGeneration or not rig.Parent then track:Stop() return end
+            if epoch ~= emoteGeneration or not inEvadeEmote or not rig.Parent then track:Stop() return end
             step()
         end)
         for _, prop in ipairs(variant.Props) do
@@ -834,6 +847,7 @@ function YYMemePlay(emote, rig, epoch)
                 weld.Parent = model
                 model.Parent = rig
                 table.insert(activeProps, model)
+                table.insert(track.Props, model)
             end
         end
     end)
