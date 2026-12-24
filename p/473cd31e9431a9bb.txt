@@ -780,6 +780,171 @@ do
         return stage
     end
 
+    -- estrellita de favorito en la esquina de cada tarjeta; queda guardado y los favoritos salen primero
+    function E.IsFav(key)
+        local favs = YYPersist.Data.EmoteFavs
+        return type(favs) == "table" and favs[key] == true
+    end
+    function E.Star(card, key, zindex, onChange)
+        local star = YYKitMake("TextButton")
+        star.Name, star.Size, star.Position = "FavStar", UDim2.fromOffset(30, 30), UDim2.fromOffset(0, 0)
+        star.BackgroundTransparency, star.Font, star.TextSize, star.ZIndex = 1, Enum.Font.GothamBold, 17, zindex
+        star.AutoButtonColor = false
+        star:SetAttribute("IgnoreTextEffect", true)
+        local line = Instance.new("UIStroke")
+        line.Color, line.Thickness, line.Transparency, line.Parent = Color3.new(0, 0, 0), 1, 0.5, star
+        local api = { Key = key, Button = star }
+        function api.Paint()
+            local on = api.Key ~= nil and E.IsFav(api.Key)
+            star.Text = on and "★" or "☆"
+            star.TextColor3 = on and Color3.fromRGB(255, 205, 70) or Color3.fromRGB(225, 225, 232)
+        end
+        star.MouseButton1Click:Connect(function()
+            if not api.Key then return end
+            if type(YYPersist.Data.EmoteFavs) ~= "table" then YYPersist.Data.EmoteFavs = {} end
+            YYPersist.Data.EmoteFavs[api.Key] = not E.IsFav(api.Key) and true or nil
+            YYPersistSchedule()
+            api.Paint()
+            onChange()
+        end)
+        star.Parent = card
+        api.Paint()
+        return api
+    end
+
+    -- vista de un emote de MemeDash con el maniquí de Evade (el mismo de sus vistas): se posa en un cuadro de la animación
+    local SHOT = { Scythe = { 0.7, 207 }, Transcendence = { 0.4, 215 }, Helicopter = { 0, 207 }, SpinCat = { 0, 150 }, Broom = { 0.4, 165 },
+        ScarletNoel = { 0.3, 200 }, Skeleton = { 0.5, 190 }, Wand = { 0.2, 200 }, Axe = { 0.6, 150 }, Luna = { 0, 205 }, Bhop = { 0.1, 205 },
+        FrozenAngel = { 0.4, 150 }, SnowBoard = { 0.4, 155 } }
+    function E.MemeView(key)
+        local source = RS.Assets.Items.VisualRigClassic
+        local data = YYMemeGet(key)
+        if not data then return nil end
+        local variant, shot = data.Variants[1], SHOT[key] or { 0.4, 207 }
+        local at = variant.Len / 1000 * shot[1]
+        local names = { TorsoRot = "R", Head = "H", ["Left Arm"] = "LA", ["Right Arm"] = "RA", ["Left Leg"] = "LL", ["Right Leg"] = "RL" }
+        local rig = source:Clone()
+        local root = rig:FindFirstChild("HumanoidRootPart")
+        root.CFrame = CFrame.identity
+        local motors, placed = {}, { [root] = true }
+        for _, m in ipairs(rig:GetDescendants()) do
+            if m:IsA("Motor6D") and m.Part0 and m.Part1 then motors[#motors + 1] = m end
+        end
+        for _ = 1, 5 do
+            for _, m in ipairs(motors) do
+                if placed[m.Part0] and not placed[m.Part1] then
+                    local cf, frames = CFrame.identity, variant.Tracks[names[m.Part1.Name] or ""]
+                    if frames then
+                        local i = 1
+                        while frames[i + 1] and frames[i + 1][1] <= at do i = i + 1 end
+                        local a, b = frames[i], frames[i + 1]
+                        cf = a[3]
+                        if b and not a[2] and at > a[1] then cf = cf:Lerp(b[3], (at - a[1]) / (b[1] - a[1])) end
+                    end
+                    m.Part1.CFrame = m.Part0.CFrame * m.C0 * cf * m.C1:Inverse()
+                    placed[m.Part1] = true
+                end
+            end
+        end
+        for _, inst in ipairs(rig:GetDescendants()) do
+            if inst:IsA("JointInstance") then inst:Destroy() elseif inst:IsA("BasePart") then inst.Anchored = true end
+        end
+        for _, prop in ipairs(variant.Props) do
+            local ok, model, handle = pcall(YYMemeProp, prop)
+            local part = ok and rig:FindFirstChild(prop.Part)
+            if part then
+                model:PivotTo(part.CFrame * prop.C0 * handle.CFrame:ToObjectSpace(model:GetPivot()))
+                for _, inst in ipairs(model:GetDescendants()) do if inst:IsA("BasePart") then inst.Anchored = true end end
+                model.Parent = rig
+            end
+        end
+        local view = Instance.new("ViewportFrame")
+        view.Name, view.BackgroundTransparency, view.BorderSizePixel = "MemeView", 1, 0
+        view.Ambient, view.LightColor, view.LightDirection = Color3.fromRGB(200, 200, 200), Color3.fromRGB(140, 140, 140), Vector3.new(-1, -1, 1)
+        local yaw = math.rad(shot[2])
+        local out = Vector3.new(-math.sin(yaw), 0.21, math.cos(yaw)).Unit
+        local look = CFrame.lookAt(out, Vector3.zero)
+        local points, low, high = {}, Vector3.one * 1e6, Vector3.one * -1e6
+        for _, inst in ipairs(rig:GetDescendants()) do
+            if inst:IsA("BasePart") and inst.Transparency < 1 then
+                for x = -1, 1, 2 do for y = -1, 1, 2 do for z = -1, 1, 2 do
+                    local p = look:VectorToObjectSpace(inst.CFrame * (inst.Size * Vector3.new(x, y, z) / 2))
+                    points[#points + 1] = p
+                    low, high = low:Min(p), high:Max(p)
+                end end end
+            end
+        end
+        local camera, mid = Instance.new("Camera"), (low + high) / 2
+        camera.FieldOfView = 30
+        local tall, far = math.tan(math.rad(15)), 1
+        for _, p in ipairs(points) do
+            far = math.max(far, p.Z - mid.Z + math.max(math.abs(p.Y - mid.Y) / tall, math.abs(p.X - mid.X) / (tall * 1.25)))
+        end
+        camera.CFrame = look.Rotation * CFrame.new(mid + Vector3.new(0, 0, far * 1.06))
+        local world = Instance.new("WorldModel")
+        rig.Parent, world.Parent, camera.Parent = world, view, view
+        view.CurrentCamera = camera
+        return view
+    end
+
+    -- grilla de siempre: estrella en cada tarjeta y vistas de MemeDash (solo las que se ven en pantalla; al alejarse se sueltan)
+    function E.DressGrid(controller, items)
+        local cards, n = {}, 0
+        for _, card in ipairs(controller.Holder:GetChildren()) do
+            if card:IsA("Frame") then
+                n = n + 1
+                cards[n] = { Card = card, Item = items[n], Image = card:FindFirstChildWhichIsA("ImageLabel"), Index = n }
+            end
+        end
+        local function order()
+            for _, c in ipairs(cards) do c.Card.LayoutOrder = c.Index + (E.IsFav("G:" .. c.Item.emoteKey) and 0 or 1000) end
+        end
+        for _, c in ipairs(cards) do
+            E.Star(c.Card, "G:" .. c.Item.emoteKey, 13, order)
+            if c.Item.meme and c.Image then c.Image.ImageTransparency = 1 end
+        end
+        order()
+        local scroll = controller.Holder:FindFirstAncestorWhichIsA("ScrollingFrame")
+        task.spawn(function()
+            while controller.Holder:IsDescendantOf(game) do
+                local shown, node = true, controller.Holder
+                while node and node:IsA("GuiObject") do
+                    if not node.Visible then shown = false break end
+                    node = node.Parent
+                end
+                if shown and scroll then
+                    local top, tall = scroll.AbsolutePosition.Y, scroll.AbsoluteSize.Y
+                    for _, c in ipairs(cards) do
+                        if c.Item.meme and c.Image then
+                            local y, h = c.Card.AbsolutePosition.Y - top, c.Card.AbsoluteSize.Y
+                            if y < tall + 40 and y + h > -40 then
+                                if not c.View and not c.Busy and not c.Failed then
+                                    c.Busy = true
+                                    task.spawn(function()
+                                        local ok, view = pcall(E.MemeView, c.Item.meme)
+                                        if ok and view then
+                                            view.Size, view.Position, view.ZIndex, view.Parent = c.Image.Size, c.Image.Position, 10, c.Card
+                                            c.View = view
+                                        else -- sin conexión: queda el ícono dibujado
+                                            c.Failed = true
+                                            c.Image.ImageTransparency = 0
+                                            if not ok then warn("[Yin Yang] vista de " .. c.Item.meme .. ": " .. tostring(view)) end
+                                        end
+                                        c.Busy = false
+                                    end)
+                                end
+                            elseif c.View and (y > tall * 3 or y + h < -tall * 2) then
+                                c.View:Destroy()
+                                c.View = nil
+                            end
+                        end
+                    end
+                end
+                task.wait(0.25)
+            end
+        end)
+    end
+
     local list = nil
     function E.List()
         if list then return list end
@@ -795,15 +960,21 @@ do
                     pcall(function() many = Content.Has(module, "Selection") end)
                     local item = { Id = entry.Id, Module = module, Name = name, Many = many }
                     item.Key = string.lower((name .. module.Name):gsub("[%s%p]", ""))
+                    item.Fav = "E:" .. module.Name
                     list[#list + 1] = item
                 end
             end
         end)
-        table.sort(list, function(a, b)
+        E.Sort(list)
+        return list
+    end
+    function E.Sort(what)
+        table.sort(what, function(a, b)
+            local favA, favB = E.IsFav(a.Fav), E.IsFav(b.Fav)
+            if favA ~= favB then return favA end
             if a.Name:lower() ~= b.Name:lower() then return a.Name:lower() < b.Name:lower() end
             return a.Id < b.Id
         end)
-        return list
     end
 
     function E.Build(page, onPick)
@@ -833,7 +1004,8 @@ do
             badge.TextXAlignment, badge.ZIndex = Enum.TextXAlignment.Right, 14
             local button = YYKitMake("TextButton")
             button.Size, button.BackgroundTransparency, button.Text, button.ZIndex, button.Parent = UDim2.fromScale(1, 1), 1, "", 15, card
-            cards[i] = { Card = card, Stroke = stroke, Label = label, Badge = badge, Button = button }
+            cards[i] = { Card = card, Stroke = stroke, Label = label, Badge = badge, Button = button,
+                Star = E.Star(card, nil, 16, function() E.Sort(items) E.Paint() end) }
         end
 
         local nav = YYKitMake("Frame")
@@ -849,6 +1021,8 @@ do
             for i, c in ipairs(cards) do
                 local item = found[(at - 1) * PER_PAGE + i]
                 c.Card.Visible = item ~= nil
+                c.Star.Key = item and item.Fav
+                c.Star.Paint()
                 if item then
                     local on = E.Pick ~= nil and E.Pick.Id == item.Id
                     c.Card:SetAttribute("ThemeRole", on and "Accent" or "Secondary")
@@ -865,7 +1039,11 @@ do
             end
             counter.Text = at .. " / " .. pages() .. "  (" .. #found .. ")"
         end
-        E.Painters[#E.Painters + 1] = paint
+        E.Painters[#E.Painters + 1] = function()
+            if found ~= items then E.Sort(found) end
+            dirty = true -- al marcar un favorito cambia el orden; draw solo rehace las tarjetas que cambiaron
+            paint()
+        end
 
         -- la vista 3D es la misma que usa Evade en su rueda; solo se arman las 9 que se ven
         local function draw()

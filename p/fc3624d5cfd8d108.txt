@@ -388,6 +388,8 @@ getgenv().YYBuildMobileEmoteChanger = function()
             end
         end
     end)
+    local okDress, errDress = pcall(function() getgenv().YYEvade.DressGrid(EmoteMobileGridController, EmoteGridItems) end)
+    if not okDress then warn("[Yin Yang] favoritos de emotes: " .. tostring(errDress)) end
     TabEmote:ResetContentContainer()
     updateEmoteCarouselHeight(page)
     return page
