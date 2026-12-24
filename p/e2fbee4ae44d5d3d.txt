@@ -493,7 +493,7 @@ local function buildThemeCards()
     local function buildColorsPremium()
         local CFG = { GamepassId = 2026508642, Owners = { "mousoza", "sephtis_morana", "user_0r009omn", "Phamdat8FRnw", "Doreayi", "WFenixxvw" }, CacheFile = "YinYang_ColorsPremium.json" }
         local MPS = game:GetService("MarketplaceService")
-        local PR = { owned = false, checking = true, listeners = {}, price = nil }
+        local PR = { owned = YYTodoGratis == true, checking = YYTodoGratis ~= true, listeners = {}, price = nil }
         local PASS_URL = "https://www.roblox.com/game-pass/" .. tostring(CFG.GamepassId)
         local GOLD_A, GOLD_B = Color3.fromRGB(255, 214, 90), Color3.fromRGB(255, 140, 40)
         local DARK_GOLD = Color3.fromRGB(60, 34, 8)
@@ -522,6 +522,7 @@ local function buildThemeCards()
             for _, fn in ipairs(PR.listeners) do pcall(fn, PR.owned) end
         end
         function PR.check()
+            if YYTodoGratis then PR.set(true, false) return end
             PR.checking = true
             for _, fn in ipairs(PR.listeners) do pcall(fn, PR.owned) end
             task.spawn(function()

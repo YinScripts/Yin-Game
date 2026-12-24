@@ -302,6 +302,10 @@ if UI.ResetFiles and UI.ResetFiles.Stats then
     end
 end
 
+-- 23/12: opciones que no entran en la copia de la nube (graban, abren una ventana o actúan solas: no tienen que arrancar solas)
+UI.NubeOmitir = { ["Espectar"] = true, ["Grabar recorrido"] = true, ["Grabar movimiento"] = true, ["Mover minimapa"] = true,
+    ["Hitbox studio"] = true, ["Yin IA"] = true, ["Lag Switch"] = true, ["Auto-capturar mapas"] = true }
+
 -- v70: guarda la paleta del tema activo para la ventana de la key (al iniciar y cada vez que se cambia de tema)
 function YYSaveKeyTheme()
     pcall(function()

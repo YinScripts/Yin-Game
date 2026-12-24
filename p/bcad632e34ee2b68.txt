@@ -1,5 +1,9 @@
 -- Funcion global (no local) por el limite de 200 registros del chunk principal.
+-- 23/12 (Nick): lo premium queda abierto para todos, así que tampoco se vende: sin botón de Pases (vuelve la bolsa de Roblox).
+-- Para volver a pedir el pase: YYTodoGratis = false (y PremiumConfig.Free = false en Yin-UI).
+YYTodoGratis = true
 function setupPassesShop()
+    if YYTodoGratis then return end
     local StarterGui = game:GetService("StarterGui")
     local MPS = game:GetService("MarketplaceService")
     local TS = game:GetService("TweenService")

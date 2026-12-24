@@ -265,9 +265,7 @@ function setupGuideTab()
                       } },
                     { n = { "5 · Ajustes y Favs", "5 · Settings and Favs" }, demo = "segments", s = { "Dos pestañas que trae la interfaz.", "Two tabs built into the interface." },
                       h = { "Favs junta las opciones que marcaste con ★ (con sus sliders) y se divide por la pestaña de la que vienen. Ajustes está dividido en General, Interfaz, Flotantes y Rendimiento. Todo lo explica la categoría Interfaz de esta guía.", "Favs groups the options you starred (with their sliders), split by the tab they come from. Settings is split into General, Interface, Floating and Performance. The Interface category of this guide explains it all." } },
-                    { n = { "6 · Pases", "6 · Passes" }, s = { "Botón de bolsa en la barra de arriba.", "Bag button in the top bar." },
-                      h = { "Abre la tienda de Yin Yang con nuestros pases. Los pases quedan en tu cuenta de Roblox para siempre.", "Opens the Yin Yang shop with our passes. Passes stay on your Roblox account forever." } },
-                    { n = { "7 · Buscar en esta guía", "7 · Search this guide" }, new = true, demo = "search", s = { "El buscador de arriba encuentra cualquier opción.", "The search box at the top finds any option." },
+                    { n = { "6 · Buscar en esta guía", "6 · Search this guide" }, new = true, demo = "search", s = { "El buscador de arriba encuentra cualquier opción.", "The search box at the top finds any option." },
                       h = { "Escribí al menos 2 letras: aparecen las opciones de todas las pestañas que coinciden, con la pestaña de la que son. Busca en el nombre, el resumen y los sliders.", "Type at least 2 letters: matching options from every tab show up, with the tab they belong to. It searches the name, summary and sliders." } },
                 } },
                 { "ETIQUETAS", "TAGS", {
@@ -277,7 +275,6 @@ function setupGuideTab()
                           { "Solo celular", "solo aparece si jugás en celular.", "only shows if you play on mobile." },
                           { "No en Solara", "no funciona con el ejecutor Solara.", "doesn't work with the Solara executor." },
                           { "Solo lo ves vos", "es visual: los demás no lo ven.", "it's visual: others don't see it." },
-                          { "Premium", "necesita el pase Yin Yang Colors.", "needs the Yin Yang Colors pass." },
                       } },
                 } },
                 { "PALABRAS QUE VAS A VER", "WORDS YOU'LL SEE", {

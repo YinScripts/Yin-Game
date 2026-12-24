@@ -624,8 +624,8 @@ addItem({ Key = "TopZoom", Kind = "topbar", TopName = "SecondaryButton", Icon = 
     Parts = { "icon", "bg", "border" }, Section = "TOP", Es = "Acercar (zoom)", En = "Zoom" })
 addItem({ Key = "TopStats", Kind = "topbar", TopName = "LeaderboardButton", Icon = "rbxassetid://5107166345",
     Parts = { "icon", "bg", "border" }, Section = "TOP", Es = "Tabla / stats", En = "Leaderboard / stats" })
-addItem({ Key = "TopShop", Kind = "topbar", TopName = "YYPassesButton", Icon = "rbxthumb://type=GamePass&id=2026508642&w=150&h=150",
-    Parts = { "icon", "bg", "border" }, Section = "TOP", Es = "Pases (tienda)", En = "Passes (shop)" })
+if not YYTodoGratis then addItem({ Key = "TopShop", Kind = "topbar", TopName = "YYPassesButton", Icon = "rbxthumb://type=GamePass&id=2026508642&w=150&h=150",
+    Parts = { "icon", "bg", "border" }, Section = "TOP", Es = "Pases (tienda)", En = "Passes (shop)" }) end
 
 -- ---------- archivo ----------
 local function loadSaved()
