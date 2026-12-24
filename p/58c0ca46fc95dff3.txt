@@ -537,7 +537,7 @@ function setupAvatarResetButton()
     local button = parts.Button
     button.MouseButton1Click:Connect(function()
         task.spawn(function()
-            local ok, err = pcall(YYAvatarResetSkin)
+            local ok, err = pcall(YYAvatarLocked, YYAvatarResetSkin)
             if not ok then
                 YYAvatarResetBusy = false
                 warn("[Avatar] Restablecer skin:", err)

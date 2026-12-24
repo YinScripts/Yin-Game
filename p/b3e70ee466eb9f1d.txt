@@ -70,7 +70,7 @@ end
 local renderWorn -- se define abajo
 
 -- aplica una descripcion al rig visual (mismo metodo que "Aplicar avatar")
-local function applyDescription(desc, es, en)
+local function applyDescriptionNow(desc, es, en)
     local humanoid = getVisualHumanoid()
     if not humanoid then
         setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
@@ -103,6 +103,9 @@ local function applyDescription(desc, es, en)
         refreshTiles()
     end
     return true
+end
+local function applyDescription(desc, es, en)
+    return YYAvatarLocked(applyDescriptionNow, desc, es, en)
 end
 
 local function toggleLayered(id, assetType, name)
@@ -143,6 +146,8 @@ local function toggleLayered(id, assetType, name)
 end
 
 local function toggleAsset(id, assetType, name)
+    if AC.Busy then return end
+    YYAvatarWaitFree() -- se lee la descripción recién cuando terminó el cambio anterior
     if AC.Busy then return end
     if LAYERED[assetType] then
         toggleLayered(id, assetType, name or id)
@@ -196,6 +201,7 @@ local function applyBundle(item, onlyParts)
             setStatus("No se pudo leer el paquete.", "Could not read the package.", Color3.fromRGB(255, 135, 135))
             return
         end
+        YYAvatarWaitFree()
         local desc = currentDescription()
         if not desc then
             setStatus("No se encontró tu rig visual (entrá a una partida).", "Your visual rig was not found (join a match).", Color3.fromRGB(255, 135, 135))
@@ -223,6 +229,8 @@ local function applyBundle(item, onlyParts)
 end
 
 local function applySkin(color)
+    if AC.Busy then return end
+    YYAvatarWaitFree()
     if AC.Busy then return end
     local desc = currentDescription()
     if not desc then

@@ -63,10 +63,10 @@ function ApplyAvatarByUsername()
     )
 end
 
-AvatarApplyButton.MouseButton1Click:Connect(ApplyAvatarByUsername)
+AvatarApplyButton.MouseButton1Click:Connect(function() YYAvatarLocked(ApplyAvatarByUsername) end)
 AvatarUsernameInput.FocusLost:Connect(function(enterPressed)
     if enterPressed then
-        ApplyAvatarByUsername()
+        YYAvatarLocked(ApplyAvatarByUsername)
     end
 end)
 

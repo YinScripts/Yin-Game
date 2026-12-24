@@ -505,6 +505,7 @@ local function build(mainFrame, host)
         end
     end)
     leftButton("Quitar accesorios", "Remove accessories", -36, "Background", function()
+        YYAvatarWaitFree()
         local desc = currentDescription()
         if not desc or AC.Busy then return end
         for _, map in pairs(ASSET_PROPS) do

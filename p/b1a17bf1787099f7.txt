@@ -1,4 +1,31 @@
-local base = "https://raw.githubusercontent.com/YinScripts/Yin-Game/main/"
+-- 24/12: las partes se bajan de un commit fijo. Con "main", GitHub guarda cada archivo unos 5 minutos: justo despues de publicar se
+-- mezclaban partes viejas con la lista nueva y no abria. Si GitHub falla o esta bloqueado, se usa la copia de jsDelivr.
+local commit = "0000000000000000000000000000000000000000"
+local bases = {
+    "https://raw.githubusercontent.com/YinScripts/Yin-Game/" .. commit .. "/",
+    "https://cdn.jsdelivr.net/gh/YinScripts/Yin-Game@" .. commit .. "/",
+}
+local spanish = false
+pcall(function()
+    spanish = game:GetService("LocalizationService").RobloxLocaleId:sub(1, 2) == "es"
+end)
+local function notify(es, en, duration)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Yin Yang", Text = spanish and es or en, Duration = duration })
+    end)
+end
+-- HttpGet con limite de tiempo: una descarga colgada no deja todo esperando para siempre
+local function download(url, limit)
+    local done, ok, data = false, false, "sin respuesta"
+    task.spawn(function()
+        local o, d = pcall(function() return game:HttpGet(url, true) end)
+        ok, data, done = o, d, true
+    end)
+    local t0 = os.clock()
+    while not done and os.clock() - t0 < limit do task.wait() end
+    if not done then return false, "sin respuesta" end
+    return ok, data
+end
 local files = {
     {"p/a797f401637868be.txt", 26766, 2412773419},
     {"p/35c9f1db325ead52.txt", 26231, 2142071672},
@@ -9,7 +36,7 @@ local files = {
     {"p/6dcec6d69a03cd7e.txt", 26579, 3884785667},
     {"p/18f0d886f69128e7.txt", 27534, 1737714243},
     {"p/c17d94e884551b6f.txt", 26317, 2664687086},
-    {"p/40e8ac6e71961f05.txt", 26283, 1259495640},
+    {"p/40e8ac6e71961f05.txt", 27208, 771068668},
     {"p/bcad632e34ee2b68.txt", 26529, 3982923666},
     {"p/ca3d3f9e7ef0ec37.txt", 26206, 249640576},
     {"p/756328bb3245dc61.txt", 26223, 226992727},
@@ -30,11 +57,11 @@ local files = {
     {"p/f0740ae605d93512.txt", 41461, 2064822625},
     {"p/3dc49cf27c6f4932.txt", 26247, 865104316},
     {"p/8962c5c89a186b33.txt", 26226, 344425301},
-    {"p/c340536e4e74dc78.txt", 26249, 1411547247},
-    {"p/b3e70ee466eb9f1d.txt", 26275, 2182423956},
-    {"p/546caf41b00b0e2e.txt", 26240, 2834523014},
-    {"p/58c0ca46fc95dff3.txt", 26500, 1493966006},
-    {"p/61948d1ffe182ccd.txt", 26707, 646826110},
+    {"p/c340536e4e74dc78.txt", 26294, 2320994484},
+    {"p/b3e70ee466eb9f1d.txt", 26593, 3765014887},
+    {"p/546caf41b00b0e2e.txt", 26267, 2439932681},
+    {"p/58c0ca46fc95dff3.txt", 26516, 2406425189},
+    {"p/61948d1ffe182ccd.txt", 26723, 1504235053},
     {"p/10a68f858438236a.txt", 36778, 3422581707},
     {"p/95c4750186a5f8b6.txt", 30266, 210401089},
     {"p/a23c845804996d8a.txt", 26248, 1916181236},
@@ -138,6 +165,7 @@ if fs and bit32 and bit32.bxor then
     end
     if type(delfile) == "function" then pcall(delfile, cachePath) end
 end
+notify("Descargando el script, puede tardar un poco...", "Downloading the script, this can take a moment...", 6)
 for _ = 1, 6 do
     task.spawn(function()
         while true do
@@ -145,14 +173,14 @@ for _ = 1, 6 do
             nextIndex = nextIndex + 1
             if i > #files then break end
             local item, body, lastError = files[i], nil, nil
-            for attempt = 1, 3 do
-                local ok, data = pcall(function() return game:HttpGet(base .. item[1], true) end)
+            for attempt = 1, 4 do
+                local ok, data = download(bases[(attempt - 1) % 2 + 1] .. item[1], 20)
                 if ok and type(data) == "string" and #data == item[2] and checksum(data) == item[3] then
                     body = data
                     break
                 end
                 lastError = ok and "integridad" or tostring(data)
-                if attempt < 3 then task.wait(0.5 * attempt) end
+                if attempt < 4 then task.wait(0.5 * attempt) end
             end
             if body then result[i] = body else failure = failure or (item[1] .. ": " .. tostring(lastError)) end
             completed = completed + 1
@@ -160,10 +188,16 @@ for _ = 1, 6 do
     end)
 end
 while completed < #files do task.wait() end
-if failure then error("Yin Yang: " .. failure) end
+if failure then
+    notify("No se pudo descargar el script. Revisá tu internet y ejecutalo de nuevo.", "The script could not be downloaded. Check your internet and run it again.", 12)
+    error("Yin Yang: " .. failure)
+end
 local source = table.concat(result)
 local fn, err = loadstring(source, "Yin Yang")
-if not fn then error("Yin Yang: " .. tostring(err)) end
+if not fn then
+    notify("Tu ejecutor no pudo abrir el script.", "Your executor could not open the script.", 12)
+    error("Yin Yang: " .. tostring(err))
+end
 if fs and bit32 and bit32.bxor then
     task.spawn(function()
         pcall(function()

@@ -364,6 +364,25 @@ YYAvatarColorProps = { "HeadColor", "TorsoColor", "LeftArmColor", "RightArmColor
 YYAvatarScaleProps = { "BodyTypeScale", "DepthScale", "HeadScale", "HeightScale", "ProportionScale", "WidthScale" }
 YYAvatarBodyOverrides = nil -- lo completa la sección "PARTES CORPORALES" (CustomBodyPartState.Saved)
 
+-- 24/12 (reporte "Catalog bugged"): de a un cambio de avatar por vez. Catálogo, Korblox, "aplicar avatar" y el vigilante leen la
+-- descripción del rig, la cambian y la vuelven a poner (la carga tarda): si dos se pisaban, un objeto se perdía del rig pero
+-- quedaba guardado, y volvía a aparecer solo en el próximo rig. El dueño es el hilo (puede llamarse anidado).
+YYAvatarOwner = nil
+function YYAvatarWaitFree()
+    local t0 = os.clock()
+    while YYAvatarOwner ~= nil and YYAvatarOwner ~= coroutine.running() and os.clock() - t0 < 12 do task.wait() end
+end
+function YYAvatarLocked(fn, ...)
+    local me = coroutine.running()
+    if YYAvatarOwner == me then return fn(...) end
+    YYAvatarWaitFree()
+    YYAvatarOwner = me
+    local r = table.pack(pcall(fn, ...))
+    if YYAvatarOwner == me then YYAvatarOwner = nil end
+    if not r[1] then error(r[2], 0) end
+    return table.unpack(r, 2, r.n)
+end
+
 function YYAvatarRemember(desc, fromUsername)
     if not desc then return end
     local look = { props = {}, colors = {}, scales = {}, layered = {} }
@@ -553,7 +572,7 @@ function YYAvatarBoot()
                     local okNow, now = pcall(GetAvatarVisualHumanoid)
                     if okNow and now == rig and not YYAvatarBusy and not YYAvatarResetBusy then
                         YYAvatarBusy = true
-                        pcall(YYAvatarReapply)
+                        pcall(YYAvatarLocked, YYAvatarReapply)
                         YYAvatarBusy = false
                     end
                 end

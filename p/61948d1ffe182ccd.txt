@@ -62,7 +62,7 @@ KorbloxRightLegToggle = TabAvatar:CreateToggle(
     CustomBodyParts.Korblox.English,
     false,
     function(enabled)
-        local ok = ApplyCustomBodyPart(CustomBodyParts.Korblox, enabled)
+        local ok = YYAvatarLocked(ApplyCustomBodyPart, CustomBodyParts.Korblox, enabled)
         if not ok and enabled then
             KorbloxRightLegToggle.SetValue(false)
         end
