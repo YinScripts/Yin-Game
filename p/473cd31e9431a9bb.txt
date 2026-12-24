@@ -816,9 +816,28 @@ do
     local SHOT = { Scythe = { 0.7, 207 }, Transcendence = { 0.4, 215 }, Helicopter = { 0, 207 }, SpinCat = { 0, 150 }, Broom = { 0.4, 165 },
         ScarletNoel = { 0.3, 200 }, Skeleton = { 0.5, 190 }, Wand = { 0.2, 200 }, Axe = { 0.6, 150 }, Luna = { 0, 205 }, Bhop = { 0.1, 205 },
         FrozenAngel = { 0.4, 150 }, SnowBoard = { 0.4, 155 } }
+    -- la guitarra Yin Yang: su animación (111570274714712) en el segundo 0,5, el mismo punto en que Evade congela sus vistas
+    SHOT.YinYangGuitar = { 0, 207 }
+    local GUITAR = {
+        R = CFrame.new(0, -0.1552, 0, 0.9845, 0.01032, -0.1752, -0.1119, 0.8059, -0.5814, 0.1352, 0.592, 0.7945),
+        H = CFrame.new(0, 0, 0, 0.9673, -0.1507, 0.2041, 0.01177, 0.8304, 0.5571, -0.2534, -0.5364, 0.805),
+        LA = CFrame.new(-0.0073, -0.0402, -0.0046, 0.6154, -0.6966, 0.3687, 0.7081, 0.2831, -0.6469, 0.3462, 0.6592, 0.6675),
+        RA = CFrame.new(0.406, -0.4726, 0.2931, 0.7314, 0.2274, 0.643, 0.428, 0.5809, -0.6924, -0.5309, 0.7816, 0.3275),
+        LL = CFrame.new(-0.004, 0.0483, -0.3676, 0.9919, 0.01583, 0.1259, -0.007557, 0.9978, -0.0659, -0.1267, 0.06442, 0.9899),
+        RL = CFrame.new(0.1134, 0.0424, -0.2318, 0.9882, -0.1391, 0.06439, 0.03789, 0.6287, 0.7767, -0.1485, -0.7651, 0.6266),
+    }
+    local GUITAR_GRIP = CFrame.new(0.0410614, -0.997284, 0.139328, 0, 0, 1, 1, 0, 0, 0, 1, 0)
+        * CFrame.new(0.1767, -0.7834, -0.1417, 0.2787, 0.3485, 0.8949, -0.2897, -0.858, 0.4243, 0.9156, -0.3775, -0.1382) * CFrame.new(0, -1, 0)
+    local function guitarData()
+        local tracks = {}
+        for name, cf in pairs(GUITAR) do tracks[name] = { { 0, true, cf } } end
+        return { Variants = { { Len = 1000, Tracks = tracks, Props = {} } } }
+    end
     function E.MemeView(key)
         local source = RS.Assets.Items.VisualRigClassic
-        local data = YYMemeGet(key)
+        local guitar = key == "YinYangGuitar" and YYGuitarTemplate()
+        local data = nil
+        if key ~= "YinYangGuitar" then data = YYMemeGet(key) elseif guitar then data = guitarData() end
         if not data then return nil end
         local variant, shot = data.Variants[1], SHOT[key] or { 0.4, 207 }
         local at = variant.Len / 1000 * shot[1]
@@ -858,6 +877,18 @@ do
                 model.Parent = rig
             end
         end
+        if guitar then
+            local model = guitar:Clone()
+            local grip = rig["Left Arm"].CFrame * GUITAR_GRIP
+            for _, inst in ipairs(model:GetDescendants()) do
+                if inst:IsA("BasePart") then
+                    local weld = inst:FindFirstChildOfClass("Weld")
+                    inst.CFrame, inst.Anchored = grip * (weld and weld.C0 or CFrame.identity), true
+                end
+            end
+            for _, inst in ipairs(model:GetDescendants()) do if inst:IsA("JointInstance") then inst:Destroy() end end
+            model.Parent = rig
+        end
         local view = Instance.new("ViewportFrame")
         view.Name, view.BackgroundTransparency, view.BorderSizePixel = "MemeView", 1, 0
         view.Ambient, view.LightColor, view.LightDirection = Color3.fromRGB(200, 200, 200), Color3.fromRGB(140, 140, 140), Vector3.new(-1, -1, 1)
@@ -893,7 +924,8 @@ do
         for _, card in ipairs(controller.Holder:GetChildren()) do
             if card:IsA("Frame") then
                 n = n + 1
-                cards[n] = { Card = card, Item = items[n], Image = card:FindFirstChildWhichIsA("ImageLabel"), Index = n }
+                cards[n] = { Card = card, Item = items[n], Image = card:FindFirstChildWhichIsA("ImageLabel"), Index = n,
+                    View3D = items[n].meme or (items[n].emoteKey == "YinYangGuitar" and "YinYangGuitar") or nil }
             end
         end
         local function order()
@@ -901,7 +933,7 @@ do
         end
         for _, c in ipairs(cards) do
             E.Star(c.Card, "G:" .. c.Item.emoteKey, 13, order)
-            if c.Item.meme and c.Image then c.Image.ImageTransparency = 1 end
+            if c.View3D and c.Image then c.Image.ImageTransparency = 1 end
         end
         order()
         local scroll = controller.Holder:FindFirstAncestorWhichIsA("ScrollingFrame")
@@ -915,20 +947,20 @@ do
                 if shown and scroll then
                     local top, tall = scroll.AbsolutePosition.Y, scroll.AbsoluteSize.Y
                     for _, c in ipairs(cards) do
-                        if c.Item.meme and c.Image then
+                        if c.View3D and c.Image then
                             local y, h = c.Card.AbsolutePosition.Y - top, c.Card.AbsoluteSize.Y
                             if y < tall + 40 and y + h > -40 then
                                 if not c.View and not c.Busy and not c.Failed then
                                     c.Busy = true
                                     task.spawn(function()
-                                        local ok, view = pcall(E.MemeView, c.Item.meme)
+                                        local ok, view = pcall(E.MemeView, c.View3D)
                                         if ok and view then
                                             view.Size, view.Position, view.ZIndex, view.Parent = c.Image.Size, c.Image.Position, 10, c.Card
                                             c.View = view
                                         else -- sin conexión: queda el ícono dibujado
                                             c.Failed = true
                                             c.Image.ImageTransparency = 0
-                                            if not ok then warn("[Yin Yang] vista de " .. c.Item.meme .. ": " .. tostring(view)) end
+                                            if not ok then warn("[Yin Yang] vista de " .. c.View3D .. ": " .. tostring(view)) end
                                         end
                                         c.Busy = false
                                     end)
