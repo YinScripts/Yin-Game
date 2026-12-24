@@ -166,17 +166,20 @@ if fs and bit32 and bit32.bxor then
     if type(delfile) == "function" then pcall(delfile, cachePath) end
 end
 notify("Descargando el script, puede tardar un poco...", "Downloading the script, this can take a moment...", 6)
+local preferred = 1
 for _ = 1, 6 do
     task.spawn(function()
         while true do
             local i = nextIndex
             nextIndex = nextIndex + 1
-            if i > #files then break end
+            if i > #files or failure then break end
             local item, body, lastError = files[i], nil, nil
             for attempt = 1, 4 do
-                local ok, data = download(bases[(attempt - 1) % 2 + 1] .. item[1], 20)
+                local which = (preferred + attempt - 2) % 2 + 1
+                local ok, data = download(bases[which] .. item[1], 20)
                 if ok and type(data) == "string" and #data == item[2] and checksum(data) == item[3] then
                     body = data
+                    preferred = which -- la que anduvo se usa primero para las que faltan
                     break
                 end
                 lastError = ok and "integridad" or tostring(data)
@@ -187,7 +190,7 @@ for _ = 1, 6 do
         end
     end)
 end
-while completed < #files do task.wait() end
+while completed < #files and not failure do task.wait() end
 if failure then
     notify("No se pudo descargar el script. Revisá tu internet y ejecutalo de nuevo.", "The script could not be downloaded. Check your internet and run it again.", 12)
     error("Yin Yang: " .. failure)
