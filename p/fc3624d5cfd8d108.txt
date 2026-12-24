@@ -368,11 +368,23 @@ getgenv().YYBuildMobileEmoteChanger = function()
         if isSelected then
             EmoteState.emoteIdx = emoteIndexByKey[item.emoteKey]
             if item.emoteKey == "YinYangGuitar" then task.spawn(YYGuitarTemplate) end
+            if item.meme then task.spawn(YYMemeGet, item.meme) end
         else
             EmoteState.emoteIdx = nil
             cleanupActiveEmote()
         end
     end, true)
+    -- los íconos de MemeDash son recortes de una hoja
+    pcall(function()
+        local n = 0
+        for _, card in ipairs(EmoteMobileGridController.Holder:GetChildren()) do
+            if card:IsA("Frame") then
+                n = n + 1
+                local rect, image = EmoteGridItems[n].Rect, card:FindFirstChildWhichIsA("ImageLabel")
+                if rect and image then image.ImageRectOffset, image.ImageRectSize = rect, Vector2.new(170, 170) end
+            end
+        end
+    end)
     TabEmote:ResetContentContainer()
     updateEmoteCarouselHeight(page)
     return page

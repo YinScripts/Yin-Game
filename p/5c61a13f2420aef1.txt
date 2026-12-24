@@ -652,6 +652,183 @@ function YYSpawnGuitar(rig, epoch)
     if not okFx then warn("[Yin Yang] Efectos de la guitarra: " .. tostring(errFx)) end
 end
 
+-- 24/12 (Nick): emotes de MemeDash. Su animación no carga en Evade (es de otro juego), así que se guardaron los movimientos y se
+-- ponen en las uniones del rig en cada cuadro. Cada emote (movimiento + objeto) se baja de Yin-UI recién al elegirlo.
+-- clave|nombre, en el orden de los íconos (2 hojas de 6x6)
+YYMemeList = {
+    "ScarletNoel|Scarlet Noel", "FrozenAngel|Frozen Angel", "NinjaStyle|Ninja Style", "SnowBoard|Snowboard",
+    "HotCocao|Hot Cocoa Delight", "Wand|Abyssal Spear", "SpinCat|Maxwell's Loop", "Broom|Witch's Broom",
+    "Thriller|Thriller", "Axe|Forest Executioner", "Headless|Headless Hysteria", "Skeleton|Bonewall Guard",
+    "Tree|Walking Nightmare", "PumpkinWalk|Pumpkin Patrol", "Scythe|Grim Reaper's Reach", "ZombieWalk|Graveyard Shuffle",
+    "TakeTheL|Take The L", "Flex|Flex", "Wess|Wess", "Parrot|Rainbow Parrot",
+    "SkippingHappy|Skipping Happy", "Reanimated|Reanimated", "Helicopter|Helicopter", "Bhop|Bhop",
+    "Boppin|Boppin Dance", "Breakdown|Beat Breakdown", "California|California Girls", "Caramelldansen|Caramelldansen",
+    "CatDance|Cat.exe", "Floss|Classic Floss", "Griddy|The Griddy", "JamalBrazilGroove|Brazilian Groove",
+    "JumpDance|Hop-Hop Hooray", "Kazotsky|Kazotsky Kick", "Livesey|Livesey's Walk", "Log|Timber",
+    "Luna|Moonlit March", "Mannrobics|Mannrobics", "Nyan|Nyan Overdrive", "OneX|OneX",
+    "Peanut|Peanut Butter Jam", "Pem|Pem Mode", "Pirate|Radio Buccaneer", "Popular|Main Character",
+    "RickRoll|Never Gonna Stop", "Scuba|Scuba Dance", "BlackCat|Midnight Meow", "StreetCat|Alley Cat Groove",
+    "Teddy|Cuddle Carnage", "CarShearer|Car Shearer", "Tpose|T-Pose", "Transcendence|Beyond the Beat",
+    "Unlock|Unlock the Groove", "ActDance|Spotlight Shuffle",
+}
+YYMemeSheets = { "rbxassetid://127900087117156", "rbxassetid://138662704307364" }
+YYMemeCache = {}
+YYMemeLoading = {}
+function YYMemeGet(key)
+    while YYMemeLoading[key] do task.wait() end
+    if YYMemeCache[key] then return YYMemeCache[key] end
+    YYMemeLoading[key] = true
+    local ref = "7c0638d50fe973fbc718d2e2438603225f73b83b"
+    local lastError = nil
+    for _, url in ipairs({ "https://raw.githubusercontent.com/YinScripts/Yin-UI/" .. ref .. "/", "https://cdn.jsdelivr.net/gh/YinScripts/Yin-UI@" .. ref .. "/" }) do
+        local ok, data = pcall(function()
+            local fn = assert(loadstring(game:HttpGet(url .. "assets/emotes/memedash/" .. key .. ".lua", true), "Emote " .. key))
+            local d = fn(Vector3.new, CFrame.new, Color3.fromRGB, function(t)
+                local k = {}
+                for i, v in ipairs(t) do k[i] = NumberSequenceKeypoint.new(v[1], v[2], v[3]) end
+                return NumberSequence.new(k)
+            end, function(t)
+                local k = {}
+                for i, v in ipairs(t) do k[i] = ColorSequenceKeypoint.new(v[1], Color3.fromRGB(v[2], v[3], v[4])) end
+                return ColorSequence.new(k)
+            end)
+            for _, variant in ipairs(d.Variants) do
+                local tracks = {}
+                for part, text in pairs(variant.Tracks) do
+                    local list = {}
+                    for row in text:gmatch("[^;]+") do
+                        local v = row:split(",")
+                        list[#list + 1] = { v[1] / 1000, v[2] == "1", CFrame.new(v[3] / 1000, v[4] / 1000, v[5] / 1000, tonumber(v[6]), tonumber(v[7]), tonumber(v[8]), tonumber(v[9])) }
+                    end
+                    tracks[part] = list
+                end
+                variant.Tracks = tracks
+            end
+            return d
+        end)
+        if ok then YYMemeCache[key] = data break end
+        lastError = data
+    end
+    YYMemeLoading[key] = nil
+    if not YYMemeCache[key] then warn("[Yin Yang] No se pudo bajar el emote " .. key .. ": " .. tostring(lastError)) end
+    return YYMemeCache[key]
+end
+
+function YYMemeProp(prop, rig)
+    local made = {}
+    local model = Instance.new("Model")
+    model.Name = "EmoteModel"
+    for i, d in ipairs(prop.Nodes) do
+        local x
+        if d[1] == "MeshPart" then
+            local mesh = d[5].Mesh
+            local uri = mesh:find("^rbxasset") and mesh or ("rbxassetid://" .. mesh)
+            local ok, m = pcall(function()
+                return game:GetService("AssetService"):CreateMeshPartAsync(Content.fromUri(uri), { CollisionFidelity = Enum.CollisionFidelity.Box })
+            end)
+            if ok then x = m else
+                x = Instance.new("Part")
+                local sm = Instance.new("SpecialMesh")
+                sm.MeshType, sm.MeshId, sm.TextureId, sm.Parent = Enum.MeshType.FileMesh, uri, d[4].TextureID or "", x
+            end
+        else
+            x = Instance.new(d[1])
+        end
+        x.Name = d[2]
+        local allSet = true
+        for k, v in pairs(d[4]) do
+            if not pcall(function() x[k] = v end) then allSet = false end
+        end
+        if x:IsA("BasePart") then x.CanCollide, x.CanTouch, x.CanQuery, x.Massless = false, false, false, true end
+        if d[1] == "SurfaceAppearance" and not allSet and d[4].ColorMap and made[d[3]]:IsA("MeshPart") then made[d[3]].TextureID = d[4].ColorMap end
+        made[i] = x
+    end
+    local welded = {}
+    for i, d in ipairs(prop.Nodes) do
+        for k, v in pairs(d[5]) do
+            if type(v) == "number" then
+                made[i][k] = made[v]
+                if k == "Part0" or k == "Part1" then welded[made[v]] = true end
+            end
+        end
+        made[i].Parent = d[3] > 0 and made[d[3]] or model
+    end
+    local root = made[prop.Root]
+    for _, x in ipairs(made) do
+        if x:IsA("BasePart") and x ~= root and not welded[x] then
+            local w = Instance.new("WeldConstraint")
+            w.Part0, w.Part1 = root, x
+            w.Parent = x
+        end
+    end
+    model.PrimaryPart = root
+    return model, root
+end
+
+-- devuelve algo que se corta igual que una animación (Stop), para que la limpieza de emotes no cambie
+function YYMemePlay(emote, rig, epoch)
+    local track = { Stopped = false }
+    local motors = {}
+    function track:Stop()
+        if self.Stopped then return end
+        self.Stopped = true
+        if self.Conn then self.Conn:Disconnect() end
+        for _, m in ipairs(motors) do pcall(function() m[1].Transform = CFrame.identity end) end
+    end
+    task.spawn(function()
+        local data = YYMemeGet(emote.meme)
+        if not data or track.Stopped or epoch ~= emoteGeneration or not rig.Parent then return end
+        local variant = data.Variants[math.random(1, #data.Variants)]
+        local names = { TorsoRot = "R", Head = "H", ["Left Arm"] = "LA", ["Right Arm"] = "RA", ["Left Leg"] = "LL", ["Right Leg"] = "RL", Torso = "", ArmRot = "" }
+        local hrp = nil
+        for _, m in ipairs(rig:GetDescendants()) do
+            if m:IsA("Motor6D") and m.Part1 and m.Part1.Parent == rig and names[m.Part1.Name] then
+                motors[#motors + 1] = { m, variant.Tracks[names[m.Part1.Name]], 1 }
+                if m.Part1.Name == "TorsoRot" then hrp = m.Part0 end
+            end
+        end
+        local length, start = variant.Len / 1000, os.clock()
+        local function step()
+            local t = length > 0 and (os.clock() - start) % length or 0
+            for _, m in ipairs(motors) do
+                local list, i, cf = m[2], m[3], CFrame.identity
+                if list then
+                    if not list[i] or list[i][1] > t then i = 1 end
+                    while list[i + 1] and list[i + 1][1] <= t do i = i + 1 end
+                    m[3] = i
+                    local a, b = list[i], list[i + 1]
+                    cf = a[3]
+                    if b and not a[2] and t > a[1] then cf = cf:Lerp(b[3], (t - a[1]) / (b[1] - a[1])) end
+                end
+                m[1].Transform = cf
+            end
+        end
+        track.Conn = RunService.Stepped:Connect(function()
+            if epoch ~= emoteGeneration or not rig.Parent then track:Stop() return end
+            step()
+        end)
+        for _, prop in ipairs(variant.Props) do
+            local ok, model, root = pcall(YYMemeProp, prop, rig)
+            local part = prop.Part == "HumanoidRootPart" and hrp or rig:FindFirstChild(prop.Part)
+            if not ok then
+                warn("[Yin Yang] Objeto del emote " .. emote.label .. ": " .. tostring(model))
+            elseif track.Stopped or epoch ~= emoteGeneration or not part then
+                model:Destroy()
+            else
+                local weld = Instance.new("Weld")
+                weld.Name = "YYEmoteGrip"
+                weld.C0 = prop.C0
+                model:PivotTo(part.CFrame * prop.C0 * root.CFrame:ToObjectSpace(model:GetPivot()))
+                weld.Part0, weld.Part1 = part, root
+                weld.Parent = model
+                model.Parent = rig
+                table.insert(activeProps, model)
+            end
+        end
+    end)
+    return track
+end
+
 function spawnEmoteProps(emote, rig, expectedEpoch)
     if emote.emoteName == "YinYangGuitar" then
         return YYSpawnGuitar(rig, expectedEpoch or emoteGeneration)

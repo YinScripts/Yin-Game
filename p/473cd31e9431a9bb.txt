@@ -237,6 +237,10 @@ do
         ["Writhing"] = 1840686367,
         ["Xylobone"] = 1843700415,
         ["YinYangGuitar"] = { 126689739383509, 1837657244 }, -- las 2 canciones de Krampus Rockin' Stride (evento XMAS26)
+        ["MD_ScarletNoel"] = { 136857220457638, 100158948532987, 1836019934, 1843497734, 139958007305031, 9043018829, 9047440767 },
+        ["MD_NinjaStyle"] = 97658958064965,
+        ["MD_Skeleton"] = 135357423706497,
+        ["MD_StreetCat"] = 74943168755265,
         ["ZenSerenity"] = 1847476575,
         ["ZombieStride"] = 1131937949,
     }
@@ -374,6 +378,16 @@ function onEmoteAnimPlayed(anim, track)
     end)
 
     pcall(function() track:Stop(0) end)
+
+    if emote.meme then
+        local rig = anim.Parent and anim.Parent.Parent
+        if rig then
+            activeVisualTrack = YYMemePlay(emote, rig, visualEpoch)
+            pcall(playEmoteSound, emote, rig)
+        end
+        task.defer(function() substituting = false end)
+        return
+    end
 
     local fake = Instance.new("Animation")
     fake.AnimationId = emote.animId
@@ -543,6 +557,15 @@ local EmoteGridItems = {
     { Image = "rbxassetid://88586004283343",  LabelES = "Banger",          LabelEN = "Banger",          emoteKey = "Banger"         },
     { Image = "rbxassetid://88448996681393",  LabelES = "Bold March",      LabelEN = "Bold March",      emoteKey = "BoldMarch"      },
 }
+
+-- emotes de MemeDash: Scarlet Noel y Snowboard van después de la guitarra, el resto al final
+for i, row in ipairs(YYMemeList) do
+    local key, name = row:match("^(.-)|(.+)$")
+    EMOTES[#EMOTES + 1] = { label = name, animId = "memedash", soundId = "", emoteName = "MD_" .. key, meme = key }
+    local cell = (i - 1) % 36
+    local item = { Image = YYMemeSheets[math.ceil(i / 36)], Rect = Vector2.new(cell % 6 * 170, cell // 6 * 170), LabelES = name, LabelEN = name, emoteKey = "MD_" .. key, meme = key }
+    table.insert(EmoteGridItems, key == "ScarletNoel" and 2 or key == "SnowBoard" and 3 or #EmoteGridItems + 1, item)
+end
 
 local emoteIndexByKey = {}
 for i, e in ipairs(EMOTES) do
