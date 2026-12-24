@@ -778,7 +778,7 @@ do
         AllDesign.Header(page, "TODOS LOS EMOTES DE EVADE", "ALL EVADE EMOTES",
             "Elige uno y usa cualquier emote que tengas equipado: tú verás el elegido.",
             "Pick one and use any emote you have equipped: you will see the one you picked.", "Emote")
-        local search = AllDesign.Page().Input(page, { Name = "EvadeEmoteSearch", Icon = "rbxassetid://6031154871",
+        local search = AllDesign.Page().Input(page, { Name = "EvadeEmoteSearch", Icon = "rbxassetid://121018724060431",
             Placeholder = scriptText("Buscar emote", "Search emote"), PlaceholderEs = "Buscar emote", PlaceholderEn = "Search emote" })
 
         local grid = YYKitMake("Frame")
