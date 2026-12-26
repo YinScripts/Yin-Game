@@ -1,0 +1,151 @@
+-- Mercadito de Purin | standalone
+-- Las automatizaciones comienzan apagadas. La reventa automatica permanece deshabilitada.
+if game.PlaceId ~= 86473586185495 then warn("Mercadito: juego incorrecto"); return end
+local Players=game:GetService("Players")
+local RS=game:GetService("ReplicatedStorage")
+local Run=game:GetService("RunService")
+local player=Players.LocalPlayer
+local folder=RS:WaitForChild("EggGame")
+local config=require(folder:WaitForChild("Config"))
+local registry=require(folder:WaitForChild("PetRegistry"))
+local market=folder:WaitForChild("Remotes"):WaitForChild("Market")
+local locked=require(RS:WaitForChild("Shared"):WaitForChild("RobuxPets"))
+local env=getgenv()
+if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
+local alive=true
+local S={buy=false,sell=false,priority=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=19,budget=19,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
+local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
+local known={}
+for tier,pool in pairs(config.PetPools) do for _,name in ipairs(pool) do known[name]=tier end end
+for name,info in pairs(registry.Gen2) do if info.Income>0 then known[name]=info.Tier end end
+local parent=(type(gethui)=="function" and gethui()) or player:WaitForChild("PlayerGui")
+local gui=Instance.new("ScreenGui");gui.Name="MercaditoPurinStandalone";gui.ResetOnSpawn=false;gui.IgnoreGuiInset=true;gui.Parent=parent
+local links={}
+local function connect(sig,fn)local c=sig:Connect(fn);table.insert(links,c);return c end
+local function stop()alive=false;S.buy=false;S.sell=false;S.priority=false;S.revision+=1;for _,c in ipairs(links)do c:Disconnect()end;if gui then gui:Destroy()end end
+env.PurinMercadoStop=stop
+local cream=Color3.fromRGB(255,250,230);local white=Color3.fromRGB(255,253,244);local gold=Color3.fromRGB(255,207,96);local brown=Color3.fromRGB(99,61,39);local muted=Color3.fromRGB(158,116,80);local green=Color3.fromRGB(138,177,100)
+local function round(x,n)local a=Instance.new("UICorner");a.CornerRadius=UDim.new(0,n or 12);a.Parent=x end
+local function label(parent,t,size)local a=Instance.new("TextLabel");a.BackgroundTransparency=1;a.Text=t;a.Font=Enum.Font.Gotham;a.TextColor3=brown;a.TextSize=size or 13;a.TextXAlignment=Enum.TextXAlignment.Left;a.Parent=parent;return a end
+local root=Instance.new("Frame");root.Size=UDim2.fromOffset(540,306);root.AnchorPoint=Vector2.new(.5,.5);root.Position=UDim2.fromScale(.5,.5);root.BackgroundColor3=cream;root.Active=true;root.Draggable=true;root.Parent=gui;round(root,18)
+local sc=Instance.new("UIScale",root)
+local function resize()local v=workspace.CurrentCamera.ViewportSize;sc.Scale=math.min(1,(v.X-14)/540,(v.Y-14)/306)end;resize()
+local h=Instance.new("Frame");h.Size=UDim2.new(1,0,0,60);h.BackgroundColor3=gold;h.Parent=root;round(h,18)
+local icon=Instance.new("ImageLabel");icon.Position=UDim2.fromOffset(8,1);icon.Size=UDim2.fromOffset(64,57);icon.BackgroundTransparency=1;icon.Image="rbxassetid://115089430559347";icon.ScaleType=Enum.ScaleType.Fit;icon.Parent=h
+local title=label(h,"Mercadito de Purin",18);title.Font=Enum.Font.GothamBold;title.Position=UDim2.fromOffset(76,8);title.Size=UDim2.fromOffset(300,24)
+local sub=label(h,"Compra y venta de mascotas",12);sub.TextColor3=muted;sub.Position=UDim2.fromOffset(77,33);sub.Size=UDim2.fromOffset(300,18)
+local close=Instance.new("TextButton");close.Text="X";close.Font=Enum.Font.GothamBold;close.TextColor3=brown;close.Size=UDim2.fromOffset(34,34);close.Position=UDim2.new(1,-43,0,12);close.BackgroundColor3=Color3.fromRGB(255,235,178);close.Parent=h;round(close,10);connect(close.Activated,stop)
+local bar=Instance.new("Frame");bar.Position=UDim2.fromOffset(12,67);bar.Size=UDim2.new(1,-24,0,34);bar.BackgroundTransparency=1;bar.Parent=root
+local body=Instance.new("Frame");body.Position=UDim2.fromOffset(12,107);body.Size=UDim2.new(1,-24,1,-119);body.BackgroundTransparency=1;body.Parent=root
+local friend=Instance.new("ImageLabel");friend.BackgroundTransparency=1;friend.Image="rbxassetid://75674142776992";friend.ImageTransparency=.91;friend.Size=UDim2.fromOffset(130,130);friend.Position=UDim2.new(1,-130,1,-130);friend.Parent=body
+local tabs,pages={},{}
+local statusLabels={}
+local function status(t)for _,x in ipairs(statusLabels)do x.Text=t end end
+local function page(name,i)
+ local tab=Instance.new("TextButton");tab.Position=UDim2.new((i-1)/3,0,0,0);tab.Size=UDim2.new(1/3,-5,1,0);tab.Font=Enum.Font.GothamBold;tab.TextSize=13;tab.TextColor3=brown;tab.Text=name;tab.Parent=bar;round(tab,10);tabs[i]=tab
+ local f=Instance.new("Frame");f.Size=UDim2.fromScale(1,1);f.BackgroundTransparency=1;f.Visible=i==1;f.Parent=body;pages[i]=f
+ local st=label(f,"Pausado. Elegi las opciones para comenzar.",12);st.TextColor3=muted;st.Size=UDim2.new(1,0,0,20);st.Position=UDim2.fromOffset(3,0);table.insert(statusLabels,st)
+ local scroll=Instance.new("ScrollingFrame");scroll.Position=UDim2.fromOffset(0,23);scroll.Size=UDim2.new(1,0,1,-23);scroll.BackgroundTransparency=1;scroll.ScrollBarThickness=4;scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y;scroll.CanvasSize=UDim2.new();scroll.Parent=f
+ local grid=Instance.new("UIGridLayout");grid.CellSize=UDim2.new(.5,-5,0,46);grid.CellPadding=UDim2.fromOffset(8,8);grid.SortOrder=Enum.SortOrder.LayoutOrder;grid.Parent=scroll
+ connect(tab.Activated,function()for j,p in ipairs(pages)do p.Visible=j==i;tabs[j].BackgroundColor3=j==i and Color3.fromRGB(255,225,148) or white end end)
+ return scroll
+end
+local buy=page("Comprar",1);local sell=page("Vender",2);local priority=page("Prioridad",3)
+tabs[1].BackgroundColor3=Color3.fromRGB(255,225,148);tabs[2].BackgroundColor3=white;tabs[3].BackgroundColor3=white
+local function card(parent)local a=Instance.new("Frame");a.BackgroundColor3=white;a.BorderSizePixel=0;a.Parent=parent;round(a,10);return a end
+local controls={}
+local function toggle(parent,title,read,write)
+ local box=card(parent);local text=label(box,title,13);text.Font=Enum.Font.GothamBold;text.Position=UDim2.fromOffset(9,4);text.Size=UDim2.new(1,-62,1,-8);text.TextWrapped=true
+ local sw=Instance.new("Frame");sw.Size=UDim2.fromOffset(42,22);sw.AnchorPoint=Vector2.new(1,.5);sw.Position=UDim2.new(1,-9,.5,0);sw.Parent=box;round(sw,11)
+ local knob=Instance.new("Frame");knob.Size=UDim2.fromOffset(16,16);knob.BackgroundColor3=white;knob.Parent=sw;round(knob,9)
+ local function refresh()local on=read();sw.BackgroundColor3=on and green or Color3.fromRGB(215,203,182);knob.Position=UDim2.fromOffset(on and 23 or 3,3)end
+ local b=Instance.new("TextButton");b.BackgroundTransparency=1;b.Text="";b.Size=UDim2.fromScale(1,1);b.Parent=box;connect(b.Activated,function()write(not read());refresh();for _,fn in ipairs(controls)do fn()end end);table.insert(controls,refresh);refresh()
+end
+local function field(parent,title,value,change,integer)
+ local box=card(parent);local t=label(box,title,11);t.TextColor3=muted;t.Position=UDim2.fromOffset(8,1);t.Size=UDim2.new(1,-16,0,17)
+ local b=Instance.new("TextBox");b.Position=UDim2.fromOffset(8,20);b.Size=UDim2.new(1,-16,0,22);b.Text=tostring(value);b.ClearTextOnFocus=false;b.Font=Enum.Font.GothamBold;b.TextSize=14;b.TextColor3=brown;b.BackgroundColor3=Color3.fromRGB(255,246,222);b.Parent=box;round(b,6);local last=value
+ connect(b.FocusLost,function()local n=tonumber((b.Text:gsub(",",".")));if n and n==n and n>0 and n<=1000000 then if integer then n=math.floor(n)end;if n>0 then last=n;change(n)end end;b.Text=tostring(last)end)
+end
+local function unitButton(parent,which)
+ local box=card(parent);local b=Instance.new("TextButton");b.BackgroundTransparency=1;b.TextColor3=brown;b.Font=Enum.Font.GothamBold;b.TextSize=13;b.Size=UDim2.fromScale(1,1);b.Parent=box
+ local function ref()local i=which=="buy" and S.unit or S.sellUnit;b.Text="Unidad: "..units[i].."/s  ›" end
+ connect(b.Activated,function()if which=="buy"then S.unit=S.unit%#units+1;S.buyMin=S.quantity*10^(3*S.unit)else S.sellUnit=S.sellUnit%#units+1;S.sellMin=S.sellQuantity*10^(3*S.sellUnit)end;ref()end);ref()
+end
+toggle(buy,"Iniciar compra",function()return S.buy end,function(v)S.buy=v;if v then S.priority=false end;S.revision+=1 end)
+for _,tier in ipairs({"Secret","Supreme","Celestial"})do local t=tier;toggle(buy,t,function()return S.buyTier[t]==true end,function(v)S.buyTier[t]=v end)end
+toggle(buy,"Filtro de ingresos",function()return S.income end,function(v)S.income=v end)
+field(buy,"Ingreso minimo",1,function(n)S.quantity=n;S.buyMin=n*10^(3*S.unit)end,false);unitButton(buy,"buy")
+field(buy,"Maximo por compra (P)",19,function(n)S.maxPrice=n end,true);field(buy,"Presupuesto total (P)",19,function(n)S.budget=n end,true)
+toggle(sell,"Venta de mi mochila",function()return S.sell end,function(v)S.sell=v end)
+for _,tier in ipairs(levels)do local t=tier;toggle(sell,t,function()return S.sellTier[t]==true end,function(v)S.sellTier[t]=v end)end
+field(sell,"Ingreso minimo",1,function(n)S.sellQuantity=n;S.sellMin=n*10^(3*S.sellUnit)end,false);unitButton(sell,"sell");field(sell,"Precio de venta (P)",30,function(n)S.sellPrice=n end,true)
+toggle(priority,"Compra prioritaria",function()return S.priority end,function(v)S.priority=v;if v then S.buy=false end;S.revision+=1 end)
+toggle(priority,"Hasta dos a la vez",function()return S.parallel end,function(v)S.parallel=v end)
+local info=card(priority);local il=label(info,"Usa los filtros y presupuesto de Comprar. Compara ofertas semejantes.",12);il.Size=UDim2.new(1,-16,1,-8);il.Position=UDim2.fromOffset(8,4);il.TextWrapped=true
+local warn=card(priority);local wl=label(warn,"Reventa automatica pausada: falta verificar la identidad.",12);wl.Size=UDim2.new(1,-16,1,-8);wl.Position=UDim2.fromOffset(8,4);wl.TextWrapped=true
+local function ask(...)local ok,r=pcall(market.InvokeServer,market,...);return ok and r or nil end
+local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
+local function qualifies(g,tier)
+ local price=g.Lowest;local inc=income(g)
+ return (S.buyTier[tier] or (S.income and inc and inc>S.buyMin)) and type(price)=="number" and price>=10 and price<=S.maxPrice and type(g.Key)=="string" and (g.Count or 0)>(g.Mine or 0)
+end
+local recent={}
+local function submit(g,tier,rev)
+ if not alive or rev~=S.revision or not (S.buy or S.priority)then return end
+ local price=g.Lowest;local limit=math.min(S.budget-S.spent-S.reserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved);if price>limit then return end
+ S.reserved+=price;status("Comprando "..g.Name.." por "..price.." P")
+ local answer=ask("buyCheapest","Pet","Points",tier,g.Key,price)
+ if answer and (answer.code=="Bought" or answer.code=="Inbox")then S.spent+=price;status("Comprado "..g.Name.." · "..price.." P · "..answer.code)
+ elseif not answer then S.buy=false;S.priority=false;S.revision+=1;status("Respuesta incierta; revisa tu inventario");for _,fn in ipairs(controls)do fn()end
+ else status("Compra: "..tostring(answer.code))end
+ S.reserved-=price
+end
+task.spawn(function()
+ local i=0
+ while alive do
+  if S.buy then
+   i=i%#levels+1;local tier=levels[i]
+   if S.buyTier[tier] or S.income then
+    local revision=S.revision
+    local r=ask("groups","Pet","Points",tier,true)
+    if alive and S.buy and revision==S.revision and r and r.ok then for _,g in ipairs(r.groups or {})do
+     local key=tier.."|"..tostring(g.Key)
+     if qualifies(g,tier) and not S.buyBusy and (not recent[key] or os.clock()-recent[key]>2.5) then recent[key]=os.clock();S.buyBusy=true;submit(g,tier,revision);S.buyBusy=false;break end
+    end end
+   end
+   task.wait(.5)
+  else task.wait(.4)end
+ end
+end)
+task.spawn(function()
+ while alive do
+  if S.priority then
+   local revision=S.revision;local candidates={}
+   for _,tier in ipairs(levels)do if not alive or not S.priority or revision~=S.revision then break end;if S.buyTier[tier] or S.income then local r=ask("groups","Pet","Points",tier,true);if r and r.ok then for _,g in ipairs(r.groups or {})do if qualifies(g,tier)then table.insert(candidates,{g=g,tier=tier})end end end;task.wait(2.1)end end
+   local ranked={}
+   for i=1,math.min(#candidates,8)do if not alive or not S.priority or revision~=S.revision then break end;local x=candidates[i];local r=ask("offers","Pet","Points",x.tier,x.g.Key,1);local prices={};if r and r.ok then for _,o in ipairs(r.entries or {})do if not o.Mine and type(o.Price)=="number" and o.Price>x.g.Lowest then table.insert(prices,o.Price)end end end;if #prices>=2 then table.sort(prices);local ref=prices[math.ceil(#prices/2)];x.score=(ref-x.g.Lowest)/ref;table.insert(ranked,x)end;task.wait(2.1)end
+   table.sort(ranked,function(a,b)return a.score>b.score end)
+   if alive and S.priority and revision==S.revision then
+    local chosen={};local reserve=0;local available=math.min(S.budget-S.spent,(tonumber(player:GetAttribute("TimePoints"))or 0))
+    for _,x in ipairs(ranked)do if #chosen>=(S.parallel and 2 or 1)then break end;if reserve+x.g.Lowest<=available then reserve+=x.g.Lowest;table.insert(chosen,x)end end
+    if #chosen==0 then status("Sin ofertas comparables dentro del presupuesto")else local left=#chosen;for _,x in ipairs(chosen)do task.spawn(function()submit(x.g,x.tier,revision);left-=1 end)end;while alive and left>0 do task.wait(.2)end end
+   end
+   task.wait(3)
+  else task.wait(.5)end
+ end
+end)
+local attempted={}
+task.spawn(function()
+ while alive do
+  if S.sell then
+   local bag=player:FindFirstChildOfClass("Backpack");local chosen
+   if bag then for _,t in ipairs(bag:GetChildren())do if t:IsA("Tool")then local id=t:GetAttribute("PetId");local name=t:GetAttribute("PetSpecies");local tier=t:GetAttribute("PetTier");local inc=t:GetAttribute("PetIncome");local ok,l=pcall(locked.isPetLocked,name);if type(id)=="string" and not attempted[id] and S.sellTier[tier] and t:GetAttribute("Locked")~=true and ok and not l and not registry.isTitan(name) and type(inc)=="number" and inc==inc and inc>=S.sellMin then chosen={id=id,name=name};break end end end end
+   if chosen and S.sellPrice>=10 then attempted[chosen.id]=true;status("Publicando "..chosen.name.." por "..S.sellPrice.." P");local r=ask("sell",chosen.id,"Pet","Points",S.sellPrice);if not r or not r.ok then S.sell=false;status("Venta pausada: "..tostring(r and r.code or "sin respuesta"));for _,fn in ipairs(controls)do fn()end else status("Publicacion: "..tostring(r.code))end
+   elseif S.sellPrice<10 then S.sell=false;status("Precio minimo: 10 P");for _,fn in ipairs(controls)do fn()end
+   else status("Sin mascotas de mochila que coincidan")end
+   task.wait(3.5)
+  else task.wait(.5)end
+ end
+end)
+connect(Run.Heartbeat,function()if alive then resize()end end)
