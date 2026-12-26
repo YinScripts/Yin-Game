@@ -14,6 +14,7 @@ local env=getgenv()
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
 local S={buy=false,sell=false,priority=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local resalePrices={secretLow=26,secret500B=35,secretT=31,secretQi=40,supremeLow=30,supremeT=35,supremeQi=40,celestialLow=35,celestialT=40}
 local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
 local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
 local known={}
@@ -43,7 +44,7 @@ local tabs,pages={},{}
 local statusLabels={}
 local function status(t)for _,x in ipairs(statusLabels)do x.Text=t end end
 local function page(name,i)
- local tab=Instance.new("TextButton");tab.Position=UDim2.new((i-1)/3,0,0,0);tab.Size=UDim2.new(1/3,-5,1,0);tab.Font=Enum.Font.GothamBold;tab.TextSize=13;tab.TextColor3=brown;tab.Text=name;tab.Parent=bar;round(tab,10);tabs[i]=tab
+ local tab=Instance.new("TextButton");tab.Position=UDim2.new((i-1)/4,0,0,0);tab.Size=UDim2.new(1/4,-5,1,0);tab.Font=Enum.Font.GothamBold;tab.TextSize=13;tab.TextColor3=brown;tab.Text=name;tab.Parent=bar;round(tab,10);tabs[i]=tab
  local f=Instance.new("Frame");f.Size=UDim2.fromScale(1,1);f.BackgroundTransparency=1;f.Visible=i==1;f.Parent=body;pages[i]=f
  local st=label(f,"Pausado. Elegi las opciones para comenzar.",12);st.TextColor3=muted;st.Size=UDim2.new(1,0,0,20);st.Position=UDim2.fromOffset(3,0);table.insert(statusLabels,st)
  local scroll=Instance.new("ScrollingFrame");scroll.Position=UDim2.fromOffset(0,23);scroll.Size=UDim2.new(1,0,1,-23);scroll.BackgroundTransparency=1;scroll.ScrollBarThickness=4;scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y;scroll.CanvasSize=UDim2.new();scroll.Parent=f
@@ -51,8 +52,8 @@ local function page(name,i)
  connect(tab.Activated,function()for j,p in ipairs(pages)do p.Visible=j==i;tabs[j].BackgroundColor3=j==i and Color3.fromRGB(255,225,148) or white end end)
  return scroll
 end
-local buy=page("Comprar",1);local sell=page("Vender",2);local priority=page("Prioridad",3)
-tabs[1].BackgroundColor3=Color3.fromRGB(255,225,148);tabs[2].BackgroundColor3=white;tabs[3].BackgroundColor3=white
+local buy=page("Comprar",1);local sell=page("Vender",2);local priority=page("Prioridad",3);local prices=page("Reventa",4)
+tabs[1].BackgroundColor3=Color3.fromRGB(255,225,148);tabs[2].BackgroundColor3=white;tabs[3].BackgroundColor3=white;tabs[4].BackgroundColor3=white
 local function card(parent)local a=Instance.new("Frame");a.BackgroundColor3=white;a.BorderSizePixel=0;a.Parent=parent;round(a,10);return a end
 local controls={}
 local function toggle(parent,title,read,write)
@@ -62,10 +63,10 @@ local function toggle(parent,title,read,write)
  local function refresh()local on=read();sw.BackgroundColor3=on and green or Color3.fromRGB(215,203,182);knob.Position=UDim2.fromOffset(on and 23 or 3,3)end
  local b=Instance.new("TextButton");b.BackgroundTransparency=1;b.Text="";b.Size=UDim2.fromScale(1,1);b.Parent=box;connect(b.Activated,function()write(not read());refresh();for _,fn in ipairs(controls)do fn()end end);table.insert(controls,refresh);refresh()
 end
-local function field(parent,title,value,change,integer)
+local function field(parent,title,value,change,integer,minimum)
  local box=card(parent);local t=label(box,title,11);t.TextColor3=muted;t.Position=UDim2.fromOffset(8,1);t.Size=UDim2.new(1,-16,0,17)
  local b=Instance.new("TextBox");b.Position=UDim2.fromOffset(8,20);b.Size=UDim2.new(1,-16,0,22);b.Text=tostring(value);b.ClearTextOnFocus=false;b.Font=Enum.Font.GothamBold;b.TextSize=14;b.TextColor3=brown;b.BackgroundColor3=Color3.fromRGB(255,246,222);b.Parent=box;round(b,6);local last=value
- connect(b.FocusLost,function()local n=tonumber((b.Text:gsub(",",".")));if n and n==n and n>0 and n<=1000000 then if integer then n=math.floor(n)end;if n>0 then last=n;change(n)end end;b.Text=tostring(last)end)
+ connect(b.FocusLost,function()local n=tonumber((b.Text:gsub(",",".")));if n and n==n and n>0 and n<=1000000 then if integer then n=math.floor(n)end;if n>=(minimum or 0.0000001) then last=n;change(n)end end;b.Text=tostring(last)end)
 end
 local function unitButton(parent,which)
  local box=card(parent);local b=Instance.new("TextButton");b.BackgroundTransparency=1;b.TextColor3=brown;b.Font=Enum.Font.GothamBold;b.TextSize=13;b.Size=UDim2.fromScale(1,1);b.Parent=box
@@ -85,6 +86,22 @@ toggle(priority,"Compra prioritaria",function()return S.priority end,function(v)
 toggle(priority,"Hasta dos a la vez",function()return S.parallel end,function(v)S.parallel=v end)
 local info=card(priority);local il=label(info,"Usa los filtros y presupuesto de Comprar. Compara ofertas semejantes.",12);il.Size=UDim2.new(1,-16,1,-8);il.Position=UDim2.fromOffset(8,4);il.TextWrapped=true
 local warn=card(priority);local wl=label(warn,"Reventa: identifica compras nuevas; si hay duda, no vende.",12);wl.Size=UDim2.new(1,-16,1,-8);wl.Position=UDim2.fromOffset(8,4);wl.TextWrapped=true
+toggle(prices,"Revender compras nuevas",function()return S.resale end,function(v)S.resale=v;if v then status("Reventa activa: solo compras nuevas")else status("Reventa automatica apagada")end end)
+local priceFields={
+ {"Secret: hasta 500 B/s (P)","secretLow"},
+ {"Secret: mas 500 B y menos 1 T (P)","secret500B"},
+ {"Secret: 1 T hasta 1 Qi/s (P)","secretT"},
+ {"Secret: mas de 1 Qi/s (P)","secretQi"},
+ {"Supreme: hasta 1 T/s (P)","supremeLow"},
+ {"Supreme: mas 1 T hasta 1 Qi/s (P)","supremeT"},
+ {"Supreme: mas de 1 Qi/s (P)","supremeQi"},
+ {"Celestial: hasta 1 T/s (P)","celestialLow"},
+ {"Celestial: mas de 1 T/s (P)","celestialT"}
+}
+for _,entry in ipairs(priceFields)do
+ local title,key=entry[1],entry[2]
+ field(prices,title,resalePrices[key],function(n)resalePrices[key]=n end,true,10)
+end
 local function ask(...)local ok,r=pcall(market.InvokeServer,market,...);return ok and r or nil end
 local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
 local function qualifies(g,tier)
@@ -95,11 +112,11 @@ local recent={}
 local function resalePrice(tier,amount)
  if type(amount)~="number" or amount~=amount or amount<0 then return nil end
  if tier=="Secret" then
-  if amount>1e18 then return 40 elseif amount>=1e12 then return 31 elseif amount>5e11 then return 35 else return 26 end
+  if amount>1e18 then return resalePrices.secretQi elseif amount>=1e12 then return resalePrices.secretT elseif amount>5e11 then return resalePrices.secret500B else return resalePrices.secretLow end
  elseif tier=="Supreme" then
-  if amount>1e18 then return 40 elseif amount>1e12 then return 35 else return 30 end
+  if amount>1e18 then return resalePrices.supremeQi elseif amount>1e12 then return resalePrices.supremeT else return resalePrices.supremeLow end
  elseif tier=="Celestial" then
-  if amount>1e12 then return 40 else return 35 end
+  if amount>1e12 then return resalePrices.celestialT else return resalePrices.celestialLow end
  end
  return nil
 end
