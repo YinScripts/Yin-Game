@@ -10,6 +10,7 @@ local config=require(folder:WaitForChild("Config"))
 local registry=require(folder:WaitForChild("PetRegistry"))
 local market=folder:WaitForChild("Remotes"):WaitForChild("Market")
 local locked=require(RS:WaitForChild("Shared"):WaitForChild("RobuxPets"))
+local marketSettings=require(RS:WaitForChild("Shared"):WaitForChild("Config")).Market
 local env=getgenv()
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
@@ -154,6 +155,24 @@ local function identifyBought(before,g,tier)
  end
  return nil,"mascota aun no identificada"
 end
+local function waitForMarketSpace(keepWaiting)
+ local configured=tonumber(marketSettings.MaxListings)
+ local maximum=(configured and configured>=1) and math.floor(configured) or 10
+ while alive and keepWaiting() do
+  local mine=ask("mine",true)
+  if not alive or not keepWaiting() then return false end
+  if mine and mine.ok and type(mine.listings)=="table" then
+   local count=#mine.listings
+   if count<maximum and mine.pending~=true then return true end
+   if count>=maximum then status("Mercado lleno ("..count.."/"..maximum.."); esperando espacio")
+   else status("Mercado procesando cambios; esperando espacio")end
+  else
+   status("Esperando respuesta del Mercado antes de publicar")
+  end
+  task.wait(8)
+ end
+ return false
+end
 local function resellBought(before,g,tier,cost)
  local item,reason=identifyBought(before,g,tier)
  if not item then status("Reventa omitida: "..tostring(reason));return end
@@ -171,17 +190,30 @@ local function resellBought(before,g,tier,cost)
  if conservativeNet<=0 then status("Reventa omitida: sin margen despues de comisiones");return end
  status("Publicando "..g.Name.." por "..target.." P")
  local listed
- for attempt=1,10 do
-  if not alive or not S.resale or item.Parent~=bag or item:GetAttribute("PetId")~=id then
+ local savingAttempts=0
+ while alive and S.resale do
+  if item.Parent~=bag or item:GetAttribute("PetId")~=id or item:GetAttribute("Locked")==true then
    status("Reventa detenida: mascota ya no disponible");return
   end
   listed=ask("sell",id,"Pet","Points",target)
   if not listed then S.resale=false;status("Reventa pausada: respuesta incierta");for _,fn in ipairs(controls)do fn()end;return end
   if listed.ok and listed.code=="Listed" then break end
-  if listed.code~="Saving" then break end
-  status("Esperando que el juego guarde "..g.Name.." ("..attempt.."/10)")
-  task.wait(2)
+  if listed.code=="Full" then
+   status("Mercado lleno; esperando espacio para "..g.Name)
+   task.wait(8)
+   local available=waitForMarketSpace(function()
+    return S.resale and item.Parent==bag and item:GetAttribute("PetId")==id and item:GetAttribute("Locked")~=true
+   end)
+   if not available then status("Reventa detenida: mascota pendiente en mochila");return end
+   status("Espacio disponible; reintentando "..g.Name)
+  elseif listed.code=="Saving" then
+   savingAttempts+=1
+   if savingAttempts>=10 then break end
+   status("Esperando que el juego guarde "..g.Name.." ("..savingAttempts.."/10)")
+   task.wait(2)
+  else break end
  end
+ if not alive or not S.resale then return end
  if not listed.ok or listed.code~="Listed" then
   status("No se publico "..g.Name..": "..tostring(listed.code));return
  end
@@ -203,7 +235,18 @@ local function submit(g,tier,rev)
  local track=S.resale
  if track and S.tracking then return end
  local before
- if track then S.tracking=true;before=petSnapshot() end
+ if track then
+  S.tracking=true
+  local available=waitForMarketSpace(function()
+   return S.resale and rev==S.revision and (S.buy or S.priority)
+  end)
+  if not available then S.tracking=false;return end
+  if not alive or not S.resale or rev~=S.revision or not (S.buy or S.priority) then S.tracking=false;return end
+  local currentLimit=math.min(S.budget-S.spent-S.reserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved)
+  if price>currentLimit or price>S.maxPrice then S.tracking=false;return end
+  before=petSnapshot()
+  if not before then S.tracking=false;status("Compra pausada: mochila no disponible");return end
+ end
  S.reserved+=price;status("Comprando "..g.Name.." por "..price.." P")
  local answer=ask("buyCheapest","Pet","Points",tier,g.Key,price)
  if answer and (answer.code=="Bought" or answer.code=="Inbox")then
@@ -286,7 +329,21 @@ task.spawn(function()
   if S.sell then
    local bag=player:FindFirstChildOfClass("Backpack");local chosen
    if bag then for _,t in ipairs(bag:GetChildren())do if t:IsA("Tool")then local id=t:GetAttribute("PetId");local name=t:GetAttribute("PetSpecies");local tier=t:GetAttribute("PetTier");local inc=t:GetAttribute("PetIncome");local ok,l=pcall(locked.isPetLocked,name);if type(id)=="string" and not attempted[id] and S.sellTier[tier] and t:GetAttribute("Locked")~=true and ok and not l and not registry.isTitan(name) and type(inc)=="number" and inc==inc and inc>=S.sellMin then chosen={id=id,name=name};break end end end end
-   if chosen and S.sellPrice>=10 then attempted[chosen.id]=true;status("Publicando "..chosen.name.." por "..S.sellPrice.." P");local r=ask("sell",chosen.id,"Pet","Points",S.sellPrice);if not r or not r.ok then S.sell=false;status("Venta pausada: "..tostring(r and r.code or "sin respuesta"));for _,fn in ipairs(controls)do fn()end else status("Publicacion: "..tostring(r.code))end
+   if chosen and S.sellPrice>=10 then
+    attempted[chosen.id]=true;status("Publicando "..chosen.name.." por "..S.sellPrice.." P")
+    local r=ask("sell",chosen.id,"Pet","Points",S.sellPrice)
+    if r and not r.ok and (r.code=="Full" or r.code=="Saving") then
+     attempted[chosen.id]=nil
+     if r.code=="Full" then
+      status("Mercado lleno; esperando espacio para vender")
+      task.wait(8)
+      waitForMarketSpace(function()return S.sell end)
+     else
+      status("Esperando que se guarde la mascota")
+     end
+    elseif not r or not r.ok then
+     S.sell=false;status("Venta pausada: "..tostring(r and r.code or "sin respuesta"));for _,fn in ipairs(controls)do fn()end
+    else status("Publicacion: "..tostring(r.code))end
    elseif S.sellPrice<10 then S.sell=false;status("Precio minimo: 10 P");for _,fn in ipairs(controls)do fn()end
    else status("Sin mascotas de mochila que coincidan")end
    task.wait(3.5)
