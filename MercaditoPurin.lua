@@ -13,7 +13,7 @@ local locked=require(RS:WaitForChild("Shared"):WaitForChild("RobuxPets"))
 local env=getgenv()
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
-local S={buy=false,sell=false,priority=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=19,budget=19,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local S={buy=false,sell=false,priority=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
 local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
 local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
 local known={}
@@ -75,15 +75,16 @@ end
 toggle(buy,"Iniciar compra",function()return S.buy end,function(v)S.buy=v;if v then S.priority=false;status("Iniciando busqueda...") else status("Compra automatica pausada") end;S.revision+=1 end)
 for _,tier in ipairs({"Secret","Supreme","Celestial"})do local t=tier;toggle(buy,t,function()return S.buyTier[t]==true end,function(v)S.buyTier[t]=v end)end
 toggle(buy,"Filtro de ingresos",function()return S.income end,function(v)S.income=v end)
+toggle(buy,"Revender compras nuevas",function()return S.resale end,function(v)S.resale=v;if v then status("Reventa activa: solo compras nuevas")else status("Reventa automatica apagada")end end)
 field(buy,"Ingreso minimo",1,function(n)S.quantity=n;S.buyMin=n*10^(3*S.unit)end,false);unitButton(buy,"buy")
-field(buy,"Maximo por compra (P)",19,function(n)S.maxPrice=n end,true);field(buy,"Presupuesto total (P)",19,function(n)S.budget=n end,true)
+field(buy,"Maximo por compra (P)",20,function(n)S.maxPrice=n end,true);field(buy,"Presupuesto total (P)",9999,function(n)S.budget=n end,true)
 toggle(sell,"Venta de mi mochila",function()return S.sell end,function(v)S.sell=v end)
 for _,tier in ipairs(levels)do local t=tier;toggle(sell,t,function()return S.sellTier[t]==true end,function(v)S.sellTier[t]=v end)end
 field(sell,"Ingreso minimo",1,function(n)S.sellQuantity=n;S.sellMin=n*10^(3*S.sellUnit)end,false);unitButton(sell,"sell");field(sell,"Precio de venta (P)",30,function(n)S.sellPrice=n end,true)
 toggle(priority,"Compra prioritaria",function()return S.priority end,function(v)S.priority=v;if v then S.buy=false end;S.revision+=1 end)
 toggle(priority,"Hasta dos a la vez",function()return S.parallel end,function(v)S.parallel=v end)
 local info=card(priority);local il=label(info,"Usa los filtros y presupuesto de Comprar. Compara ofertas semejantes.",12);il.Size=UDim2.new(1,-16,1,-8);il.Position=UDim2.fromOffset(8,4);il.TextWrapped=true
-local warn=card(priority);local wl=label(warn,"Reventa automatica pausada: falta verificar la identidad.",12);wl.Size=UDim2.new(1,-16,1,-8);wl.Position=UDim2.fromOffset(8,4);wl.TextWrapped=true
+local warn=card(priority);local wl=label(warn,"Reventa: identifica compras nuevas; si hay duda, no vende.",12);wl.Size=UDim2.new(1,-16,1,-8);wl.Position=UDim2.fromOffset(8,4);wl.TextWrapped=true
 local function ask(...)local ok,r=pcall(market.InvokeServer,market,...);return ok and r or nil end
 local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
 local function qualifies(g,tier)
@@ -91,15 +92,113 @@ local function qualifies(g,tier)
  return (S.buyTier[tier] or (S.income and inc and inc>S.buyMin)) and type(price)=="number" and price>=10 and price<=S.maxPrice and type(g.Key)=="string" and (g.Count or 0)>(g.Mine or 0)
 end
 local recent={}
+local function resalePrice(tier,amount)
+ if type(amount)~="number" or amount~=amount or amount<0 then return nil end
+ if tier=="Secret" then
+  if amount>1e18 then return 40 elseif amount>=1e12 then return 31 elseif amount>5e11 then return 35 else return 26 end
+ elseif tier=="Supreme" then
+  if amount>1e18 then return 40 elseif amount>1e12 then return 35 else return 30 end
+ elseif tier=="Celestial" then
+  if amount>1e12 then return 40 else return 35 end
+ end
+ return nil
+end
+local function petSnapshot()
+ local bag=player:FindFirstChildOfClass("Backpack")
+ if not bag then return nil end
+ local ids={}
+ for _,container in pairs({bag,player.Character})do
+  if container then for _,t in ipairs(container:GetChildren())do
+   if t:IsA("Tool") then local id=t:GetAttribute("PetId");if type(id)=="string" then ids[id]=t end end
+  end end
+ end
+ return ids
+end
+local function identifyBought(before,g,tier)
+ if not before then return nil,"mochila no disponible" end
+ for i=1,48 do
+  if not alive or not S.resale then return nil,"reventa detenida" end
+  local after=petSnapshot()
+  if after then
+   local found,count=nil,0
+   for id,t in pairs(after)do if not before[id] then count+=1;found=t end end
+   if count>1 then return nil,"llegaron varias mascotas; identifica manualmente" end
+   if count==1 then
+    if found:GetAttribute("PetSpecies")~=g.Name or found:GetAttribute("PetTier")~=tier
+     or (found:GetAttribute("PetMutation") or "Normal")~=(g.Mutation or "Normal")
+     or (found:GetAttribute("PetGiant") or 0)~=(g.Giant or 0) then
+     return nil,"la mascota nueva no coincide con la compra"
+    end
+    local value=found:GetAttribute("PetIncome")
+    if type(value)=="number" and value==value then return found end
+   end
+  end
+  task.wait(.25)
+ end
+ return nil,"mascota aun no identificada"
+end
+local function resellBought(before,g,tier,cost)
+ local item,reason=identifyBought(before,g,tier)
+ if not item then status("Reventa omitida: "..tostring(reason));return end
+ local bag=player:FindFirstChildOfClass("Backpack")
+ local id=item:GetAttribute("PetId")
+ local amount=item:GetAttribute("PetIncome")
+ local target=resalePrice(tier,amount)
+ if not alive or not S.resale then return end
+ if not bag or item.Parent~=bag or type(id)~="string" or before[id] or item:GetAttribute("Locked")==true then
+  status("Reventa omitida: mascota no disponible en mochila");return
+ end
+ local valid,unavailable=pcall(locked.isPetLocked,g.Name)
+ if not valid or unavailable or registry.isTitan(g.Name) or not target then status("Reventa omitida: mascota no habilitada");return end
+ local conservativeNet=target-math.max(1,math.ceil(target*.02))-math.ceil(target*.05)-cost
+ if conservativeNet<=0 then status("Reventa omitida: sin margen despues de comisiones");return end
+ status("Publicando "..g.Name.." por "..target.." P")
+ local listed
+ for attempt=1,10 do
+  if not alive or not S.resale or item.Parent~=bag or item:GetAttribute("PetId")~=id then
+   status("Reventa detenida: mascota ya no disponible");return
+  end
+  listed=ask("sell",id,"Pet","Points",target)
+  if not listed then S.resale=false;status("Reventa pausada: respuesta incierta");for _,fn in ipairs(controls)do fn()end;return end
+  if listed.ok and listed.code=="Listed" then break end
+  if listed.code~="Saving" then break end
+  status("Esperando que el juego guarde "..g.Name.." ("..attempt.."/10)")
+  task.wait(2)
+ end
+ if not listed.ok or listed.code~="Listed" then
+  status("No se publico "..g.Name..": "..tostring(listed.code));return
+ end
+ status("Publicado "..g.Name.." por "..target.." P")
+ task.wait(2)
+ local mine=ask("mine",true)
+ if mine and mine.ok and type(mine.listings)=="table" then
+  for _,v in ipairs(mine.listings)do if v.Id==listed.id then
+   if v.Shown==true then status("Publicado "..g.Name..": visible")
+   elseif v.Shown==false then status("Publicado "..g.Name..": oculto; hay "..tostring(v.Ahead or 0).." ofertas delante")
+   end
+   break
+  end end
+ end
+end
 local function submit(g,tier,rev)
  if not alive or rev~=S.revision or not (S.buy or S.priority)then return end
  local price=g.Lowest;local limit=math.min(S.budget-S.spent-S.reserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved);if price>limit then return end
+ local track=S.resale
+ if track and S.tracking then return end
+ local before
+ if track then S.tracking=true;before=petSnapshot() end
  S.reserved+=price;status("Comprando "..g.Name.." por "..price.." P")
  local answer=ask("buyCheapest","Pet","Points",tier,g.Key,price)
- if answer and (answer.code=="Bought" or answer.code=="Inbox")then S.spent+=price;status("Comprado "..g.Name.." · "..price.." P · "..answer.code)
+ if answer and (answer.code=="Bought" or answer.code=="Inbox")then
+  S.spent+=price;status("Comprado "..g.Name.." · "..price.." P · "..answer.code)
+  if track and S.resale and answer.code=="Bought" then
+   local ok,err=pcall(resellBought,before,g,tier,price)
+   if not ok then S.resale=false;status("Reventa pausada por error");for _,fn in ipairs(controls)do fn()end;warn(err)end
+  elseif track and answer.code=="Inbox" then status("Compra enviada al buzon; reventa omitida")end
  elseif not answer then S.buy=false;S.priority=false;S.revision+=1;status("Respuesta incierta; revisa tu inventario");for _,fn in ipairs(controls)do fn()end
  else status("Compra: "..tostring(answer.code))end
  S.reserved-=price
+ if track then S.tracking=false end
 end
 task.spawn(function()
  local i=0
@@ -157,7 +256,7 @@ task.spawn(function()
    table.sort(ranked,function(a,b)return a.score>b.score end)
    if alive and S.priority and revision==S.revision then
     local chosen={};local reserve=0;local available=math.min(S.budget-S.spent,(tonumber(player:GetAttribute("TimePoints"))or 0))
-    for _,x in ipairs(ranked)do if #chosen>=(S.parallel and 2 or 1)then break end;if reserve+x.g.Lowest<=available then reserve+=x.g.Lowest;table.insert(chosen,x)end end
+    for _,x in ipairs(ranked)do if #chosen>=((S.parallel and not S.resale) and 2 or 1)then break end;if reserve+x.g.Lowest<=available then reserve+=x.g.Lowest;table.insert(chosen,x)end end
     if #chosen==0 then status("Sin ofertas comparables dentro del presupuesto")else local left=#chosen;for _,x in ipairs(chosen)do task.spawn(function()submit(x.g,x.tier,revision);left-=1 end)end;while alive and left>0 do task.wait(.2)end end
    end
    task.wait(3)
