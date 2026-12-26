@@ -72,7 +72,7 @@ local function unitButton(parent,which)
  local function ref()local i=which=="buy" and S.unit or S.sellUnit;b.Text="Unidad: "..units[i].."/s  ›" end
  connect(b.Activated,function()if which=="buy"then S.unit=S.unit%#units+1;S.buyMin=S.quantity*10^(3*S.unit)else S.sellUnit=S.sellUnit%#units+1;S.sellMin=S.sellQuantity*10^(3*S.sellUnit)end;ref()end);ref()
 end
-toggle(buy,"Iniciar compra",function()return S.buy end,function(v)S.buy=v;if v then S.priority=false end;S.revision+=1 end)
+toggle(buy,"Iniciar compra",function()return S.buy end,function(v)S.buy=v;if v then S.priority=false;status("Iniciando busqueda...") else status("Compra automatica pausada") end;S.revision+=1 end)
 for _,tier in ipairs({"Secret","Supreme","Celestial"})do local t=tier;toggle(buy,t,function()return S.buyTier[t]==true end,function(v)S.buyTier[t]=v end)end
 toggle(buy,"Filtro de ingresos",function()return S.income end,function(v)S.income=v end)
 field(buy,"Ingreso minimo",1,function(n)S.quantity=n;S.buyMin=n*10^(3*S.unit)end,false);unitButton(buy,"buy")
@@ -105,17 +105,46 @@ task.spawn(function()
  local i=0
  while alive do
   if S.buy then
-   i=i%#levels+1;local tier=levels[i]
-   if S.buyTier[tier] or S.income then
-    local revision=S.revision
-    local r=ask("groups","Pet","Points",tier,true)
-    if alive and S.buy and revision==S.revision and r and r.ok then for _,g in ipairs(r.groups or {})do
-     local key=tier.."|"..tostring(g.Key)
-     if qualifies(g,tier) and not S.buyBusy and (not recent[key] or os.clock()-recent[key]>2.5) then recent[key]=os.clock();S.buyBusy=true;submit(g,tier,revision);S.buyBusy=false;break end
-    end end
+   local remaining=math.max(0,S.budget-S.spent-S.reserved)
+   local balance=math.max(0,tonumber(player:GetAttribute("TimePoints")) or 0)
+   local hasFilter=S.income or S.buyTier.Secret or S.buyTier.Supreme or S.buyTier.Celestial
+   if not hasFilter then
+    status("Activa una rareza o el filtro de ingresos para buscar")
+    task.wait(1)
+   elseif S.maxPrice<10 then
+    status("El maximo por compra debe ser al menos 10 P")
+    task.wait(1)
+   elseif remaining<10 then
+    status("Esperando presupuesto: quedan "..remaining.." P; minimo 10 P")
+    task.wait(1)
+   elseif balance<10 then
+    status("Esperando saldo: tienes "..balance.." P; minimo 10 P")
+    task.wait(1)
+   else
+    i=i%#levels+1;local tier=levels[i]
+    if S.buyTier[tier] or S.income then
+     local revision=S.revision
+     status("Buscando "..tier.." · presupuesto disponible: "..remaining.." P")
+     local r=ask("groups","Pet","Points",tier,true)
+     if alive and S.buy and revision==S.revision and r and r.ok then
+      for _,g in ipairs(r.groups or {})do
+       local key=tier.."|"..tostring(g.Key)
+       if qualifies(g,tier) and not S.buyBusy and (not recent[key] or os.clock()-recent[key]>2.5) then
+        recent[key]=os.clock();S.buyBusy=true;submit(g,tier,revision);S.buyBusy=false
+        task.wait(1.5)
+        break
+       end
+      end
+     elseif alive and S.buy and revision==S.revision and (not r or not r.ok) then
+      status("Mercado ocupado; reintentando...")
+      task.wait(1)
+     end
+    end
+    task.wait(.5)
    end
-   task.wait(.5)
-  else task.wait(.4)end
+  else
+   task.wait(.4)
+  end
  end
 end)
 task.spawn(function()
