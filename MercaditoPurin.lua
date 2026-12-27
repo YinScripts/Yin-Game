@@ -105,7 +105,7 @@ for _,entry in ipairs(priceFields)do
  local title,key=entry[1],entry[2]
  field(prices,title,resalePrices[key],function(n)resalePrices[key]=n end,true,10)
 end
-toggle(fruitPage,"Comprar frutas",function()return S.fruit end,function(v)S.fruit=v;S.fruitRev+=1 end)
+toggle(fruitPage,"Comprar frutas",function()return S.fruit end,function(v)S.fruit=v;if v then S.fruitPauseReason=nil else S.fruitPauseReason="Frutas pausadas" end;S.fruitRev+=1 end)
 field(fruitPage,"Maximo por fruta (P)",30,function(n)S.fruitMax=n;S.fruitRev+=1 end,true)
 field(fruitPage,"Presupuesto frutas (P)",9999,function(n)S.fruitBudget=n;S.fruitRev+=1 end,true)
 toggle(fruitPage,"Revender frutas compradas",function()return S.fruitResale end,function(v)S.fruitResale=v;S.fruitRev+=1 end)
@@ -242,6 +242,13 @@ local function recordNewListing(listed,g,tier,cost,target)
 end
 local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
 local function qualifies(g,tier)
+ -- Solo comprar rarezas que tengan una regla de reventa cuando la reventa este activa.
+ if S.resale then
+  if tier~="Secret" and tier~="Supreme" and tier~="Celestial" then return false end
+  if type(g.Name)~="string" then return false end
+  local ok,isLocked=pcall(locked.isPetLocked,g.Name)
+  if not ok or isLocked or registry.isTitan(g.Name) then return false end
+ end
  local price=g.Lowest;local inc=income(g)
  return (S.buyTier[tier] or (S.income and inc and inc>S.buyMin)) and type(price)=="number" and price>=10 and price<=S.maxPrice and type(g.Key)=="string" and (g.Count or 0)>(g.Mine or 0)
 end
@@ -340,7 +347,7 @@ local function findBoughtFruit(before,g)
  return nil,"revisa mochila y buzon"
 end
 local function pauseFruit(message)
- S.fruit=false;S.fruitRev+=1;fruitInfo.Text=message
+ S.fruit=false;S.fruitRev+=1;S.fruitPauseReason=message;fruitInfo.Text=message
  for _,refresh in ipairs(controls)do refresh()end
 end
 local function resellFruit(before,g,cost,target)
@@ -379,7 +386,7 @@ task.spawn(function()
  local i=0
  local fruitRecent={}
  while alive do
-  if not S.fruit then fruitInfo.Text="Frutas pausadas";task.wait(.5)
+  if not S.fruit then fruitInfo.Text=S.fruitPauseReason or "Frutas pausadas";task.wait(.5)
   elseif S.repricing then fruitInfo.Text="Esperando republicacion";task.wait(.5)
   elseif S.fruitResale and S.tracking then fruitInfo.Text="Esperando operacion anterior";task.wait(.5)
   else
@@ -435,7 +442,7 @@ task.spawn(function()
          if not ok then pauseFruit("Error en reventa; revisa la mochila");warn(err)end
         elseif track and result.code=="Inbox"then pauseFruit("Fruta en buzon; revisa antes de revender")end
        elseif not result then
-        S.fruit=false;S.buy=false;S.priority=false;S.fruitRev+=1;S.revision+=1;fruitInfo.Text="Compra incierta; revisa saldo e inventario"
+        S.fruit=false;S.buy=false;S.priority=false;S.fruitRev+=1;S.revision+=1;S.fruitPauseReason="Compra incierta; revisa saldo e inventario";fruitInfo.Text=S.fruitPauseReason
         for _,refresh in ipairs(controls)do refresh()end
        else fruitInfo.Text="Fruta: "..tostring(result.code)end
        S.fruitReserved-=cap;S.reserved-=cap;if track then S.tracking=false end
@@ -531,7 +538,7 @@ local function submit(g,tier,rev)
    local ok,err=pcall(resellBought,before,g,tier,price)
    if not ok then S.resale=false;S.buy=false;S.priority=false;S.revision+=1;status("Compra y reventa pausadas por error");for _,fn in ipairs(controls)do fn()end;warn(err)end
   elseif track and answer.code=="Inbox" then S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada: mascota en buzon; reventa omitida");for _,fn in ipairs(controls)do fn()end end
- elseif not answer then S.buy=false;S.priority=false;S.fruit=false;S.fruitRev+=1;S.revision+=1;status("Respuesta incierta; revisa tu inventario");for _,fn in ipairs(controls)do fn()end
+ elseif not answer then S.buy=false;S.priority=false;S.fruit=false;S.fruitPauseReason="Compra de mascota incierta; revisa el inventario";S.fruitRev+=1;S.revision+=1;status("Respuesta incierta; revisa tu inventario");for _,fn in ipairs(controls)do fn()end
  else status("Compra: "..tostring(answer.code))end
  S.petReserved-=price;S.reserved-=price
  if track then S.tracking=false end
@@ -557,7 +564,7 @@ task.spawn(function()
     task.wait(1)
    else
     i=i%#levels+1;local tier=levels[i]
-    if S.buyTier[tier] or S.income then
+    if (S.buyTier[tier] or S.income) and (not S.resale or tier=="Secret" or tier=="Supreme" or tier=="Celestial") then
      local revision=S.revision
      status("Buscando "..tier.." · presupuesto disponible: "..remaining.." P")
      local r=ask("groups","Pet","Points",tier,true)
@@ -586,7 +593,7 @@ task.spawn(function()
  while alive do
   if S.priority and not S.repricing then
    local revision=S.revision;local candidates={}
-   for _,tier in ipairs(levels)do if not alive or not S.priority or revision~=S.revision then break end;if S.buyTier[tier] or S.income then local r=ask("groups","Pet","Points",tier,true);if r and r.ok then for _,g in ipairs(r.groups or {})do if qualifies(g,tier)then table.insert(candidates,{g=g,tier=tier})end end end;task.wait(2.1)end end
+   for _,tier in ipairs(levels)do if not alive or not S.priority or revision~=S.revision then break end;if (S.buyTier[tier] or S.income) and (not S.resale or tier=="Secret" or tier=="Supreme" or tier=="Celestial") then local r=ask("groups","Pet","Points",tier,true);if r and r.ok then for _,g in ipairs(r.groups or {})do if qualifies(g,tier)then table.insert(candidates,{g=g,tier=tier})end end end;task.wait(2.1)end end
    local ranked={}
    for i=1,math.min(#candidates,8)do if not alive or not S.priority or revision~=S.revision then break end;local x=candidates[i];local r=ask("offers","Pet","Points",x.tier,x.g.Key,1);local prices={};if r and r.ok then for _,o in ipairs(r.entries or {})do if not o.Mine and type(o.Price)=="number" and o.Price>x.g.Lowest then table.insert(prices,o.Price)end end end;if #prices>=2 then table.sort(prices);local ref=prices[math.ceil(#prices/2)];x.score=(ref-x.g.Lowest)/ref;table.insert(ranked,x)end;task.wait(2.1)end
    table.sort(ranked,function(a,b)return a.score>b.score end)
