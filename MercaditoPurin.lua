@@ -672,6 +672,7 @@ local function repriceOne(oldId,entry,listing)
  if not before then repricingNotice("Rebaja en espera: mochila no disponible");return end
  entry.phase="cancelling";entry.nextPrice=nextPrice
  if not saveRepricingJournal() then return end
+ if not alive then return end
  repricingNotice("Quitando "..entry.item.Name.." para bajar 1 P")
  local result=ask("cancel",oldId)
  if not result then markRepricingForReview(entry,"Rebaja incierta: revisa el Mercado y la mochila");return end
