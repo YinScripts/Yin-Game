@@ -78,7 +78,7 @@ end
 toggle(buy,"Iniciar compra",function()return S.buy end,function(v)S.buy=v;if v then S.priority=false;status("Iniciando busqueda...") else status("Compra automatica pausada") end;S.revision+=1 end)
 for _,tier in ipairs({"Secret","Supreme","Celestial"})do local t=tier;toggle(buy,t,function()return S.buyTier[t]==true end,function(v)S.buyTier[t]=v end)end
 toggle(buy,"Filtro de ingresos",function()return S.income end,function(v)S.income=v end)
-toggle(buy,"Revender compras nuevas",function()return S.resale end,function(v)S.resale=v;if v then status("Reventa activa: solo compras nuevas")else status("Reventa automatica apagada")end end)
+toggle(buy,"Revender compras nuevas",function()return S.resale end,function(v)S.resale=v;if v then status("Reventa activa: solo compras nuevas")else S.buy=false;S.priority=false;S.revision+=1;status("Compra de mascotas pausada: reventa apagada")end end)
 field(buy,"Ingreso minimo",1,function(n)S.quantity=n;S.buyMin=n*10^(3*S.unit)end,false);unitButton(buy,"buy")
 field(buy,"Maximo por compra (P)",20,function(n)S.maxPrice=n end,true);field(buy,"Presupuesto total (P)",9999,function(n)S.budget=n end,true)
 toggle(sell,"Venta de mi mochila",function()return S.sell end,function(v)S.sell=v end)
@@ -88,7 +88,7 @@ toggle(priority,"Compra prioritaria",function()return S.priority end,function(v)
 toggle(priority,"Hasta dos a la vez",function()return S.parallel end,function(v)S.parallel=v end)
 local info=card(priority);local il=label(info,"Usa los filtros y presupuesto de Comprar. Compara ofertas semejantes.",12);il.Size=UDim2.new(1,-16,1,-8);il.Position=UDim2.fromOffset(8,4);il.TextWrapped=true
 local warn=card(priority);local wl=label(warn,"Reventa: identifica compras nuevas; si hay duda, no vende.",12);wl.Size=UDim2.new(1,-16,1,-8);wl.Position=UDim2.fromOffset(8,4);wl.TextWrapped=true
-toggle(prices,"Revender compras nuevas",function()return S.resale end,function(v)S.resale=v;if v then status("Reventa activa: solo compras nuevas")else status("Reventa automatica apagada")end end)
+toggle(prices,"Revender compras nuevas",function()return S.resale end,function(v)S.resale=v;if v then status("Reventa activa: solo compras nuevas")else S.buy=false;S.priority=false;S.revision+=1;status("Compra de mascotas pausada: reventa apagada")end end)
 local repricingCard=card(prices);local repricingInfo=label(repricingCard,"Rebaja automatica: 1 P cada 10 min, si deja ganancia",12);repricingInfo.Size=UDim2.new(1,-16,1,-8);repricingInfo.Position=UDim2.fromOffset(8,4);repricingInfo.TextWrapped=true
 local priceFields={
  {"Secret: hasta 500 B/s (P)","secretLow"},
@@ -456,18 +456,18 @@ local function resellBought(before,g,tier,cost)
  local target=resalePrice(tier,amount)
  if not alive or not S.resale then return end
  if not bag or item.Parent~=bag or type(id)~="string" or before[id] or item:GetAttribute("Locked")==true then
-  status("Reventa omitida: mascota no disponible en mochila");return
+  S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada: mascota no disponible en mochila");for _,fn in ipairs(controls)do fn()end;return
  end
  local valid,unavailable=pcall(locked.isPetLocked,g.Name)
- if not valid or unavailable or registry.isTitan(g.Name) or not target then status("Reventa omitida: mascota no habilitada");return end
+ if not valid or unavailable or registry.isTitan(g.Name) or not target then S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada: mascota no habilitada");for _,fn in ipairs(controls)do fn()end;return end
  local conservativeNet=target-math.max(1,math.ceil(target*.02))-math.ceil(target*.05)-cost
- if conservativeNet<=0 then status("Reventa omitida: sin margen despues de comisiones");return end
+ if conservativeNet<=0 then S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada: reventa sin margen");for _,fn in ipairs(controls)do fn()end;return end
  status("Publicando "..g.Name.." por "..target.." P")
  local listed
  local savingAttempts=0
  while alive and S.resale do
   if item.Parent~=bag or item:GetAttribute("PetId")~=id or item:GetAttribute("Locked")==true then
-   status("Reventa detenida: mascota ya no disponible");return
+   S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada: mascota ya no disponible");for _,fn in ipairs(controls)do fn()end;return
   end
   listed=ask("sell",id,"Pet","Points",target)
   if not listed then S.resale=false;S.buy=false;S.priority=false;S.revision+=1;status("Compra y reventa pausadas: respuesta incierta");for _,fn in ipairs(controls)do fn()end;return end
