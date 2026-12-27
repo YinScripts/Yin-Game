@@ -15,7 +15,7 @@ local env=getgenv()
 if env.PurinTrainTempStop then pcall(env.PurinTrainTempStop);env.PurinTrainTempStop=nil end
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
-local S={buy=false,sell=false,priority=false,train=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,repricing=false,sellBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local S={buy=false,sell=false,priority=false,train=false,fruit=false,fruitRev=0,fruitMax=20,fruitBudget=20,fruitSpent=0,fruitReserved=0,petReserved=0,fruitSelected={},parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,repricing=false,sellBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
 local resalePrices={secretLow=26,secret500B=35,secretT=31,secretQi=40,supremeLow=30,supremeT=35,supremeQi=40,celestialLow=35,celestialT=40}
 local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
 local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
@@ -23,10 +23,10 @@ local known={}
 for tier,pool in pairs(config.PetPools) do for _,name in ipairs(pool) do known[name]=tier end end
 for name,info in pairs(registry.Gen2) do if info.Income>0 then known[name]=info.Tier end end
 local parent=(type(gethui)=="function" and gethui()) or player:WaitForChild("PlayerGui")
-local gui=Instance.new("ScreenGui");gui.Name="MercaditoPurinStandalone";gui.ResetOnSpawn=false;gui.IgnoreGuiInset=true;gui.Parent=parent
+local gui=Instance.new("ScreenGui");gui.Name="MercaditoPurinStandalone";gui.ResetOnSpawn=false;gui.IgnoreGuiInset=true;gui.DisplayOrder=1000;gui.Parent=parent
 local links={}
 local function connect(sig,fn)local c=sig:Connect(fn);table.insert(links,c);return c end
-local function stop()alive=false;S.buy=false;S.sell=false;S.priority=false;S.train=false;S.revision+=1;for _,c in ipairs(links)do c:Disconnect()end;if gui then gui:Destroy()end end
+local function stop()alive=false;S.buy=false;S.sell=false;S.priority=false;S.train=false;S.fruit=false;S.fruitRev+=1;S.revision+=1;for _,c in ipairs(links)do c:Disconnect()end;if gui then gui:Destroy()end end
 env.PurinMercadoStop=stop
 local cream=Color3.fromRGB(255,250,230);local white=Color3.fromRGB(255,253,244);local gold=Color3.fromRGB(255,207,96);local brown=Color3.fromRGB(99,61,39);local muted=Color3.fromRGB(158,116,80);local green=Color3.fromRGB(138,177,100)
 local function round(x,n)local a=Instance.new("UICorner");a.CornerRadius=UDim.new(0,n or 12);a.Parent=x end
@@ -46,7 +46,7 @@ local tabs,pages={},{}
 local statusLabels={}
 local function status(t)for _,x in ipairs(statusLabels)do x.Text=t end end
 local function page(name,i)
- local tab=Instance.new("TextButton");tab.Position=UDim2.new((i-1)/5,0,0,0);tab.Size=UDim2.new(1/5,-5,1,0);tab.Font=Enum.Font.GothamBold;tab.TextSize=13;tab.TextColor3=brown;tab.Text=name;tab.Parent=bar;round(tab,10);tabs[i]=tab
+ local tab=Instance.new("TextButton");tab.Position=UDim2.new((i-1)/6,0,0,0);tab.Size=UDim2.new(1/6,-5,1,0);tab.Font=Enum.Font.GothamBold;tab.TextSize=13;tab.TextColor3=brown;tab.Text=name;tab.Parent=bar;round(tab,10);tabs[i]=tab
  local f=Instance.new("Frame");f.Size=UDim2.fromScale(1,1);f.BackgroundTransparency=1;f.Visible=i==1;f.Parent=body;pages[i]=f
  local st=label(f,"Pausado. Elegi las opciones para comenzar.",12);st.TextColor3=muted;st.Size=UDim2.new(1,0,0,20);st.Position=UDim2.fromOffset(3,0);table.insert(statusLabels,st)
  local scroll=Instance.new("ScrollingFrame");scroll.Position=UDim2.fromOffset(0,23);scroll.Size=UDim2.new(1,0,1,-23);scroll.BackgroundTransparency=1;scroll.ScrollBarThickness=4;scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y;scroll.CanvasSize=UDim2.new();scroll.Parent=f
@@ -54,8 +54,8 @@ local function page(name,i)
  connect(tab.Activated,function()for j,p in ipairs(pages)do p.Visible=j==i;tabs[j].BackgroundColor3=j==i and Color3.fromRGB(255,225,148) or white end end)
  return scroll
 end
-local buy=page("Comprar",1);local sell=page("Vender",2);local priority=page("Prioridad",3);local prices=page("Reventa",4);local training=page("Entrenar",5)
-tabs[1].BackgroundColor3=Color3.fromRGB(255,225,148);tabs[2].BackgroundColor3=white;tabs[3].BackgroundColor3=white;tabs[4].BackgroundColor3=white;tabs[5].BackgroundColor3=white
+local buy=page("Comprar",1);local sell=page("Vender",2);local priority=page("Prioridad",3);local prices=page("Reventa",4);local training=page("Entrenar",5);local fruitPage=page("Frutas",6)
+tabs[1].BackgroundColor3=Color3.fromRGB(255,225,148);tabs[2].BackgroundColor3=white;tabs[3].BackgroundColor3=white;tabs[4].BackgroundColor3=white;tabs[5].BackgroundColor3=white;tabs[6].BackgroundColor3=white
 local function card(parent)local a=Instance.new("Frame");a.BackgroundColor3=white;a.BorderSizePixel=0;a.Parent=parent;round(a,10);return a end
 local controls={}
 local function toggle(parent,title,read,write)
@@ -104,6 +104,24 @@ local priceFields={
 for _,entry in ipairs(priceFields)do
  local title,key=entry[1],entry[2]
  field(prices,title,resalePrices[key],function(n)resalePrices[key]=n end,true,10)
+end
+toggle(fruitPage,"Comprar frutas",function()return S.fruit end,function(v)S.fruit=v;S.fruitRev+=1 end)
+field(fruitPage,"Maximo por fruta (P)",20,function(n)S.fruitMax=n;S.fruitRev+=1 end,true)
+field(fruitPage,"Presupuesto frutas (P)",20,function(n)S.fruitBudget=n;S.fruitRev+=1 end,true)
+local fruitCard=card(fruitPage);local fruitInfo=label(fruitCard,"Apagado; elegi frutas",12);fruitInfo.Size=UDim2.new(1,-16,1,-8);fruitInfo.Position=UDim2.fromOffset(8,4);fruitInfo.TextWrapped=true
+local fruitList={}
+for _,v in ipairs(config.Fruits)do if type(v)=="table" and type(v.Name)=="string" and type(v.XP)=="number" then table.insert(fruitList,v)end end
+table.sort(fruitList,function(a,b)return a.XP>b.XP end)
+local selectTop=card(fruitPage);local selectButton=Instance.new("TextButton");selectButton.Name="SeleccionarTopFrutas";selectButton.Size=UDim2.fromScale(1,1);selectButton.BackgroundTransparency=1;selectButton.TextColor3=brown;selectButton.Font=Enum.Font.GothamBold;selectButton.TextSize=12;selectButton.TextWrapped=true;selectButton.Text="Seleccionar las 5 con mas XP base";selectButton.Parent=selectTop
+connect(selectButton.Activated,function()
+ for i=1,math.min(5,#fruitList)do S.fruitSelected[fruitList[i].Name]=true end
+ S.fruitRev+=1;for _,fn in ipairs(controls)do fn()end
+end)
+for _,v in ipairs(fruitList)do
+ local name=v.Name
+ local ok,xp=pcall(config.formatNumber,v.XP)
+ local caption=name.." · "..tostring(ok and xp or v.XP).." XP"
+ toggle(fruitPage,caption,function()return S.fruitSelected[name]==true end,function(value)S.fruitSelected[name]=value;S.fruitRev+=1 end)
 end
 toggle(training,"Entrenamiento automatico",function()return S.train end,function(v)S.train=v end)
 local trainCard=card(training);local trainInfo=label(trainCard,"Apagado",12);trainInfo.Size=UDim2.new(1,-16,1,-8);trainInfo.Position=UDim2.fromOffset(8,4);trainInfo.TextWrapped=true
@@ -219,6 +237,54 @@ local function recordNewListing(listed,g,tier,cost,target)
  journal.entries[listed.id]={phase="listed",cost=cost,feesPaid=fee,price=target,postedAt=math.floor(workspace:GetServerTimeNow()),item={Name=g.Name,Tier=tier,Mutation=g.Mutation or "Normal",Giant=g.Giant or 0}}
  return saveRepricingJournal()
 end
+task.spawn(function()
+ local i=0
+ local fruitRecent={}
+ while alive do
+  if not S.fruit then fruitInfo.Text="Frutas pausadas";task.wait(.5)
+  elseif S.repricing then fruitInfo.Text="Esperando a terminar la republicacion";task.wait(.5)
+  else
+   local selected={}
+   for _,f in ipairs(fruitList)do if S.fruitSelected[f.Name] then table.insert(selected,f)end end
+   local left=math.max(0,S.fruitBudget-S.fruitSpent-S.fruitReserved)
+   local wallet=math.max(0,(tonumber(player:GetAttribute("TimePoints")) or 0)-S.reserved)
+   if #selected==0 then fruitInfo.Text="Selecciona al menos una fruta";task.wait(1)
+   elseif S.fruitMax<10 then fruitInfo.Text="Precio maximo minimo: 10 P";task.wait(1)
+   elseif left<10 then fruitInfo.Text="Presupuesto insuficiente: "..left.." P";task.wait(1)
+   elseif wallet<10 then fruitInfo.Text="Saldo disponible insuficiente";task.wait(1)
+   else
+    i=i%#selected+1
+    local f=selected[i]
+    local rev=S.fruitRev
+    fruitInfo.Text="Buscando "..f.Name
+    local response=ask("groups","Fruit","Points",f.Name,true)
+    if alive and S.fruit and not S.repricing and rev==S.fruitRev and response and response.ok and type(response.groups)=="table" then
+     for _,g in ipairs(response.groups)do
+      local price=g.Lowest
+      local key=f.Name.."|"..tostring(g.Key)
+      local currentLeft=S.fruitBudget-S.fruitSpent-S.fruitReserved
+      local available=(tonumber(player:GetAttribute("TimePoints")) or 0)-S.reserved
+      if S.fruitSelected[f.Name] and g.Name==f.Name and type(g.Key)=="string" and type(price)=="number" and price>=10 and price<=S.fruitMax and price<=currentLeft and price<=available and (g.Count or 0)>(g.Mine or 0) and (not fruitRecent[key] or os.clock()-fruitRecent[key]>2.5) then
+       fruitRecent[key]=os.clock();S.fruitReserved+=price;S.reserved+=price
+       fruitInfo.Text="Comprando "..f.Name.." por "..price.." P"
+       local result=ask("buyCheapest","Fruit","Points",f.Name,g.Key,price)
+       if result and (result.code=="Bought" or result.code=="Inbox")then
+        S.fruitSpent+=price;fruitInfo.Text="Comprada "..f.Name.." · "..price.." P"
+       elseif not result then
+        S.fruit=false;S.buy=false;S.priority=false;S.fruitRev+=1;S.revision+=1
+        fruitInfo.Text="Respuesta incierta; revisa saldo e inventario"
+        for _,refresh in ipairs(controls)do refresh()end
+       else fruitInfo.Text="Fruta: "..tostring(result.code)end
+       S.fruitReserved-=price;S.reserved-=price
+       task.wait(1.5);break
+      end
+     end
+    elseif alive and S.fruit and rev==S.fruitRev and (not response or not response.ok) then fruitInfo.Text="Mercado ocupado; reintentando";task.wait(1)end
+    task.wait(math.max(.5,2.1/math.min(#selected,5)))
+   end
+  end
+ end
+end)
 local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
 local function qualifies(g,tier)
  local price=g.Lowest;local inc=income(g)
@@ -290,7 +356,7 @@ local function waitForMarketSpace(keepWaiting)
 end
 local function resellBought(before,g,tier,cost)
  local item,reason=identifyBought(before,g,tier)
- if not item then status("Reventa omitida: "..tostring(reason));return end
+ if not item then S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada; reventa omitida: "..tostring(reason));for _,fn in ipairs(controls)do fn()end;return end
  local bag=player:FindFirstChildOfClass("Backpack")
  local id=item:GetAttribute("PetId")
  local amount=item:GetAttribute("PetIncome")
@@ -311,7 +377,7 @@ local function resellBought(before,g,tier,cost)
    status("Reventa detenida: mascota ya no disponible");return
   end
   listed=ask("sell",id,"Pet","Points",target)
-  if not listed then S.resale=false;status("Reventa pausada: respuesta incierta");for _,fn in ipairs(controls)do fn()end;return end
+  if not listed then S.resale=false;S.buy=false;S.priority=false;S.revision+=1;status("Compra y reventa pausadas: respuesta incierta");for _,fn in ipairs(controls)do fn()end;return end
   if listed.ok and listed.code=="Listed" then break end
   if listed.code=="Full" then
    status("Mercado lleno; esperando espacio para "..g.Name)
@@ -330,7 +396,7 @@ local function resellBought(before,g,tier,cost)
  end
  if not alive or not S.resale then return end
  if not listed.ok or listed.code~="Listed" then
-  status("No se publico "..g.Name..": "..tostring(listed.code));return
+  S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada; no se publico "..g.Name..": "..tostring(listed.code));for _,fn in ipairs(controls)do fn()end;return
  end
  status("Publicado "..g.Name.." por "..target.." P")
  if not recordNewListing(listed,g,tier,cost,target) then repricingNotice("Publicada; no se guardo el costo para la rebaja automatica") end
@@ -347,7 +413,7 @@ local function resellBought(before,g,tier,cost)
 end
 local function submit(g,tier,rev)
  if not alive or S.repricing or rev~=S.revision or not (S.buy or S.priority)then return end
- local price=g.Lowest;local limit=math.min(S.budget-S.spent-S.reserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved);if price>limit then return end
+ local price=g.Lowest;local limit=math.min(S.budget-S.spent-S.petReserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved);if price>limit then return end
  local track=S.resale
  if track and S.tracking then return end
  local before
@@ -358,29 +424,29 @@ local function submit(g,tier,rev)
   end)
   if not available then S.tracking=false;return end
   if not alive or not S.resale or rev~=S.revision or not (S.buy or S.priority) then S.tracking=false;return end
-  local currentLimit=math.min(S.budget-S.spent-S.reserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved)
+  local currentLimit=math.min(S.budget-S.spent-S.petReserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved)
   if price>currentLimit or price>S.maxPrice then S.tracking=false;return end
   before=petSnapshot()
   if not before then S.tracking=false;status("Compra pausada: mochila no disponible");return end
  end
- S.reserved+=price;status("Comprando "..g.Name.." por "..price.." P")
+ S.petReserved+=price;S.reserved+=price;status("Comprando "..g.Name.." por "..price.." P")
  local answer=ask("buyCheapest","Pet","Points",tier,g.Key,price)
  if answer and (answer.code=="Bought" or answer.code=="Inbox")then
   S.spent+=price;status("Comprado "..g.Name.." · "..price.." P · "..answer.code)
   if track and S.resale and answer.code=="Bought" then
    local ok,err=pcall(resellBought,before,g,tier,price)
-   if not ok then S.resale=false;status("Reventa pausada por error");for _,fn in ipairs(controls)do fn()end;warn(err)end
-  elseif track and answer.code=="Inbox" then status("Compra enviada al buzon; reventa omitida")end
- elseif not answer then S.buy=false;S.priority=false;S.revision+=1;status("Respuesta incierta; revisa tu inventario");for _,fn in ipairs(controls)do fn()end
+   if not ok then S.resale=false;S.buy=false;S.priority=false;S.revision+=1;status("Compra y reventa pausadas por error");for _,fn in ipairs(controls)do fn()end;warn(err)end
+  elseif track and answer.code=="Inbox" then S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada: mascota en buzon; reventa omitida");for _,fn in ipairs(controls)do fn()end end
+ elseif not answer then S.buy=false;S.priority=false;S.fruit=false;S.fruitRev+=1;S.revision+=1;status("Respuesta incierta; revisa tu inventario");for _,fn in ipairs(controls)do fn()end
  else status("Compra: "..tostring(answer.code))end
- S.reserved-=price
+ S.petReserved-=price;S.reserved-=price
  if track then S.tracking=false end
 end
 task.spawn(function()
  local i=0
  while alive do
   if S.buy and not S.repricing then
-   local remaining=math.max(0,S.budget-S.spent-S.reserved)
+   local remaining=math.max(0,S.budget-S.spent-S.petReserved)
    local balance=math.max(0,tonumber(player:GetAttribute("TimePoints")) or 0)
    local hasFilter=S.income or S.buyTier.Secret or S.buyTier.Supreme or S.buyTier.Celestial
    if not hasFilter then
@@ -431,7 +497,7 @@ task.spawn(function()
    for i=1,math.min(#candidates,8)do if not alive or not S.priority or revision~=S.revision then break end;local x=candidates[i];local r=ask("offers","Pet","Points",x.tier,x.g.Key,1);local prices={};if r and r.ok then for _,o in ipairs(r.entries or {})do if not o.Mine and type(o.Price)=="number" and o.Price>x.g.Lowest then table.insert(prices,o.Price)end end end;if #prices>=2 then table.sort(prices);local ref=prices[math.ceil(#prices/2)];x.score=(ref-x.g.Lowest)/ref;table.insert(ranked,x)end;task.wait(2.1)end
    table.sort(ranked,function(a,b)return a.score>b.score end)
    if alive and S.priority and revision==S.revision then
-    local chosen={};local reserve=0;local available=math.min(S.budget-S.spent,(tonumber(player:GetAttribute("TimePoints"))or 0))
+    local chosen={};local reserve=0;local available=math.min(S.budget-S.spent-S.petReserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved)
     for _,x in ipairs(ranked)do if #chosen>=((S.parallel and not S.resale) and 2 or 1)then break end;if reserve+x.g.Lowest<=available then reserve+=x.g.Lowest;table.insert(chosen,x)end end
     if #chosen==0 then status("Sin ofertas comparables dentro del presupuesto")else local left=#chosen;for _,x in ipairs(chosen)do task.spawn(function()submit(x.g,x.tier,revision);left-=1 end)end;while alive and left>0 do task.wait(.2)end end
    end
@@ -470,6 +536,7 @@ task.spawn(function()
 end)
 -- Solo toca publicaciones con costo registrado por este script en este dispositivo.
 local function markRepricingForReview(entry,message)
+ S.buy=false;S.priority=false;S.revision+=1;for _,fn in ipairs(controls)do fn()end
  entry.phase="review"
  if journalReady then saveRepricingJournal()end
  repricingNotice(message)
