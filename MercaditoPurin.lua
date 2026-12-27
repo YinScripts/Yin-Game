@@ -12,9 +12,10 @@ local market=folder:WaitForChild("Remotes"):WaitForChild("Market")
 local locked=require(RS:WaitForChild("Shared"):WaitForChild("RobuxPets"))
 local marketSettings=require(RS:WaitForChild("Shared"):WaitForChild("Config")).Market
 local env=getgenv()
+if env.PurinTrainTempStop then pcall(env.PurinTrainTempStop);env.PurinTrainTempStop=nil end
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
-local S={buy=false,sell=false,priority=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local S={buy=false,sell=false,priority=false,train=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
 local resalePrices={secretLow=26,secret500B=35,secretT=31,secretQi=40,supremeLow=30,supremeT=35,supremeQi=40,celestialLow=35,celestialT=40}
 local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
 local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
@@ -25,7 +26,7 @@ local parent=(type(gethui)=="function" and gethui()) or player:WaitForChild("Pla
 local gui=Instance.new("ScreenGui");gui.Name="MercaditoPurinStandalone";gui.ResetOnSpawn=false;gui.IgnoreGuiInset=true;gui.Parent=parent
 local links={}
 local function connect(sig,fn)local c=sig:Connect(fn);table.insert(links,c);return c end
-local function stop()alive=false;S.buy=false;S.sell=false;S.priority=false;S.revision+=1;for _,c in ipairs(links)do c:Disconnect()end;if gui then gui:Destroy()end end
+local function stop()alive=false;S.buy=false;S.sell=false;S.priority=false;S.train=false;S.revision+=1;for _,c in ipairs(links)do c:Disconnect()end;if gui then gui:Destroy()end end
 env.PurinMercadoStop=stop
 local cream=Color3.fromRGB(255,250,230);local white=Color3.fromRGB(255,253,244);local gold=Color3.fromRGB(255,207,96);local brown=Color3.fromRGB(99,61,39);local muted=Color3.fromRGB(158,116,80);local green=Color3.fromRGB(138,177,100)
 local function round(x,n)local a=Instance.new("UICorner");a.CornerRadius=UDim.new(0,n or 12);a.Parent=x end
@@ -45,7 +46,7 @@ local tabs,pages={},{}
 local statusLabels={}
 local function status(t)for _,x in ipairs(statusLabels)do x.Text=t end end
 local function page(name,i)
- local tab=Instance.new("TextButton");tab.Position=UDim2.new((i-1)/4,0,0,0);tab.Size=UDim2.new(1/4,-5,1,0);tab.Font=Enum.Font.GothamBold;tab.TextSize=13;tab.TextColor3=brown;tab.Text=name;tab.Parent=bar;round(tab,10);tabs[i]=tab
+ local tab=Instance.new("TextButton");tab.Position=UDim2.new((i-1)/5,0,0,0);tab.Size=UDim2.new(1/5,-5,1,0);tab.Font=Enum.Font.GothamBold;tab.TextSize=13;tab.TextColor3=brown;tab.Text=name;tab.Parent=bar;round(tab,10);tabs[i]=tab
  local f=Instance.new("Frame");f.Size=UDim2.fromScale(1,1);f.BackgroundTransparency=1;f.Visible=i==1;f.Parent=body;pages[i]=f
  local st=label(f,"Pausado. Elegi las opciones para comenzar.",12);st.TextColor3=muted;st.Size=UDim2.new(1,0,0,20);st.Position=UDim2.fromOffset(3,0);table.insert(statusLabels,st)
  local scroll=Instance.new("ScrollingFrame");scroll.Position=UDim2.fromOffset(0,23);scroll.Size=UDim2.new(1,0,1,-23);scroll.BackgroundTransparency=1;scroll.ScrollBarThickness=4;scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y;scroll.CanvasSize=UDim2.new();scroll.Parent=f
@@ -53,8 +54,8 @@ local function page(name,i)
  connect(tab.Activated,function()for j,p in ipairs(pages)do p.Visible=j==i;tabs[j].BackgroundColor3=j==i and Color3.fromRGB(255,225,148) or white end end)
  return scroll
 end
-local buy=page("Comprar",1);local sell=page("Vender",2);local priority=page("Prioridad",3);local prices=page("Reventa",4)
-tabs[1].BackgroundColor3=Color3.fromRGB(255,225,148);tabs[2].BackgroundColor3=white;tabs[3].BackgroundColor3=white;tabs[4].BackgroundColor3=white
+local buy=page("Comprar",1);local sell=page("Vender",2);local priority=page("Prioridad",3);local prices=page("Reventa",4);local training=page("Entrenar",5)
+tabs[1].BackgroundColor3=Color3.fromRGB(255,225,148);tabs[2].BackgroundColor3=white;tabs[3].BackgroundColor3=white;tabs[4].BackgroundColor3=white;tabs[5].BackgroundColor3=white
 local function card(parent)local a=Instance.new("Frame");a.BackgroundColor3=white;a.BorderSizePixel=0;a.Parent=parent;round(a,10);return a end
 local controls={}
 local function toggle(parent,title,read,write)
@@ -103,6 +104,58 @@ for _,entry in ipairs(priceFields)do
  local title,key=entry[1],entry[2]
  field(prices,title,resalePrices[key],function(n)resalePrices[key]=n end,true,10)
 end
+toggle(training,"Entrenamiento automatico",function()return S.train end,function(v)S.train=v end)
+local trainCard=card(training);local trainInfo=label(trainCard,"Apagado",12);trainInfo.Size=UDim2.new(1,-16,1,-8);trainInfo.Position=UDim2.fromOffset(8,4);trainInfo.TextWrapped=true
+local trainHelp=card(training);local trainHelpText=label(trainHelp,"Camina al tronco de tu parcela y equipa el hacha. No compra mejoras.",12);trainHelpText.Size=UDim2.new(1,-16,1,-8);trainHelpText.Position=UDim2.fromOffset(8,4);trainHelpText.TextWrapped=true
+local lastTrainingHit=0
+local trainingRemote=folder.Remotes:FindFirstChild("TrainHit")
+if trainingRemote and trainingRemote:IsA("RemoteEvent") then
+ connect(trainingRemote.OnClientEvent,function(_,who)
+  if tostring(who)==player.Name then lastTrainingHit=os.clock() end
+ end)
+end
+task.spawn(function()
+ local lastMove=0
+ while alive do
+  if not S.train then trainInfo.Text="Apagado";task.wait(1)
+  else
+   local char=player.Character
+   local hum=char and char:FindFirstChildOfClass("Humanoid")
+   local rootPart=char and char:FindFirstChild("HumanoidRootPart")
+   local plotId=player:GetAttribute("PlotId")
+   local plots=workspace:FindFirstChild("Plots")
+   local plot=plots and plotId and plots:FindFirstChild("Plot"..tostring(plotId))
+   local base=plot and plot:FindFirstChild("Base")
+   local area=base and base:FindFirstChild("Training")
+   local spot=area and area:FindFirstChild("TrainingSpot")
+   if not (char and hum and hum.Health>0 and rootPart and spot and spot:IsA("BasePart"))then
+    trainInfo.Text="Esperando personaje y tronco de tu parcela"
+   else
+    local delta=Vector3.new(rootPart.Position.X-spot.Position.X,0,rootPart.Position.Z-spot.Position.Z)
+    if delta.Magnitude>8 then
+     trainInfo.Text="Caminando al tronco de entrenamiento"
+     if os.clock()-lastMove>4 then
+      local direction=delta.Magnitude>.1 and delta.Unit or Vector3.new(0,0,1)
+      local target=spot.Position+direction*6.5
+      hum:MoveTo(Vector3.new(target.X,rootPart.Position.Y,target.Z))
+      lastMove=os.clock()
+     end
+    else
+     local axe=char:FindFirstChild("Axe")
+     if not axe then
+      local bag=player:FindFirstChildOfClass("Backpack")
+      axe=bag and bag:FindFirstChild("Axe")
+      if axe and axe:IsA("Tool")then hum:EquipTool(axe)end
+     end
+     if not axe or not axe:IsA("Tool")then trainInfo.Text="No se encontro el hacha"
+     elseif os.clock()-lastTrainingHit<3 then trainInfo.Text="Entrenando: fuerza aumentando"
+     else trainInfo.Text="Junto al tronco; esperando entrenamiento"end
+    end
+   end
+   task.wait(1)
+  end
+ end
+end)
 local function ask(...)local ok,r=pcall(market.InvokeServer,market,...);return ok and r or nil end
 local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
 local function qualifies(g,tier)
