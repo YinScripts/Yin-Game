@@ -15,7 +15,7 @@ local env=getgenv()
 if env.PurinTrainTempStop then pcall(env.PurinTrainTempStop);env.PurinTrainTempStop=nil end
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
-local S={buy=false,sell=false,priority=false,train=false,fruit=false,fruitRev=0,fruitMax=20,fruitBudget=20,fruitSpent=0,fruitReserved=0,petReserved=0,fruitSelected={},parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,repricing=false,sellBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local S={buy=false,sell=false,priority=false,train=false,fruit=false,fruitResale=true,fruitRev=0,fruitMax=30,fruitBudget=9999,fruitPrice=50,fruitSpent=0,fruitReserved=0,petReserved=0,fruitSelected={["Gravity Papaya"]=true,["Quantum Berry"]=true,["Zero-G Melon"]=true},parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,repricing=false,sellBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
 local resalePrices={secretLow=26,secret500B=35,secretT=31,secretQi=40,supremeLow=30,supremeT=35,supremeQi=40,celestialLow=35,celestialT=40}
 local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
 local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
@@ -106,15 +106,17 @@ for _,entry in ipairs(priceFields)do
  field(prices,title,resalePrices[key],function(n)resalePrices[key]=n end,true,10)
 end
 toggle(fruitPage,"Comprar frutas",function()return S.fruit end,function(v)S.fruit=v;S.fruitRev+=1 end)
-field(fruitPage,"Maximo por fruta (P)",20,function(n)S.fruitMax=n;S.fruitRev+=1 end,true)
-field(fruitPage,"Presupuesto frutas (P)",20,function(n)S.fruitBudget=n;S.fruitRev+=1 end,true)
+field(fruitPage,"Maximo por fruta (P)",30,function(n)S.fruitMax=n;S.fruitRev+=1 end,true)
+field(fruitPage,"Presupuesto frutas (P)",9999,function(n)S.fruitBudget=n;S.fruitRev+=1 end,true)
+toggle(fruitPage,"Revender frutas compradas",function()return S.fruitResale end,function(v)S.fruitResale=v;S.fruitRev+=1 end)
+field(fruitPage,"Precio reventa fruta (P)",50,function(n)S.fruitPrice=n;S.fruitRev+=1 end,true,10)
 local fruitCard=card(fruitPage);local fruitInfo=label(fruitCard,"Apagado; elegi frutas",12);fruitInfo.Size=UDim2.new(1,-16,1,-8);fruitInfo.Position=UDim2.fromOffset(8,4);fruitInfo.TextWrapped=true
 local fruitList={}
 for _,v in ipairs(config.Fruits)do if type(v)=="table" and type(v.Name)=="string" and type(v.XP)=="number" then table.insert(fruitList,v)end end
 table.sort(fruitList,function(a,b)return a.XP>b.XP end)
-local selectTop=card(fruitPage);local selectButton=Instance.new("TextButton");selectButton.Name="SeleccionarTopFrutas";selectButton.Size=UDim2.fromScale(1,1);selectButton.BackgroundTransparency=1;selectButton.TextColor3=brown;selectButton.Font=Enum.Font.GothamBold;selectButton.TextSize=12;selectButton.TextWrapped=true;selectButton.Text="Seleccionar las 5 con mas XP base";selectButton.Parent=selectTop
+local selectTop=card(fruitPage);local selectButton=Instance.new("TextButton");selectButton.Name="SeleccionarTopFrutas";selectButton.Size=UDim2.fromScale(1,1);selectButton.BackgroundTransparency=1;selectButton.TextColor3=brown;selectButton.Font=Enum.Font.GothamBold;selectButton.TextSize=12;selectButton.TextWrapped=true;selectButton.Text="Seleccionar las 3 con mas XP base";selectButton.Parent=selectTop
 connect(selectButton.Activated,function()
- for i=1,math.min(5,#fruitList)do S.fruitSelected[fruitList[i].Name]=true end
+ for i=1,math.min(3,#fruitList)do S.fruitSelected[fruitList[i].Name]=true end
  S.fruitRev+=1;for _,fn in ipairs(controls)do fn()end
 end)
 for _,v in ipairs(fruitList)do
@@ -237,54 +239,6 @@ local function recordNewListing(listed,g,tier,cost,target)
  journal.entries[listed.id]={phase="listed",cost=cost,feesPaid=fee,price=target,postedAt=math.floor(workspace:GetServerTimeNow()),item={Name=g.Name,Tier=tier,Mutation=g.Mutation or "Normal",Giant=g.Giant or 0}}
  return saveRepricingJournal()
 end
-task.spawn(function()
- local i=0
- local fruitRecent={}
- while alive do
-  if not S.fruit then fruitInfo.Text="Frutas pausadas";task.wait(.5)
-  elseif S.repricing then fruitInfo.Text="Esperando a terminar la republicacion";task.wait(.5)
-  else
-   local selected={}
-   for _,f in ipairs(fruitList)do if S.fruitSelected[f.Name] then table.insert(selected,f)end end
-   local left=math.max(0,S.fruitBudget-S.fruitSpent-S.fruitReserved)
-   local wallet=math.max(0,(tonumber(player:GetAttribute("TimePoints")) or 0)-S.reserved)
-   if #selected==0 then fruitInfo.Text="Selecciona al menos una fruta";task.wait(1)
-   elseif S.fruitMax<10 then fruitInfo.Text="Precio maximo minimo: 10 P";task.wait(1)
-   elseif left<10 then fruitInfo.Text="Presupuesto insuficiente: "..left.." P";task.wait(1)
-   elseif wallet<10 then fruitInfo.Text="Saldo disponible insuficiente";task.wait(1)
-   else
-    i=i%#selected+1
-    local f=selected[i]
-    local rev=S.fruitRev
-    fruitInfo.Text="Buscando "..f.Name
-    local response=ask("groups","Fruit","Points",f.Name,true)
-    if alive and S.fruit and not S.repricing and rev==S.fruitRev and response and response.ok and type(response.groups)=="table" then
-     for _,g in ipairs(response.groups)do
-      local price=g.Lowest
-      local key=f.Name.."|"..tostring(g.Key)
-      local currentLeft=S.fruitBudget-S.fruitSpent-S.fruitReserved
-      local available=(tonumber(player:GetAttribute("TimePoints")) or 0)-S.reserved
-      if S.fruitSelected[f.Name] and g.Name==f.Name and type(g.Key)=="string" and type(price)=="number" and price>=10 and price<=S.fruitMax and price<=currentLeft and price<=available and (g.Count or 0)>(g.Mine or 0) and (not fruitRecent[key] or os.clock()-fruitRecent[key]>2.5) then
-       fruitRecent[key]=os.clock();S.fruitReserved+=price;S.reserved+=price
-       fruitInfo.Text="Comprando "..f.Name.." por "..price.." P"
-       local result=ask("buyCheapest","Fruit","Points",f.Name,g.Key,price)
-       if result and (result.code=="Bought" or result.code=="Inbox")then
-        S.fruitSpent+=price;fruitInfo.Text="Comprada "..f.Name.." · "..price.." P"
-       elseif not result then
-        S.fruit=false;S.buy=false;S.priority=false;S.fruitRev+=1;S.revision+=1
-        fruitInfo.Text="Respuesta incierta; revisa saldo e inventario"
-        for _,refresh in ipairs(controls)do refresh()end
-       else fruitInfo.Text="Fruta: "..tostring(result.code)end
-       S.fruitReserved-=price;S.reserved-=price
-       task.wait(1.5);break
-      end
-     end
-    elseif alive and S.fruit and rev==S.fruitRev and (not response or not response.ok) then fruitInfo.Text="Mercado ocupado; reintentando";task.wait(1)end
-    task.wait(math.max(.5,2.1/math.min(#selected,5)))
-   end
-  end
- end
-end)
 local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
 local function qualifies(g,tier)
  local price=g.Lowest;local inc=income(g)
@@ -354,6 +308,145 @@ local function waitForMarketSpace(keepWaiting)
  end
  return false
 end
+local function fruitSnapshot()
+ local bag=player:FindFirstChildOfClass("Backpack")
+ if not bag then return nil end
+ local ids={}
+ for _,container in pairs({bag,player.Character})do if container then
+  for _,t in ipairs(container:GetChildren())do if t:IsA("Tool") then
+   local id=t:GetAttribute("Uid")
+   if type(id)=="string" and type(t:GetAttribute("Fruit"))=="string" then ids[id]=t end
+  end end
+ end end
+ return ids
+end
+local function findBoughtFruit(before,g)
+ if not before then return nil,"mochila no disponible" end
+ for i=1,48 do
+  if not alive or not S.fruitResale then return nil,"reventa desactivada" end
+  local after=fruitSnapshot()
+  if after then
+   local item,count=nil,0
+   for id,t in pairs(after)do if not before[id]then count+=1;item=t end end
+   if count>1 then return nil,"llego mas de una fruta" end
+   if count==1 then
+    if item:GetAttribute("Fruit")~=g.Name or (item:GetAttribute("Mutation") or "Normal")~=(g.Mutation or "Normal") or (item:GetAttribute("Giant") or 0)~=(g.Giant or 0) then return nil,"la fruta no coincide con la compra" end
+    if item:GetAttribute("Secured")==true then return item end
+   end
+  end
+  task.wait(.25)
+ end
+ return nil,"revisa mochila y buzon"
+end
+local function pauseFruit(message)
+ S.fruit=false;S.fruitRev+=1;fruitInfo.Text=message
+ for _,refresh in ipairs(controls)do refresh()end
+end
+local function resellFruit(before,g,cost,target)
+ local item,reason=findBoughtFruit(before,g)
+ if not item then pauseFruit("Compra pausada: "..tostring(reason));return end
+ local bag=player:FindFirstChildOfClass("Backpack");local id=item:GetAttribute("Uid")
+ if not bag or item.Parent~=bag or type(id)~="string" or before[id] or item:GetAttribute("Locked")==true or item:GetAttribute("GiantEggId")~=nil or item:GetAttribute("Secured")~=true then pauseFruit("Fruta no disponible para publicar");return end
+ local fee=listingFee(target);local tax=tonumber(marketSettings.Tax);local min=tonumber(marketSettings.MinPrice) or 10
+ if not fee or not tax or target<min or math.floor(target*(1-tax))-fee-cost<=0 then pauseFruit("Reventa omitida: sin margen");return end
+ fruitInfo.Text="Publicando "..g.Name.." por "..target.." P"
+ local answer;local saving=0
+ while alive and S.fruitResale do
+  if item.Parent~=bag or item:GetAttribute("Uid")~=id or item:GetAttribute("Locked")==true then pauseFruit("Fruta ya no disponible; revisa mochila");return end
+  answer=ask("sell",item,"Fruit","Points",target)
+  if not answer then pauseFruit("Publicacion incierta; revisa el Mercado");return end
+  if answer.ok and answer.code=="Listed" then break end
+  if answer.code=="Saving" then saving+=1;if saving>=10 then break end;fruitInfo.Text="Esperando que se guarde la fruta";task.wait(2)
+  elseif answer.code=="Full" then
+   fruitInfo.Text="Mercado lleno; esperando espacio";task.wait(8)
+   local space=waitForMarketSpace(function()return S.fruitResale and item.Parent==bag and item:GetAttribute("Uid")==id end)
+   if not space then pauseFruit("Revisa la fruta pendiente en mochila");return end
+  else break end
+ end
+ if not alive or not S.fruitResale then return end
+ if not answer or not answer.ok or answer.code~="Listed" then pauseFruit("No se publico la fruta: "..tostring(answer and answer.code));return end
+ fruitInfo.Text="Publicada "..g.Name.." por "..target.." P"
+ task.wait(2)
+ local mine=ask("mine",true)
+ if mine and mine.ok then for _,v in ipairs(mine.listings or {})do if v.Id==answer.id then
+  if v.Shown==true then fruitInfo.Text="Publicada "..g.Name..": visible"
+  elseif v.Shown==false then fruitInfo.Text="Publicada "..g.Name..": oculta; "..tostring(v.Ahead or 0).." delante" end
+  break
+ end end end
+end
+task.spawn(function()
+ local i=0
+ local fruitRecent={}
+ while alive do
+  if not S.fruit then fruitInfo.Text="Frutas pausadas";task.wait(.5)
+  elseif S.repricing then fruitInfo.Text="Esperando republicacion";task.wait(.5)
+  elseif S.fruitResale and S.tracking then fruitInfo.Text="Esperando operacion anterior";task.wait(.5)
+  else
+   local selected={}
+   for _,f in ipairs(fruitList)do if S.fruitSelected[f.Name]then table.insert(selected,f)end end
+   local left=math.max(0,S.fruitBudget-S.fruitSpent-S.fruitReserved)
+   local wallet=math.max(0,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved)
+   if #selected==0 then fruitInfo.Text="Selecciona al menos una fruta";task.wait(1)
+   elseif S.fruitMax<10 then fruitInfo.Text="Precio maximo minimo: 10 P";task.wait(1)
+   elseif left<10 then fruitInfo.Text="Presupuesto insuficiente: "..left.." P";task.wait(1)
+   elseif wallet<10 then fruitInfo.Text="Saldo disponible insuficiente";task.wait(1)
+   else
+    i=i%#selected+1;local f=selected[i];local rev=S.fruitRev
+    fruitInfo.Text="Buscando "..f.Name
+    local response=ask("groups","Fruit","Points",f.Name,true)
+    if alive and S.fruit and not S.repricing and rev==S.fruitRev and response and response.ok and type(response.groups)=="table"then
+     for _,g in ipairs(response.groups)do
+      local price=g.Lowest;local key=f.Name.."|"..tostring(g.Key)
+      local cap=math.floor(math.min(S.fruitMax,S.fruitBudget-S.fruitSpent-S.fruitReserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved))
+      local fee=listingFee(S.fruitPrice);local tax=tonumber(marketSettings.Tax)
+      local profitable=not S.fruitResale or (fee and tax and math.floor(S.fruitPrice*(1-tax))-fee-cap>0)
+      if S.fruitSelected[f.Name] and g.Name==f.Name and type(g.Key)=="string" and type(price)=="number" and price>=10 and price<=cap and (g.Count or 0)>(g.Mine or 0) and profitable and (not fruitRecent[key] or os.clock()-fruitRecent[key]>4) and not (S.fruitResale and S.tracking)then
+       local track=S.fruitResale;local before
+       if track then
+        S.tracking=true
+        local space=waitForMarketSpace(function()return S.fruit and S.fruitResale and rev==S.fruitRev end)
+        if not space then S.tracking=false;break end
+        if not alive or not S.fruit or not S.fruitResale or rev~=S.fruitRev then S.tracking=false;break end
+        before=fruitSnapshot()
+        if not before then S.tracking=false;pauseFruit("Mochila no disponible");break end
+       end
+       cap=math.floor(math.min(S.fruitMax,S.fruitBudget-S.fruitSpent-S.fruitReserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved))
+       if cap<price or cap<10 then if track then S.tracking=false end;break end
+       local target=S.fruitPrice
+       local fee2=listingFee(target);local tax2=tonumber(marketSettings.Tax)
+       if track and (not fee2 or not tax2 or math.floor(target*(1-tax2))-fee2-cap<=0)then S.tracking=false;fruitInfo.Text="Precio de reventa sin margen";break end
+       fruitRecent[key]=os.clock();S.fruitReserved+=cap;S.reserved+=cap
+       fruitInfo.Text="Comprando "..f.Name.." por hasta "..cap.." P"
+       local used=price
+       local result=ask("buyCheapest","Fruit","Points",f.Name,g.Key,price)
+       if result and (result.code=="Gone" or result.code=="PriceUp") and alive and S.fruit and rev==S.fruitRev then
+        local offers=ask("offers","Fruit","Points",f.Name,g.Key,1)
+        if offers and offers.ok then
+         local best
+         for _,o in ipairs(offers.entries or {})do if not o.Mine and type(o.Id)=="string" and type(o.Price)=="number" and o.Price>=10 and o.Price<=cap and (not best or o.Price<best.Price)then best=o end end
+         if best and alive and S.fruit and rev==S.fruitRev then used=best.Price;result=ask("buy",best.Id,"Points",best.Price)end
+        end
+       end
+       if result and (result.code=="Bought" or result.code=="Inbox")then
+        S.fruitSpent+=used;fruitInfo.Text="Comprada "..f.Name.." · "..used.." P"
+        if track and result.code=="Bought" and S.fruitResale then
+         local ok,err=pcall(resellFruit,before,g,used,target)
+         if not ok then pauseFruit("Error en reventa; revisa la mochila");warn(err)end
+        elseif track and result.code=="Inbox"then pauseFruit("Fruta en buzon; revisa antes de revender")end
+       elseif not result then
+        S.fruit=false;S.buy=false;S.priority=false;S.fruitRev+=1;S.revision+=1;fruitInfo.Text="Compra incierta; revisa saldo e inventario"
+        for _,refresh in ipairs(controls)do refresh()end
+       else fruitInfo.Text="Fruta: "..tostring(result.code)end
+       S.fruitReserved-=cap;S.reserved-=cap;if track then S.tracking=false end
+       task.wait(1.5);break
+      end
+     end
+    elseif alive and S.fruit and rev==S.fruitRev and (not response or not response.ok)then fruitInfo.Text="Mercado ocupado; reintentando";task.wait(1)end
+    task.wait(math.max(.5,2.1/math.min(#selected,5)))
+   end
+  end
+ end
+end)
 local function resellBought(before,g,tier,cost)
  local item,reason=identifyBought(before,g,tier)
  if not item then S.buy=false;S.priority=false;S.revision+=1;status("Compra pausada; reventa omitida: "..tostring(reason));for _,fn in ipairs(controls)do fn()end;return end
