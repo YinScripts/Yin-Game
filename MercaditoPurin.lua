@@ -15,7 +15,7 @@ local env=getgenv()
 if env.PurinTrainTempStop then pcall(env.PurinTrainTempStop);env.PurinTrainTempStop=nil end
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
-local S={buy=false,sell=false,priority=false,train=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local S={buy=false,sell=false,priority=false,train=false,parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,repricing=false,sellBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
 local resalePrices={secretLow=26,secret500B=35,secretT=31,secretQi=40,supremeLow=30,supremeT=35,supremeQi=40,celestialLow=35,celestialT=40}
 local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
 local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
@@ -89,6 +89,7 @@ toggle(priority,"Hasta dos a la vez",function()return S.parallel end,function(v)
 local info=card(priority);local il=label(info,"Usa los filtros y presupuesto de Comprar. Compara ofertas semejantes.",12);il.Size=UDim2.new(1,-16,1,-8);il.Position=UDim2.fromOffset(8,4);il.TextWrapped=true
 local warn=card(priority);local wl=label(warn,"Reventa: identifica compras nuevas; si hay duda, no vende.",12);wl.Size=UDim2.new(1,-16,1,-8);wl.Position=UDim2.fromOffset(8,4);wl.TextWrapped=true
 toggle(prices,"Revender compras nuevas",function()return S.resale end,function(v)S.resale=v;if v then status("Reventa activa: solo compras nuevas")else status("Reventa automatica apagada")end end)
+local repricingCard=card(prices);local repricingInfo=label(repricingCard,"Rebaja automatica: 1 P cada 10 min, si deja ganancia",12);repricingInfo.Size=UDim2.new(1,-16,1,-8);repricingInfo.Position=UDim2.fromOffset(8,4);repricingInfo.TextWrapped=true
 local priceFields={
  {"Secret: hasta 500 B/s (P)","secretLow"},
  {"Secret: mas 500 B y menos 1 T (P)","secret500B"},
@@ -157,6 +158,67 @@ task.spawn(function()
  end
 end)
 local function ask(...)local ok,r=pcall(market.InvokeServer,market,...);return ok and r or nil end
+-- El historial de costos se guarda en el dispositivo y por cuenta.
+local HttpService=game:GetService("HttpService")
+local journalPath="PurinReprice_"..tostring(player.UserId)..".json"
+local journal={version=1,account=player.UserId,sequence=0,entries={}}
+local journalReady=false
+local function repricingNotice(message)
+ repricingInfo.Text=message
+ status(message)
+end
+local function saveRepricingJournal()
+ if not journalReady then return false end
+ journal.sequence=(tonumber(journal.sequence) or 0)+1
+ local ok=pcall(function()
+  local bytes=HttpService:JSONEncode(journal)
+  writefile(journalPath,bytes)
+  local check=HttpService:JSONDecode(readfile(journalPath))
+  assert(type(check)=="table" and check.account==player.UserId and check.sequence==journal.sequence and type(check.entries)=="table","verificacion de archivo")
+ end)
+ if not ok then journalReady=false;repricingNotice("Rebaja pausada: no se pudo guardar el registro local") end
+ return ok
+end
+do
+ if type(writefile)=="function" and type(readfile)=="function" and type(isfile)=="function" then
+  local ok,result=pcall(function()
+   if isfile(journalPath) then
+    local decoded=HttpService:JSONDecode(readfile(journalPath))
+    assert(type(decoded)=="table" and decoded.version==1 and decoded.account==player.UserId and type(decoded.entries)=="table","archivo invalido")
+    return decoded
+   end
+   return journal
+  end)
+  if ok then
+   journal=result;journalReady=true
+   if saveRepricingJournal() then
+    local pending=false
+    for _,entry in pairs(journal.entries)do if type(entry)=="table" and entry.phase~="listed" then pending=true;break end end
+    if pending then repricingNotice("Revisa la mochila o el buzon: hay una rebaja pendiente")
+    else repricingInfo.Text="Rebaja automatica: 1 P cada 10 min, si deja ganancia" end
+   end
+  else repricingNotice("Rebaja pausada: no se pudo leer el registro local")end
+ else repricingNotice("Rebaja pausada: el executor no permite guardar el costo")end
+end
+local function listingFee(price)
+ local rate=tonumber(marketSettings.ListFee)
+ if not rate or rate<0 or rate~=rate then return nil end
+ return rate>0 and math.max(1,math.ceil(price*rate)) or 0
+end
+local function profitableAfterReduction(entry,nextPrice)
+ local tax=tonumber(marketSettings.Tax)
+ local fee=listingFee(nextPrice)
+ local minimum=tonumber(marketSettings.MinPrice) or 10
+ if not tax or tax<0 or tax>=1 or not fee or type(entry.cost)~="number" or type(entry.feesPaid)~="number" or nextPrice<minimum then return false end
+ return math.floor(nextPrice*(1-tax))-entry.cost-entry.feesPaid-fee>0
+end
+local function recordNewListing(listed,g,tier,cost,target)
+ if not journalReady or type(listed.id)~="string" or type(cost)~="number" then return false end
+ local fee=listingFee(target)
+ if not fee then repricingNotice("Rebaja pausada: comision desconocida");return false end
+ journal.entries[listed.id]={phase="listed",cost=cost,feesPaid=fee,price=target,postedAt=math.floor(workspace:GetServerTimeNow()),item={Name=g.Name,Tier=tier,Mutation=g.Mutation or "Normal",Giant=g.Giant or 0}}
+ return saveRepricingJournal()
+end
 local function income(g)if known[g.Name]~=g.Tier then return nil end;local ok,v=pcall(config.petIncome,g.Tier,g.Mutation or "Normal",g.Giant or 0,g.Name);if ok and type(v)=="number" and v==v then return v end end
 local function qualifies(g,tier)
  local price=g.Lowest;local inc=income(g)
@@ -271,6 +333,7 @@ local function resellBought(before,g,tier,cost)
   status("No se publico "..g.Name..": "..tostring(listed.code));return
  end
  status("Publicado "..g.Name.." por "..target.." P")
+ if not recordNewListing(listed,g,tier,cost,target) then repricingNotice("Publicada; no se guardo el costo para la rebaja automatica") end
  task.wait(2)
  local mine=ask("mine",true)
  if mine and mine.ok and type(mine.listings)=="table" then
@@ -283,7 +346,7 @@ local function resellBought(before,g,tier,cost)
  end
 end
 local function submit(g,tier,rev)
- if not alive or rev~=S.revision or not (S.buy or S.priority)then return end
+ if not alive or S.repricing or rev~=S.revision or not (S.buy or S.priority)then return end
  local price=g.Lowest;local limit=math.min(S.budget-S.spent-S.reserved,(tonumber(player:GetAttribute("TimePoints"))or 0)-S.reserved);if price>limit then return end
  local track=S.resale
  if track and S.tracking then return end
@@ -316,7 +379,7 @@ end
 task.spawn(function()
  local i=0
  while alive do
-  if S.buy then
+  if S.buy and not S.repricing then
    local remaining=math.max(0,S.budget-S.spent-S.reserved)
    local balance=math.max(0,tonumber(player:GetAttribute("TimePoints")) or 0)
    local hasFilter=S.income or S.buyTier.Secret or S.buyTier.Supreme or S.buyTier.Celestial
@@ -361,7 +424,7 @@ task.spawn(function()
 end)
 task.spawn(function()
  while alive do
-  if S.priority then
+  if S.priority and not S.repricing then
    local revision=S.revision;local candidates={}
    for _,tier in ipairs(levels)do if not alive or not S.priority or revision~=S.revision then break end;if S.buyTier[tier] or S.income then local r=ask("groups","Pet","Points",tier,true);if r and r.ok then for _,g in ipairs(r.groups or {})do if qualifies(g,tier)then table.insert(candidates,{g=g,tier=tier})end end end;task.wait(2.1)end end
    local ranked={}
@@ -379,12 +442,14 @@ end)
 local attempted={}
 task.spawn(function()
  while alive do
-  if S.sell then
+  if S.sell and not S.repricing then
    local bag=player:FindFirstChildOfClass("Backpack");local chosen
    if bag then for _,t in ipairs(bag:GetChildren())do if t:IsA("Tool")then local id=t:GetAttribute("PetId");local name=t:GetAttribute("PetSpecies");local tier=t:GetAttribute("PetTier");local inc=t:GetAttribute("PetIncome");local ok,l=pcall(locked.isPetLocked,name);if type(id)=="string" and not attempted[id] and S.sellTier[tier] and t:GetAttribute("Locked")~=true and ok and not l and not registry.isTitan(name) and type(inc)=="number" and inc==inc and inc>=S.sellMin then chosen={id=id,name=name};break end end end end
    if chosen and S.sellPrice>=10 then
     attempted[chosen.id]=true;status("Publicando "..chosen.name.." por "..S.sellPrice.." P")
+    S.sellBusy=true
     local r=ask("sell",chosen.id,"Pet","Points",S.sellPrice)
+    S.sellBusy=false
     if r and not r.ok and (r.code=="Full" or r.code=="Saving") then
      attempted[chosen.id]=nil
      if r.code=="Full" then
@@ -401,6 +466,110 @@ task.spawn(function()
    else status("Sin mascotas de mochila que coincidan")end
    task.wait(3.5)
   else task.wait(.5)end
+ end
+end)
+-- Solo toca publicaciones con costo registrado por este script en este dispositivo.
+local function markRepricingForReview(entry,message)
+ entry.phase="review"
+ if journalReady then saveRepricingJournal()end
+ repricingNotice(message)
+end
+local function waitForReturnedPet(before,expected)
+ if not before then return nil,"mochila no disponible" end
+ for i=1,48 do
+  if not alive then return nil,"script cerrado" end
+  local after=petSnapshot()
+  if after then
+   local found,count=nil,0
+   for id,t in pairs(after)do if not before[id] then count+=1;found=t end end
+   if count>1 then return nil,"llegaron varias mascotas" end
+   if count==1 then
+    if found:GetAttribute("PetSpecies")~=expected.Name or found:GetAttribute("PetTier")~=expected.Tier
+     or (found:GetAttribute("PetMutation") or "Normal")~=(expected.Mutation or "Normal")
+     or (found:GetAttribute("PetGiant") or 0)~=(expected.Giant or 0) then return nil,"la mascota no coincide" end
+    return found
+   end
+  end
+  task.wait(.25)
+ end
+ return nil,"revisa la mochila y el buzon"
+end
+local function repriceOne(oldId,entry,listing)
+ if not journalReady or type(entry)~="table" or entry.phase~="listed" or type(entry.item)~="table" then return end
+ local oldPrice=tonumber(entry.price)
+ if not oldPrice or oldPrice~=listing.Price or listing.Currency~="Points" then return end
+ local nextPrice=oldPrice-1
+ if not profitableAfterReduction(entry,nextPrice) then repricingInfo.Text="Precio minimo rentable alcanzado para "..tostring(entry.item.Name);return end
+ local before=petSnapshot()
+ if not before then repricingNotice("Rebaja en espera: mochila no disponible");return end
+ entry.phase="cancelling";entry.nextPrice=nextPrice
+ if not saveRepricingJournal() then return end
+ repricingNotice("Quitando "..entry.item.Name.." para bajar 1 P")
+ local result=ask("cancel",oldId)
+ if not result then markRepricingForReview(entry,"Rebaja incierta: revisa el Mercado y la mochila");return end
+ if result.code=="Sold" then
+  journal.entries[oldId]=nil;saveRepricingJournal();repricingNotice(entry.item.Name.." se vendio antes de la rebaja");return
+ end
+ if not result.ok or result.code~="Returned" then markRepricingForReview(entry,"Revisa "..entry.item.Name..": "..tostring(result.code));return end
+ entry.phase="returned"
+ if not saveRepricingJournal() then return end
+ local item,reason=waitForReturnedPet(before,entry.item)
+ if not item then markRepricingForReview(entry,"Rebaja detenida: "..tostring(reason));return end
+ local bag=player:FindFirstChildOfClass("Backpack")
+ local id=item:GetAttribute("PetId")
+ if not bag or item.Parent~=bag or type(id)~="string" or before[id] or item:GetAttribute("Locked")==true then markRepricingForReview(entry,"Revisa la mascota devuelta antes de publicarla");return end
+ entry.phase="relisting"
+ if not saveRepricingJournal() then return end
+ local answer
+ local saving=0
+ while alive do
+  if item.Parent~=bag or item:GetAttribute("PetId")~=id or item:GetAttribute("Locked")==true then markRepricingForReview(entry,"Mascota devuelta no disponible; revisa la mochila");return end
+  answer=ask("sell",id,"Pet","Points",nextPrice)
+  if not answer then markRepricingForReview(entry,"Publicacion incierta: revisa el Mercado y la mochila");return end
+  if answer.ok and answer.code=="Listed" then break end
+  if answer.code=="Saving" then
+   saving+=1;if saving>=10 then break end
+   repricingInfo.Text="Esperando que se guarde "..entry.item.Name;task.wait(2)
+  elseif answer.code=="Full" then
+   repricingInfo.Text="Mercado lleno; esperando para volver a publicar";task.wait(8)
+   if not waitForMarketSpace(function()return item.Parent==bag and item:GetAttribute("PetId")==id and item:GetAttribute("Locked")~=true end) then markRepricingForReview(entry,"Revisa la mascota pendiente en tu mochila");return end
+  else break end
+ end
+ if not alive then return end
+ if not answer or not answer.ok or answer.code~="Listed" or type(answer.id)~="string" then markRepricingForReview(entry,"No se pudo volver a publicar: "..tostring(answer and answer.code));return end
+ local fee=listingFee(nextPrice)
+ if not fee then markRepricingForReview(entry,"Revisa la publicacion: comision desconocida");return end
+ journal.entries[oldId]=nil
+ entry.phase="listed";entry.nextPrice=nil;entry.price=nextPrice;entry.feesPaid+=fee;entry.postedAt=math.floor(workspace:GetServerTimeNow())
+ journal.entries[answer.id]=entry
+ if saveRepricingJournal() then repricingNotice(entry.item.Name.." publicada a "..nextPrice.." P") end
+end
+task.spawn(function()
+ while alive do
+  task.wait(20)
+  if alive and journalReady and not S.repricing and not S.tracking and not S.buyBusy and not S.sellBusy and S.reserved==0 then
+   local hasCandidate=false
+   for _,entry in pairs(journal.entries)do if type(entry)=="table" and entry.phase=="listed" then hasCandidate=true;break end end
+   if hasCandidate then
+    local mine=ask("mine",true)
+    if mine and mine.ok and type(mine.listings)=="table" and not mine.pending then
+     local now=tonumber(mine.now) or math.floor(workspace:GetServerTimeNow())
+     for _,listing in ipairs(mine.listings)do
+      local id=listing.Id
+      local entry=type(id)=="string" and journal.entries[id] or nil
+      if type(entry)=="table" and entry.phase=="listed" and listing.Step=="Open" and type(entry.postedAt)=="number" and now-entry.postedAt>=600 and profitableAfterReduction(entry,(tonumber(entry.price) or 0)-1) then
+       if not S.tracking and not S.buyBusy and not S.sellBusy and S.reserved==0 then
+        S.repricing=true
+        local ok,err=pcall(repriceOne,id,entry,listing)
+        S.repricing=false
+        if not ok then markRepricingForReview(entry,"Rebaja detenida; revisa la publicacion");warn(err)end
+       end
+       break
+      end
+     end
+    end
+   end
+  end
  end
 end)
 connect(Run.Heartbeat,function()if alive then resize()end end)
