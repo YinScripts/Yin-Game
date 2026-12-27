@@ -15,7 +15,7 @@ local env=getgenv()
 if env.PurinTrainTempStop then pcall(env.PurinTrainTempStop);env.PurinTrainTempStop=nil end
 if env.PurinMercadoStop then pcall(env.PurinMercadoStop) end
 local alive=true
-local S={buy=false,sell=false,priority=false,train=false,fruit=false,fruitResale=true,fruitRev=0,fruitMax=30,fruitBudget=9999,fruitPrice=50,fruitSpent=0,fruitReserved=0,petReserved=0,fruitSelected={["Gravity Papaya"]=true,["Quantum Berry"]=true,["Zero-G Melon"]=true},parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,repricing=false,sellBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
+local S={buy=false,sell=false,priority=false,train=false,fruit=false,fruitResale=true,fruitRev=0,fruitMax=30,fruitBudget=9999,fruitPrice=50,fruitSpent=0,fruitReserved=0,petReserved=0,fruitSelected={["Gravity Papaya"]=true,["Quantum Berry"]=true},parallel=false,buyTier={},sellTier={},income=false,buyMin=1e12,sellMin=1e15,maxPrice=20,budget=9999,sellPrice=30,spent=0,reserved=0,scanBusy=false,buyBusy=false,resale=false,tracking=false,repricing=false,sellBusy=false,revision=0,unit=4,quantity=1,sellUnit=5,sellQuantity=1}
 local resalePrices={secretLow=26,secret500B=35,secretT=31,secretQi=40,supremeLow=30,supremeT=35,supremeQi=40,celestialLow=35,celestialT=40}
 local units={"K","M","B","T","Qa","Qi","Sx","Sp","Oc","No","Dc","Ud","Dd","Td","Qad","Qid","Sxd","Spd","Ocd","Nod","Vg","UVg","DVg","TVg","QaVg","QiVg","SxVg","SpVg","OcVg","NoVg","Tg"}
 local levels={"Mythic","Secret","Supreme","Celestial","Cosmic"}
@@ -114,9 +114,10 @@ local fruitCard=card(fruitPage);local fruitInfo=label(fruitCard,"Apagado; elegi 
 local fruitList={}
 for _,v in ipairs(config.Fruits)do if type(v)=="table" and type(v.Name)=="string" and type(v.XP)=="number" then table.insert(fruitList,v)end end
 table.sort(fruitList,function(a,b)return a.XP>b.XP end)
-local selectTop=card(fruitPage);local selectButton=Instance.new("TextButton");selectButton.Name="SeleccionarTopFrutas";selectButton.Size=UDim2.fromScale(1,1);selectButton.BackgroundTransparency=1;selectButton.TextColor3=brown;selectButton.Font=Enum.Font.GothamBold;selectButton.TextSize=12;selectButton.TextWrapped=true;selectButton.Text="Seleccionar las 3 con mas XP base";selectButton.Parent=selectTop
+local selectTop=card(fruitPage);local selectButton=Instance.new("TextButton");selectButton.Name="SeleccionarTopFrutas";selectButton.Size=UDim2.fromScale(1,1);selectButton.BackgroundTransparency=1;selectButton.TextColor3=brown;selectButton.Font=Enum.Font.GothamBold;selectButton.TextSize=12;selectButton.TextWrapped=true;selectButton.Text="Seleccionar solo las 2 mejores";selectButton.Parent=selectTop
 connect(selectButton.Activated,function()
- for i=1,math.min(3,#fruitList)do S.fruitSelected[fruitList[i].Name]=true end
+ for _,fruit in ipairs(fruitList)do S.fruitSelected[fruit.Name]=false end
+ for i=1,math.min(2,#fruitList)do S.fruitSelected[fruitList[i].Name]=true end
  S.fruitRev+=1;for _,fn in ipairs(controls)do fn()end
 end)
 for _,v in ipairs(fruitList)do
